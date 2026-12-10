@@ -135,6 +135,60 @@ object Ui {
         return root
     }
 
+    /** App-styled dialog: rounded card, palette colours, pill buttons. */
+    fun dialog(
+        ctx: android.content.Context, title: String, message: String,
+        positive: String, onPositive: (() -> Unit)?,
+        negative: String? = null, onNegative: (() -> Unit)? = null,
+        input: android.widget.EditText? = null
+    ) {
+        val p = palette(ctx)
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(ctx, p.card, 22, p.accent)
+            setPadding(dp(ctx, 22), dp(ctx, 20), dp(ctx, 22), dp(ctx, 14))
+        }
+        text(card, title, 19f, p.text, bold = true)
+        text(card, message, 14.5f)
+        if (input != null) {
+            input.setTextColor(p.text)
+            input.setHintTextColor(p.textDim)
+            card.addView(input)
+        }
+        val dlg = android.app.AlertDialog.Builder(ctx)
+            .setView(card).create()
+        dlg.window?.setBackgroundDrawable(
+            android.graphics.drawable.ColorDrawable(
+                android.graphics.Color.TRANSPARENT))
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.END
+        }
+        if (negative != null) {
+            val b = android.widget.Button(ctx).apply {
+                text = negative; isAllCaps = false
+                setTextColor(p.textDim)
+                background = rounded(ctx, android.graphics.Color.TRANSPARENT, 12, p.textDim)
+                setOnClickListener { dlg.dismiss(); onNegative?.invoke() }
+            }
+            row.addView(b)
+        }
+        val ok = android.widget.Button(ctx).apply {
+            text = positive; isAllCaps = false
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium", android.graphics.Typeface.BOLD)
+            setTextColor(p.onAccent)
+            background = rounded(ctx, p.accent, 12, p.accent)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 46))
+                .apply { setMargins(dp(ctx, 10), dp(ctx, 8), 0, dp(ctx, 4)) }
+            setOnClickListener { dlg.dismiss(); onPositive?.invoke() }
+        }
+        row.addView(ok)
+        card.addView(row)
+        dlg.show()
+    }
+
     fun animateIn(root: ViewGroup) {
         for (i in 0 until root.childCount) {
             val child = root.getChildAt(i)
