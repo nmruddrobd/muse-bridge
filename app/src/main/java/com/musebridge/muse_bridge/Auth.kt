@@ -14,7 +14,6 @@ import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
-import kotlin.concurrent.thread
 
 /** Google sign-in without any library: OAuth 2.0 authorization-code
  *  flow with PKCE in the system browser. Google redirects the browser
@@ -32,8 +31,6 @@ object Auth {
         return b64url(buf)
     }
 
-    @Volatile private var serverRunning = false
-
     /** Opens the browser at Google's consent screen. */
     fun startSignIn(ctx: Context) {
         val appCtx = ctx.applicationContext
@@ -44,10 +41,9 @@ object Auth {
         Store.remove(appCtx, Store.K_AUTH_ERROR)
 
         val redirectUri = "http://127.0.0.1:${Config.LOOPBACK_PORT}/oauth2redirect"
-        if (!serverRunning) {
-            serverRunning = true
-            thread(isDaemon = true) { runLoopbackServer(appCtx, redirectUri) }
-        }
+        // Foreground service holds the process (and the listener) alive
+        // while the browser is in front; MIUI kills plain background apps.
+        ctx.startForegroundService(Intent(ctx, SignInService::class.java))
         val challenge = b64url(
             MessageDigest.getInstance("SHA-256")
                 .digest(verifier.toByteArray(Charsets.US_ASCII))
@@ -67,11 +63,15 @@ object Auth {
     }
 
     /** Waits for the browser redirect, exchanges the code, answers with
-     *  a page that returns the user to the app. */
-    private fun runLoopbackServer(ctx: Context, redirectUri: String) {
+     *  a page that returns the user to the app. Runs inside
+     *  [SignInService]'s thread. */
+    fun runLoopbackServer(ctx: Context, redirectUri: String) {
         var server: ServerSocket? = null
         try {
-            server = ServerSocket(Config.LOOPBACK_PORT, 1, InetAddress.getByName("127.0.0.1"))
+            server = ServerSocket()
+            server.reuseAddress = true
+            server.bind(java.net.InetSocketAddress(
+                InetAddress.getByName("127.0.0.1"), Config.LOOPBACK_PORT), 1)
             server.soTimeout = 5 * 60 * 1000
             while (true) {
                 val socket = server.accept()
@@ -102,8 +102,20 @@ object Auth {
                 "Sign-in listener stopped (${e.message}). Please try again.")
         } finally {
             try { server?.close() } catch (e: Exception) { }
-            serverRunning = false
         }
+    }
+
+    /** Fallback if the redirect page could not reach the app: the user
+     *  pastes the full 127.0.0.1 link from the browser address bar and
+     *  we exchange its code the same way. Runs on a background thread. */
+    fun exchangePasted(ctx: Context, pasted: String): String? {
+        val uri = Uri.parse(pasted.trim())
+        if (uri.getQueryParameter("code") == null && uri.getQueryParameter("error") == null) {
+            return "That link has no sign-in code in it — copy the whole " +
+                "127.0.0.1 address from the browser and paste it here."
+        }
+        val redirectUri = "http://127.0.0.1:${Config.LOOPBACK_PORT}/oauth2redirect"
+        return exchangeCode(ctx, uri, redirectUri)
     }
 
     private fun page(title: String, body: String, autoReturn: Boolean): String {

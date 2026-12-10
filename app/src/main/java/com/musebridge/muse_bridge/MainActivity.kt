@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     private lateinit var statusDetail: TextView
     private lateinit var serverLine: TextView
     private lateinit var primaryBtn: Button
+    private lateinit var pasteBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,9 +60,18 @@ class MainActivity : Activity() {
         // — Primary action (follows sign-in / setup state) —
         primaryBtn = Ui.primaryButton(root, "Sign in with Google") {
             when {
-                !Store.isSignedIn(this) -> Auth.startSignIn(this)
+                !Store.isSignedIn(this) -> {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        requestPermissions(
+                            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+                    }
+                    Auth.startSignIn(this)
+                }
                 else -> startActivity(Intent(this, SetupActivity::class.java))
             }
+        }
+        pasteBtn = Ui.ghostButton(root, "Browser didn't come back? Paste the link") {
+            askPasteLink()
         }
 
         // — Rooms —
@@ -97,6 +107,10 @@ class MainActivity : Activity() {
                 (if (email != null) " ($email)" else "") + "."
         }
         serverLine.setTextColor(if (setUp) p.success else p.textDim)
+        // Rescue path: a sign-in was started but never landed.
+        pasteBtn.visibility =
+            if (!signedIn && Store.get(this, Store.K_OAUTH_STATE) != null)
+                android.view.View.VISIBLE else android.view.View.GONE
 
         thread {
             val banner = SshCheck.banner()
@@ -115,6 +129,35 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun askPasteLink() {
+        val input = android.widget.EditText(this).apply {
+            hint = "http://127.0.0.1:8765/oauth2redirect?code=…"
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Paste the redirect link")
+            .setMessage("In the browser, copy the whole 127.0.0.1 address " +
+                "(it contains your sign-in code) and paste it here.")
+            .setView(input)
+            .setPositiveButton("Finish sign-in") { _, _ ->
+                val pasted = input.text.toString()
+                thread {
+                    val error = Auth.exchangePasted(this, pasted)
+                    runOnUiThread {
+                        if (error != null) {
+                            android.widget.Toast.makeText(
+                                this, error, android.widget.Toast.LENGTH_LONG).show()
+                        } else if (!Store.isSetUp(this)) {
+                            startActivity(Intent(this, SetupActivity::class.java))
+                        } else {
+                            onResume()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun setDot(color: Int) {
