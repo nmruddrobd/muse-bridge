@@ -21,5 +21,20 @@
         <activity android:name=".TokensActivity" android:exported="false" />
         <activity android:name=".UsageActivity" android:exported="false" />
         <activity android:name=".GuideActivity" android:exported="false" />
+        <activity android:name=".SetupActivity" android:exported="false" />
+
+        <!-- OAuth redirect receiver: Google sends the browser back to
+             com.musebridge.muse_bridge:/oauth2redirect -->
+        <activity
+            android:name=".AuthRedirectActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.musebridge.muse_bridge" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

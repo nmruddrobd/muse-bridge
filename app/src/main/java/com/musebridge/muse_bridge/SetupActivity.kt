@@ -1,0 +1,194 @@
+package com.musebridge.muse_bridge
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import kotlin.concurrent.thread
+
+/** Step 3 setup wizard: creates the Sheet, the Apps Script bridge and
+ *  the first ("Muse") token inside the owner's own Google account,
+ *  then proves the bridge answers with a real ping. */
+class SetupActivity : Activity() {
+
+    private lateinit var body: LinearLayout
+
+    private val stepLabels = listOf(
+        "Create the Muse Bridge sheet in your Drive",
+        "Write tabs, headers and the Muse token hash",
+        "Create the Apps Script bridge project",
+        "Upload the bridge code",
+        "Deploy it as a web app",
+        "Ping the bridge with the Muse token"
+    )
+    private val stepViews = mutableListOf<TextView>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = Ui.screen(this, "Setup", "Your bridge, in your account")
+        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(body)
+        if (Store.isSetUp(this)) showDone() else showIntro()
+        Ui.animateIn(root)
+    }
+
+    private fun clearBody() {
+        body.removeAllViews()
+        stepViews.clear()
+    }
+
+    private fun showIntro() {
+        clearBody()
+        val p = Ui.palette(this)
+        val card = Ui.card(body)
+        Ui.label(card, "One-time setup")
+        val email = Store.get(this, Store.K_EMAIL)
+        Ui.text(card, "Signed in" + (if (email != null) " as $email" else "") + ".", 15f, p.text, bold = true)
+        Ui.text(card, "Setup creates, inside your own Google account: a Sheet " +
+            "(the bridge's notice board), an Apps Script web app (the bridge " +
+            "itself), and a token labelled “Muse” to hand to your assistant. " +
+            "Nothing is created on anyone else's server.")
+        Ui.primaryButton(body, "Start setup") { runSetup() }
+    }
+
+    private fun showSteps() {
+        clearBody()
+        val card = Ui.card(body)
+        Ui.label(card, "Setting up")
+        for (label in stepLabels) {
+            stepViews.add(Ui.text(card, "○  $label", 15f))
+        }
+    }
+
+    private fun setStep(index: Int, mark: String, color: Int) {
+        runOnUiThread {
+            if (index in stepViews.indices) {
+                stepViews[index].text = "$mark  ${stepLabels[index]}"
+                stepViews[index].setTextColor(color)
+            }
+        }
+    }
+
+    private fun runSetup() {
+        val p = Ui.palette(this)
+        showSteps()
+        thread {
+            var step = 0
+            try {
+                val access = Auth.accessToken(this)
+                    ?: throw IllegalStateException("Sign-in expired — go back and sign in again.")
+
+                setStep(step, "◐", p.accent)
+                val sheetId = GoogleApi.createSheet(access)
+                setStep(step++, "●", p.success)
+
+                setStep(step, "◐", p.accent)
+                val museToken = GoogleApi.newToken()
+                GoogleApi.seedSheet(access, sheetId, GoogleApi.sha256Hex(museToken))
+                setStep(step++, "●", p.success)
+
+                setStep(step, "◐", p.accent)
+                val scriptId = GoogleApi.createScriptProject(access, sheetId)
+                setStep(step++, "●", p.success)
+
+                setStep(step, "◐", p.accent)
+                GoogleApi.uploadScript(access, scriptId)
+                setStep(step++, "●", p.success)
+
+                setStep(step, "◐", p.accent)
+                val scriptUrl = GoogleApi.deployScript(access, scriptId)
+                setStep(step++, "●", p.success)
+
+                setStep(step, "◐", p.accent)
+                var pingOk = false
+                var lastError = ""
+                for (attempt in 1..6) {
+                    try {
+                        val res = GoogleApi.bridgePing(scriptUrl, museToken)
+                        if (res.optBoolean("ok")) { pingOk = true; break }
+                        lastError = res.optString("error", "unknown")
+                    } catch (e: Exception) {
+                        lastError = e.message ?: "network"
+                    }
+                    Thread.sleep(4000)
+                }
+                if (!pingOk) throw IllegalStateException(
+                    "Bridge deployed but the test ping failed ($lastError). " +
+                        "Setup details were saved; try again in a minute.")
+                setStep(step, "●", p.success)
+
+                Store.put(this, Store.K_SHEET_ID, sheetId)
+                Store.put(this, Store.K_SCRIPT_ID, scriptId)
+                Store.put(this, Store.K_SCRIPT_URL, scriptUrl)
+                Store.put(this, Store.K_MUSE_TOKEN, museToken)
+                runOnUiThread { showDone() }
+            } catch (e: Exception) {
+                setStep(step, "✕", p.error)
+                val msg = e.message ?: "Setup failed."
+                val needsToggle = msg.contains("Apps Script API", ignoreCase = true) ||
+                    msg.contains("script.googleapis.com", ignoreCase = true) && msg.contains("403")
+                runOnUiThread { showError(msg, needsToggle) }
+            }
+        }
+    }
+
+    private fun showError(message: String, needsToggle: Boolean) {
+        val p = Ui.palette(this)
+        val card = Ui.card(body)
+        Ui.label(card, "Setup stopped")
+        Ui.text(card, message, 14.5f, p.error)
+        if (needsToggle) {
+            Ui.text(card, "One switch is needed in your Google account: " +
+                "“Google Apps Script API” must be ON. Tap below, turn it on, " +
+                "come back and retry.")
+            Ui.ghostButton(card, "Open Apps Script settings") {
+                startActivity(Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://script.google.com/home/usersettings")))
+            }
+        }
+        Ui.primaryButton(body, "Retry setup") { runSetup() }
+    }
+
+    private fun showDone() {
+        clearBody()
+        val p = Ui.palette(this)
+        val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
+        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+
+        val card = Ui.card(body)
+        card.addView(BridgeArtView(this), LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 110)))
+        Ui.text(card, "Your bridge is live", 19f, p.text, bold = true)
+            .apply { gravity = Gravity.CENTER }
+        Ui.text(card, "Hand this pair to Muse — it is the only key to your " +
+            "bridge, and every use will appear in Usage under the name “Muse”.",
+            14f).apply { gravity = Gravity.CENTER }
+
+        val pair = Ui.card(body)
+        Ui.label(pair, "Bridge URL")
+        Ui.text(pair, url, 13f, p.text)
+        Ui.ghostButton(pair, "Copy URL") { copy("Bridge URL", url) }
+        Ui.label(pair, "Muse token")
+        Ui.text(pair, token, 13f, p.text)
+        Ui.ghostButton(pair, "Copy token") { copy("Muse token", token) }
+        Ui.primaryButton(pair, "Copy both (URL + token)") {
+            copy("Muse Bridge pair", "URL: $url\nToken: $token")
+        }
+
+        Ui.ghostButton(body, "Run setup again (creates a fresh bridge)") { runSetup() }
+    }
+
+    private fun copy(label: String, value: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+    }
+}

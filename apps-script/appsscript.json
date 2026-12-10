@@ -1,1 +1,1 @@
-{"dependencies":{},"exceptionLogging":"STACKDRIVER","runtimeVersion":"V8","timeZone":"Asia/Dhaka","webapp":{"access":"ANYONE","executeAs":"USER_DEPLOYING"}}
+{"dependencies":{},"exceptionLogging":"STACKDRIVER","runtimeVersion":"V8","timeZone":"Asia/Dhaka","webapp":{"access":"ANYONE_ANONYMOUS","executeAs":"USER_DEPLOYING"}}

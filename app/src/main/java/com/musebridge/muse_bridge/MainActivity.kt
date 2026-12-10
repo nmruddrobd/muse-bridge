@@ -4,21 +4,22 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import kotlin.concurrent.thread
 
 /** Muse Bridge — home.
- *  Hero with the living bridge mark, a live Termux-SSH status card
- *  (the same banner check as the guide), then the way into each room.
- *  Real Google sign-in and the automatic sheet/script setup land in
- *  Step 3; until then the status card says so honestly. */
+ *  Hero with the living bridge mark, a live status card (Termux SSH +
+ *  Google bridge state), one primary action that follows the state,
+ *  then the way into each room. */
 class MainActivity : Activity() {
 
     private lateinit var statusDotHolder: LinearLayout
     private lateinit var statusWord: TextView
     private lateinit var statusDetail: TextView
+    private lateinit var serverLine: TextView
+    private lateinit var primaryBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,13 +53,15 @@ class MainActivity : Activity() {
         statusDetail = Ui.text(texts, "One moment — asking sshd on this phone.", 13.5f)
         row.addView(texts)
         status.addView(row)
-        Ui.text(status, "Server (sheet + script) arrives in Step 3 — the SSH half " +
-            "of the bridge is already testable below.", 13.5f)
+        serverLine = Ui.text(status, "", 13.5f)
         setDot(p.textDim)
 
-        // — Primary action —
-        Ui.primaryButton(root, "Sign in with Google") {
-            Toast.makeText(this, "Google sign-in arrives in Step 3", Toast.LENGTH_LONG).show()
+        // — Primary action (follows sign-in / setup state) —
+        primaryBtn = Ui.primaryButton(root, "Sign in with Google") {
+            when {
+                !Store.isSignedIn(this) -> Auth.startSignIn(this)
+                else -> startActivity(Intent(this, SetupActivity::class.java))
+            }
         }
 
         // — Rooms —
@@ -78,6 +81,23 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         val p = Ui.palette(this)
+        val signedIn = Store.isSignedIn(this)
+        val setUp = Store.isSetUp(this)
+        val email = Store.get(this, Store.K_EMAIL)
+        primaryBtn.text = when {
+            !signedIn -> "Sign in with Google"
+            !setUp -> "Continue setup"
+            else -> "Show my Muse token"
+        }
+        serverLine.text = when {
+            !signedIn -> "Google bridge: not signed in yet."
+            !setUp -> "Google bridge: signed in" +
+                (if (email != null) " as $email" else "") + " — setup not finished."
+            else -> "Google bridge: live in your account" +
+                (if (email != null) " ($email)" else "") + "."
+        }
+        serverLine.setTextColor(if (setUp) p.success else p.textDim)
+
         thread {
             val banner = SshCheck.banner()
             runOnUiThread {

@@ -4,24 +4,81 @@ import android.app.Activity
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.LinearLayout
+import kotlin.concurrent.thread
 
 /** Usage list — who used a token, when, and what happened.
- *  TODO Step 3: rows come from the Log + Requests tabs of the sheet,
- *  e.g. "Muse — 13:58 — connection request". */
+ *  Rows come from the Log tab of the owner's sheet, newest first. */
 class UsageActivity : Activity() {
+
+    private lateinit var body: LinearLayout
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val p = Ui.palette(this)
         val root = Ui.screen(this, "Log", "Usage")
-
-        val empty = Ui.card(root)
-        empty.addView(BridgeArtView(this), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 110)))
-        Ui.text(empty, "Nothing here yet", 18f, p.text, bold = true).apply { gravity = Gravity.CENTER }
-        Ui.text(empty, "When a token is used, the bridge script writes a line in the log — " +
-            "the name on the token, the time, and the action. Those lines will appear here, " +
-            "newest first.", 14.5f).apply { gravity = Gravity.CENTER }
-
+        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(body)
         Ui.animateIn(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        load()
+    }
+
+    private fun load() {
+        body.removeAllViews()
+        val p = Ui.palette(this)
+        if (!Store.isSetUp(this)) {
+            val card = Ui.card(body)
+            Ui.text(card, "Nothing here yet", 18f, p.text, bold = true)
+                .apply { gravity = Gravity.CENTER }
+            Ui.text(card, "When a token is used, the bridge script writes a line " +
+                "in the log — the name on the token, the time, and the action. " +
+                "Finish setup first.", 14.5f).apply { gravity = Gravity.CENTER }
+            return
+        }
+        val loading = Ui.card(body)
+        Ui.text(loading, "Loading usage from your sheet…", 14.5f)
+        thread {
+            try {
+                val access = Auth.accessToken(this)
+                    ?: throw IllegalStateException("Sign-in expired — sign in again from Home.")
+                val sheetId = Store.get(this, Store.K_SHEET_ID)!!
+                val rows = GoogleApi.readRange(access, sheetId, "Log!A2:D500")
+                runOnUiThread { showRows(rows) }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    body.removeAllViews()
+                    val card = Ui.card(body)
+                    Ui.text(card, "Could not load usage: ${e.message}", 14.5f, p.error)
+                }
+            }
+        }
+    }
+
+    private fun showRows(rows: List<List<String>>) {
+        body.removeAllViews()
+        val p = Ui.palette(this)
+        if (rows.isEmpty()) {
+            val card = Ui.card(body)
+            Ui.text(card, "No usage yet. When Muse (or any caller) uses a " +
+                "token, it will appear here under that name.", 14.5f)
+            return
+        }
+        for (row in rows.reversed().take(100)) {
+            val time = row.getOrElse(0) { "" }
+            val label = row.getOrElse(1) { "" }
+            val action = row.getOrElse(2) { "" }
+            val result = row.getOrElse(3) { "" }
+            val card = Ui.card(body, marginBottom = 10)
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            Ui.text(head, label, 16f, p.text, bold = true)
+            Ui.chip(head, action, p.accent)
+            card.addView(head)
+            Ui.text(card, "$time  ·  $result", 13f)
+        }
     }
 }
