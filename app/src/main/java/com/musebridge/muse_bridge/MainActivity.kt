@@ -141,7 +141,7 @@ class MainActivity : Activity() {
         serverLine.setTextColor(if (setUp) p.success else p.textDim)
         // Rescue path: a sign-in was started but never landed.
         pasteBtn.visibility =
-            if (!signedIn && Store.get(this, Store.K_OAUTH_STATE) != null)
+            if (Store.get(this, Store.K_OAUTH_STATE) != null)
                 android.view.View.VISIBLE else android.view.View.GONE
         signOutBtn.visibility =
             if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
