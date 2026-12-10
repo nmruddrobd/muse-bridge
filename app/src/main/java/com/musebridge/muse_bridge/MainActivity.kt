@@ -228,6 +228,9 @@ class MainActivity : Activity() {
     }
 
     private fun setupFastLane() {
+        BridgeLog.add(this, "Fast lane setup tapped")
+        android.widget.Toast.makeText(this, "Setting up fast lane…",
+            android.widget.Toast.LENGTH_SHORT).show()
         fastBtn.isEnabled = false
         fastBtn.text = "Setting up fast lane…"
         kotlin.concurrent.thread {
