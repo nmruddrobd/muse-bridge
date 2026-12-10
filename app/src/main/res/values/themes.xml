@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app paints its own colours in code (see Ui.kt) for both
+         themes. forceDarkAllowed=false is the important line: MIUI's
+         force-dark must never invert the background behind our backs
+         again (that is what made v0.1.0's text unreadable). -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowBackground">#07272E</item>
+        <item name="android:statusBarColor">#07272E</item>
+        <item name="android:navigationBarColor">#031116</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

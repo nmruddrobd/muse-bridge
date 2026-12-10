@@ -1,46 +1,129 @@
 package com.musebridge.muse_bridge
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Typeface
 import android.os.Bundle
-import java.io.InputStream
-import java.net.InetSocketAddress
-import java.net.Socket
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
 import kotlin.concurrent.thread
 
-/** Termux SSH guide, with a working "Test sshd" button: it opens a
- *  socket to 127.0.0.1:8022 and reads the SSH banner — if sshd is up,
- *  the banner (e.g. "SSH-2.0-OpenSSH_10.6") proves it. */
+/** Termux SSH guide — five step cards. Commands have Copy buttons so
+ *  nobody has to type them, and the last card runs the live sshd test
+ *  by itself when the screen opens (socket to 127.0.0.1:8022, reads
+ *  the SSH banner). */
 class GuideActivity : Activity() {
+
+    private lateinit var resultChip: TextView
+    private lateinit var resultText: TextView
+
+    private data class Step(val title: String, val body: String, val command: String? = null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = Ui.screen(this, "Termux SSH guide")
-        val steps = listOf(
-            "1.  Install Termux from a trusted source.",
-            "2.  In Termux, run:  pkg install openssh",
-            "3.  Add the public key you were given to  ~/.ssh/authorized_keys",
-            "4.  Start the SSH server:  sshd    (it listens on port 8022)",
-            "5.  Come back here and tap \"Test sshd\"."
-        )
-        steps.forEach { Ui.text(root, it, 16f, Ui.DARK) }
+        val p = Ui.palette(this)
+        val root = Ui.screen(this, "Guide", "Termux SSH guide")
 
-        val result = Ui.text(root, "", 16f, Ui.TEAL)
-        Ui.button(root, "Test sshd (127.0.0.1:8022)") {
-            result.text = "Testing…"
-            thread {
-                val answer = try {
-                    Socket().use { s ->
-                        s.connect(InetSocketAddress("127.0.0.1", 8022), 4000)
-                        s.soTimeout = 4000
-                        val input: InputStream = s.getInputStream()
-                        val buf = ByteArray(128)
-                        val n = input.read(buf)
-                        if (n > 0) "sshd is UP — banner: " + String(buf, 0, n).trim()
-                        else "Connected, but no SSH banner was received."
-                    }
-                } catch (e: Exception) {
-                    "sshd not reachable: ${e.message}"
+        val steps = listOf(
+            Step("Install Termux",
+                "Install Termux from a trusted source (F-Droid or the official GitHub releases)."),
+            Step("Install OpenSSH",
+                "In Termux, install the SSH server package:", "pkg install openssh"),
+            Step("Add the public key",
+                "Put the public key you were given into  ~/.ssh/authorized_keys  — " +
+                    "only holders of the matching private key can ever log in."),
+            Step("Start the SSH server",
+                "Start sshd. It listens on port 8022:", "sshd"),
+        )
+        steps.forEachIndexed { i, step -> stepCard(root, i + 1, step) }
+
+        // — Step 5: the live test —
+        val test = Ui.card(root)
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(numberBadge(5))
+        Ui.text(head, "  Test the connection", 16.5f, p.text, bold = true)
+        test.addView(head)
+        Ui.text(test, "This asks the SSH server on this very phone to say hello.")
+        resultChip = Ui.chip(test, "TESTING…", p.textDim)
+        resultText = Ui.text(test, "", 14f)
+        Ui.ghostButton(test, "Test again") { runTest() }
+
+        Ui.animateIn(root)
+        runTest()
+    }
+
+    private fun numberBadge(n: Int): TextView {
+        val p = Ui.palette(this)
+        return TextView(this).apply {
+            text = n.toString()
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(p.onAccent)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            background = Ui.rounded(this@GuideActivity, p.accent, 20)
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@GuideActivity, 30), Ui.dp(this@GuideActivity, 30))
+        }
+    }
+
+    private fun stepCard(root: LinearLayout, n: Int, step: Step) {
+        val p = Ui.palette(this)
+        val card = Ui.card(root)
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(numberBadge(n))
+        Ui.text(head, "  " + step.title, 16.5f, p.text, bold = true)
+        card.addView(head)
+        Ui.text(card, step.body)
+        if (step.command != null) {
+            val cmd = TextView(this).apply {
+                text = step.command
+                textSize = 15f
+                typeface = Typeface.MONOSPACE
+                setTextColor(p.accent)
+                background = Ui.rounded(this@GuideActivity, p.bgTop, 10, p.surfaceStroke)
+                setPadding(Ui.dp(this@GuideActivity, 12), Ui.dp(this@GuideActivity, 10),
+                    Ui.dp(this@GuideActivity, 12), Ui.dp(this@GuideActivity, 10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, Ui.dp(this@GuideActivity, 8), 0, Ui.dp(this@GuideActivity, 4)) }
+            }
+            card.addView(cmd)
+            Ui.ghostButton(card, "Copy command") {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("command", step.command))
+                Toast.makeText(this, "Copied — paste it in Termux", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun runTest() {
+        val p = Ui.palette(this)
+        resultChip.text = "TESTING…"
+        resultChip.setTextColor(p.textDim)
+        thread {
+            val banner = SshCheck.banner()
+            runOnUiThread {
+                if (banner != null) {
+                    resultChip.text = "●  SSHD IS UP"
+                    resultChip.setTextColor(p.success)
+                    resultText.text = "Banner: $banner — this phone is ready to be bridged."
+                    resultText.setTextColor(p.textDim)
+                } else {
+                    resultChip.text = "●  SSHD NOT REACHABLE"
+                    resultChip.setTextColor(p.error)
+                    resultText.text = "Check: is Termux open? Did you run  sshd  (step 4)? " +
+                        "Then test again."
+                    resultText.setTextColor(p.textDim)
                 }
-                runOnUiThread { result.text = answer }
             }
         }
     }
