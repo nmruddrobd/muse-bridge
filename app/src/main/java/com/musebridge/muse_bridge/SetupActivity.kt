@@ -106,28 +106,22 @@ class SetupActivity : Activity() {
                 val scriptUrl = GoogleApi.deployScript(access, scriptId)
                 setStep(step++, "●", p.success)
 
-                setStep(step, "◐", p.accent)
-                var pingOk = false
-                var lastError = ""
-                for (attempt in 1..6) {
-                    try {
-                        val res = GoogleApi.bridgePing(scriptUrl, museToken)
-                        if (res.optBoolean("ok")) { pingOk = true; break }
-                        lastError = res.optString("error", "unknown")
-                    } catch (e: Exception) {
-                        lastError = e.message ?: "network"
-                    }
-                    Thread.sleep(4000)
-                }
-                if (!pingOk) throw IllegalStateException(
-                    "Bridge deployed but the test ping failed ($lastError). " +
-                        "Setup details were saved; try again in a minute.")
-                setStep(step, "●", p.success)
-
+                // Save before pinging: if the ping needs one manual
+                // Google approval (script authorization), we must not
+                // lose this bridge and create another on retry.
                 Store.put(this, Store.K_SHEET_ID, sheetId)
                 Store.put(this, Store.K_SCRIPT_ID, scriptId)
                 Store.put(this, Store.K_SCRIPT_URL, scriptUrl)
                 Store.put(this, Store.K_MUSE_TOKEN, museToken)
+
+                setStep(step, "◐", p.accent)
+                val pingError = pingWithRetries(scriptUrl, museToken)
+                if (pingError != null) {
+                    setStep(step, "✕", p.error)
+                    runOnUiThread { showPingHelp(pingError) }
+                    return@thread
+                }
+                setStep(step, "●", p.success)
                 runOnUiThread { showDone() }
             } catch (e: Exception) {
                 setStep(step, "✕", p.error)
@@ -137,6 +131,60 @@ class SetupActivity : Activity() {
                 runOnUiThread { showError(msg, needsToggle) }
             }
         }
+    }
+
+
+    /** Returns null on success, else a human-readable error. */
+    private fun pingWithRetries(scriptUrl: String, token: String): String? {
+        var lastError = "unknown"
+        for (attempt in 1..6) {
+            try {
+                val res = GoogleApi.bridgePing(scriptUrl, token)
+                if (res.optBoolean("ok")) return null
+                lastError = res.optString("error", "unknown")
+            } catch (e: GoogleApi.ApiException) {
+                lastError = if (e.code == 403) "HTTP 403 (authorization needed)"
+                            else "HTTP ${e.code}"
+            } catch (e: Exception) {
+                lastError = e.message ?: "network"
+            }
+            Thread.sleep(4000)
+        }
+        return lastError
+    }
+
+    /** The deployed script needs its owner's one-time authorization
+     *  before anonymous token calls work. Guide the user through it,
+     *  then re-test the same bridge (no re-setup). */
+    private fun showPingHelp(error: String) {
+        val p = Ui.palette(this)
+        val card = Ui.card(body)
+        Ui.label(card, "One Google approval needed")
+        Ui.text(card, "Your bridge is built and deployed, but Google wants " +
+            "you to approve the script once before it answers callers " +
+            "($error). Tap below, choose the same account, approve, " +
+            "come back and test again.", 14.5f)
+        Ui.primaryButton(card, "Approve bridge in browser") {
+            val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
+            val chooser = "https://accounts.google.com/AccountChooser?continue=" +
+                java.net.URLEncoder.encode(url, "UTF-8")
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(chooser)))
+        }
+        Ui.ghostButton(card, "Test ping again") {
+            val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
+            val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+            Toast.makeText(this, "Pinging your bridge…", Toast.LENGTH_SHORT).show()
+            thread {
+                val err = pingWithRetries(url, token)
+                runOnUiThread {
+                    if (err == null) showDone()
+                    else Toast.makeText(this,
+                        "Still not answering ($err). Approve in the browser first.",
+                        Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        Ui.ghostButton(body, "Run setup again (creates a fresh bridge)") { runSetup() }
     }
 
     private fun showError(message: String, needsToggle: Boolean) {
