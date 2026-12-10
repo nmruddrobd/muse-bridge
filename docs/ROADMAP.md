@@ -71,3 +71,10 @@ we go: ✅ pass · ❌ fail · ⏳ pending · 🧪 in test.
   (ON/OFF + live state), survives swipe-from-recents, boot receiver
   restarts it if it was ON, request polling + Info status writes.
 - Token rotation, per-token rate limiting in the script.
+
+- 2026-12-10 evening: owner created a dedicated Gmail
+  (musebridgeapp@gmail.com) so his personal Gmail never shows on the
+  consent/warning screen. Added as project Owner via IAM, invitation
+  accepted, Branding support email + developer contact switched to it
+  ("Branding changes saved"). App sign-in should use this account so
+  the Sheet/Script live there too.
