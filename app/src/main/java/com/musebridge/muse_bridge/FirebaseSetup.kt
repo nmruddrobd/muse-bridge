@@ -68,13 +68,26 @@ object FirebaseSetup {
         }
         if (!ready) throw IllegalStateException("Project did not become active in time.")
 
-        // 2) Add Firebase to it.
+        // 2) Enable Firebase API inside the new project, then add
+        //    Firebase. IAM can take a minute to propagate on a fresh
+        //    project, so retry instead of failing on the first 403.
         step("Adding Firebase…")
-        val (c2, t2) = call(
-            access, "POST",
-            "https://firebase.googleapis.com/v1beta1/projects/$projectId:addFirebase",
-            JSONObject()
-        )
+        call(access, "POST",
+            "https://serviceusage.googleapis.com/v1/projects/$projectId/" +
+                "services/firebase.googleapis.com:enable", JSONObject())
+        var c2 = 0
+        var t2 = ""
+        for (attempt in 1..6) {
+            val r = call(
+                access, "POST",
+                "https://firebase.googleapis.com/v1beta1/projects/$projectId:addFirebase",
+                JSONObject()
+            )
+            c2 = r.first; t2 = r.second
+            if (c2 in 200..299) break
+            step("Adding Firebase… (retry $attempt)")
+            Thread.sleep(15000)
+        }
         if (c2 !in 200..299) {
             throw IllegalStateException("addFirebase failed ($c2): ${t2.take(300)}")
         }
