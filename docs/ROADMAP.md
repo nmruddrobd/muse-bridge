@@ -78,3 +78,12 @@ we go: ✅ pass · ❌ fail · ⏳ pending · 🧪 in test.
   accepted, Branding support email + developer contact switched to it
   ("Branding changes saved"). App sign-in should use this account so
   the Sheet/Script live there too.
+
+- 2026-12-10 night: Step 3 COMPLETE end-to-end. Sign-in as
+  musebridgeapp@gmail.com, Apps Script API toggle enabled in that
+  account, setup created Sheet+Script+deployment; ping initially
+  HTTP 403 until owner authorized the script once in the editor
+  (Run setup -> Review permissions -> consent); after propagation
+  ping succeeded, "Your bridge is live", Usage log shows Muse ping ok.
+  Note: 2 earlier orphan Sheet/Script pairs from failed attempts exist
+  in the account (harmless; delete manually if desired).
