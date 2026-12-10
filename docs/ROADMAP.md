@@ -64,7 +64,10 @@ we go: ✅ pass · ❌ fail · ⏳ pending · 🧪 in test.
 - ⏳ Local port on the caller side ⇄ DataChannel
 - 🧪 Test: SSH into Termux through the bridge, run a command
 
-## Step 5 — Hardening
-- ⏳ Foreground service / wake-up behaviour on MIUI
-- ⏳ Token rotation, request expiry (pending requests die in 5 min)
-- ⏳ Rate-limit guard in the script (per-token call cap per minute)
+## Step 5 — always-on hardening (owner-directed plan: docs/ALWAYS-ON-PLAN.md)
+- First-run permission wizard: notifications, battery "No restrictions"
+  (stock dialog + MIUI page), MIUI Autostart deep-link, recents-lock hint.
+- BridgeService foreground service: persistent control notification
+  (ON/OFF + live state), survives swipe-from-recents, boot receiver
+  restarts it if it was ON, request polling + Info status writes.
+- Token rotation, per-token rate limiting in the script.
