@@ -15,7 +15,7 @@ we go: ✅ pass · ❌ fail · ⏳ pending · 🧪 in test.
 - ✅ First bridge code (`apps-script/Code.gs`) written + syntax-checked
 
 ## Step 1 — Apps Script bridge (in owner's Google account)
-- ✅ Kotlin rebuild verified 2026-12-10: GitHub Actions build SUCCESS, debug+release APKs signed with the one project keystore; the artifact zip holding BOTH APKs is 946,059 bytes (~0.9 MB total) — far under the 20 MB ceiling
+- ✅ Kotlin rebuild verified 2026-12-10: GitHub Actions build SUCCESS, debug+release APKs signed with the one project keystore; exact sizes: release APK 78,957 bytes (~79 KB), debug APK 879,915 bytes (~0.88 MB). Release APK installed on the owner phone 2026-12-10 via adb (package com.musebridge.muse_bridge, versionName 0.1.0, verified with pm/dumpsys); the APK zip was downloaded directly on the phone, never to Muse VM.
 - ⏳ `setup()` creates Info/Tokens/Requests/Log tabs with headers
 - ⏳ Token validation by SHA-256 hash against `Tokens` tab
 - ⏳ `request_connect` writes a pending request + a Log row
