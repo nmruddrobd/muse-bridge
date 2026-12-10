@@ -39,8 +39,12 @@ we go: ✅ pass · ❌ fail · ⏳ pending · 🧪 in test.
 - APIs enabled: Drive, Sheets, Apps Script
 - OAuth consent: External, Testing status; scopes declared: drive.file,
   spreadsheets, script.projects, script.deployments; owner Gmail added
-  as test user (Testing refresh tokens expire in 7 days — setup is
-  one-time, re-auth only if setup is ever redone)
+  as test user; app then PUBLISHED to production the same day
+  (unverified — warning screen remains, but no 7-day token expiry
+  and no test-user list needed for other users). Publishing needed
+  Branding links: privacy policy/homepage/terms point to a public
+  gist (gist.github.com/nmruddrobd/502e7d1a11eba07e9dfeeb1824e164dc,
+  source in docs/privacy-policy.md), authorized domain github.com
 - Android OAuth client "Muse Bridge Android" created (package
   com.musebridge.muse_bridge, SHA-1 46:2A:AF:6F:...:D9:4D):
   Client ID `291511281788-hi6lj5ddoh831se3oi6v4dua2kob40q9.apps.googleusercontent.com`
