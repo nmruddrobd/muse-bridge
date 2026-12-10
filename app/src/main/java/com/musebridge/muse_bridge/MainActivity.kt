@@ -178,7 +178,7 @@ class MainActivity : Activity() {
                     ?: throw IllegalStateException("signed out")
                 val scriptId = Store.get(this, Store.K_SCRIPT_ID)
                     ?: throw IllegalStateException("no script yet")
-                GoogleApi.updateBridgeScript(access, scriptId)
+                GoogleApi.updateBridgeScript(access, scriptId, Store.get(this, Store.K_SCRIPT_URL))
                 "Bridge script updated — same URL, same token"
             } catch (e: Exception) {
                 "Update failed: ${e.message}"

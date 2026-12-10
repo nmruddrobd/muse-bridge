@@ -164,7 +164,7 @@ object GoogleApi {
 
     /** Uploads the newest bridge code and points the existing web-app
      *  deployment at it. The URL (and token) stay the same. */
-    fun updateBridgeScript(access: String, scriptId: String) {
+    fun updateBridgeScript(access: String, scriptId: String, currentUrl: String?) {
         uploadScript(access, scriptId)
         val version = request(
             "POST", "https://script.googleapis.com/v1/projects/$scriptId/versions",
@@ -180,7 +180,11 @@ object GoogleApi {
             val eps = d.optJSONArray("entryPoints") ?: continue
             var isWebApp = false
             for (j in 0 until eps.length()) {
-                if (eps.getJSONObject(j).optJSONObject("webApp") != null) isWebApp = true
+                val webApp = eps.getJSONObject(j).optJSONObject("webApp")
+                if (webApp != null &&
+                    (currentUrl == null || webApp.optString("url") == currentUrl)) {
+                    isWebApp = true
+                }
             }
             if (!isWebApp) continue
             val depId = d.getString("deploymentId")
