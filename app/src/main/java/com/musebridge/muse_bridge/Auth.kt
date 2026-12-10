@@ -210,9 +210,23 @@ object Auth {
         return access
     }
 
+    /** Full sign-out: revoke the refresh token at Google (best effort),
+     *  then wipe auth + setup state from this phone. The Sheet/Script
+     *  stay in the Google account; signing in again runs setup afresh. */
     fun signOut(ctx: Context) {
-        listOf(Store.K_REFRESH, Store.K_ACCESS, Store.K_ACCESS_EXP, Store.K_EMAIL)
-            .forEach { Store.remove(ctx, it) }
+        val refresh = Store.get(ctx, Store.K_REFRESH)
+        if (refresh != null) {
+            try {
+                postForm("https://oauth2.googleapis.com/revoke",
+                    mapOf("token" to refresh))
+            } catch (e: Exception) { /* local wipe still proceeds */ }
+        }
+        listOf(
+            Store.K_REFRESH, Store.K_ACCESS, Store.K_ACCESS_EXP, Store.K_EMAIL,
+            Store.K_SHEET_ID, Store.K_SCRIPT_ID, Store.K_SCRIPT_URL,
+            Store.K_MUSE_TOKEN, Store.K_PKCE_VERIFIER, Store.K_OAUTH_STATE,
+            Store.K_AUTH_ERROR
+        ).forEach { Store.remove(ctx, it) }
     }
 
     private fun postForm(url: String, form: Map<String, String>): JSONObject? {

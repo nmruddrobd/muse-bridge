@@ -21,6 +21,7 @@ class MainActivity : Activity() {
     private lateinit var serverLine: TextView
     private lateinit var primaryBtn: Button
     private lateinit var pasteBtn: Button
+    private lateinit var signOutBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,6 +74,7 @@ class MainActivity : Activity() {
         pasteBtn = Ui.ghostButton(root, "Browser didn't come back? Paste the link") {
             askPasteLink()
         }
+        signOutBtn = Ui.ghostButton(root, "Sign out") { confirmSignOut() }
 
         // — Rooms —
         Ui.navRow(root, "Tk", "Tokens", "One named key per caller — Muse gets its own") {
@@ -111,6 +113,12 @@ class MainActivity : Activity() {
         pasteBtn.visibility =
             if (!signedIn && Store.get(this, Store.K_OAUTH_STATE) != null)
                 android.view.View.VISIBLE else android.view.View.GONE
+        signOutBtn.visibility =
+            if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
+        if (signedIn) {
+            signOutBtn.text = "Sign out" +
+                (if (email != null) " ($email)" else "")
+        }
 
         thread {
             val banner = SshCheck.banner()
@@ -129,6 +137,29 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun confirmSignOut() {
+        val email = Store.get(this, Store.K_EMAIL)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Sign out?")
+            .setMessage(
+                "This removes " + (email ?: "your account") + " from this phone " +
+                "and revokes the app's Google permission.\n\n" +
+                "The bridge Sheet and Script stay in that Google account. " +
+                "Signing in again will run setup afresh and create a new bridge.")
+            .setPositiveButton("Sign out") { _, _ ->
+                thread {
+                    Auth.signOut(this)
+                    runOnUiThread {
+                        android.widget.Toast.makeText(
+                            this, "Signed out", android.widget.Toast.LENGTH_SHORT).show()
+                        onResume()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun askPasteLink() {
