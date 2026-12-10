@@ -191,26 +191,17 @@ function doPost(e) {
 
 
 
-/** Delete Stream/Requests rows older than 1 hour so the Sheet stays
- *  small and every read stays fast. Log is kept (usage history). */
+/** Keep the Sheet small and fast: whenever Stream or Requests grows
+ *  past 200 rows, the oldest rows are deleted automatically.
+ *  Usage Log is kept as history. */
 function cleanupOld_() {
-  var cutoff = Date.now() - 60 * 60 * 1000;
-  [['Stream', 5], ['Requests', 2]].forEach(function (spec) {
-    var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(spec[0]);
-    if (!sh || sh.getLastRow() < 2) return;
-    var times = sh.getRange(2, spec[1], sh.getLastRow() - 1, 1).getValues();
-    var old = 0;
-    for (var i = 0; i < times.length; i++) {
-      var t = new Date(times[i][0]).getTime();
-      if (t && t < cutoff) old++; else break;
-    }
-    if (old > 0) sh.deleteRows(2, old);
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ['Stream', 'Requests'].forEach(function (name) {
+    var sh = ss.getSheetByName(name);
+    if (!sh) return;
+    var excess = sh.getLastRow() - 1 - 200;
+    if (excess > 0) sh.deleteRows(2, excess);
   });
-  // Hard cap as a second guard.
-  var stream = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Stream');
-  if (stream && stream.getLastRow() > 1500) {
-    stream.deleteRows(2, stream.getLastRow() - 1000);
-  }
 }
 
 /** Stream tab, created on first use (older bridges predate it). */
