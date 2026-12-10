@@ -32,7 +32,11 @@ class SignInService : Service() {
             .setContentIntent(openApp)
             .setOngoing(true)
             .build()
-        startForeground(1, notification)
+        // Explicit type: without it Android stops this FGS on a short
+        // timeout ("Stop FGS timeout" in logcat, 2026-12-11), killing
+        // the loopback listener before Google redirects back.
+        startForeground(1, notification,
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
 
         val redirectUri = "http://127.0.0.1:${Config.LOOPBACK_PORT}/oauth2redirect"
         thread(isDaemon = true) {

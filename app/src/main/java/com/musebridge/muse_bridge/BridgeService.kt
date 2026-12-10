@@ -55,7 +55,8 @@ class BridgeService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Muse Bridge", NotificationManager.IMPORTANCE_LOW)
                 .apply { description = "Bridge on/off and live state" })
-        startForeground(NOTIF_ID, buildNotification())
+        startForeground(NOTIF_ID, buildNotification(),
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
