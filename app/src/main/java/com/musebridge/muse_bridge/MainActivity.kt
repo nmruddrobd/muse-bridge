@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var bridgeToggleLabel: TextView
     private lateinit var updateBtn: Button
     private lateinit var fastBtn: Button
+    private lateinit var reauthBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,6 +98,9 @@ class MainActivity : Activity() {
         fastBtn = Ui.ghostButton(root, "Set up fast lane (your Firebase)") {
             setupFastLane()
         }
+        reauthBtn = Ui.ghostButton(root, "Re-authorize (new permissions)") {
+            Auth.startSignIn(this)
+        }
         signOutBtn = Ui.ghostButton(root, "Sign out") { confirmSignOut() }
 
         // — Rooms —
@@ -144,6 +148,8 @@ class MainActivity : Activity() {
         updateBtn.visibility =
             if (setUp) android.view.View.VISIBLE else android.view.View.GONE
         fastBtn.visibility =
+            if (setUp) android.view.View.VISIBLE else android.view.View.GONE
+        reauthBtn.visibility =
             if (setUp) android.view.View.VISIBLE else android.view.View.GONE
         fastBtn.text = if (Store.get(this, Store.K_FB_URL) != null)
             "Fast lane ready ✓ (tap to redo)" else
