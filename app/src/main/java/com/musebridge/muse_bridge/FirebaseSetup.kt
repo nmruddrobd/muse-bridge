@@ -20,6 +20,8 @@ object FirebaseSetup {
         conn.requestMethod = method
         conn.setRequestProperty("Authorization", "Bearer $access")
         conn.setRequestProperty("Content-Type", "application/json")
+        // Quota/billing project for API calls = the OAuth client project.
+        conn.setRequestProperty("X-Goog-User-Project", "muse-bridge-517310")
         conn.connectTimeout = 30000
         conn.readTimeout = 60000
         if (body != null) {
