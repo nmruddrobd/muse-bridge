@@ -87,3 +87,16 @@ we go: ✅ pass · ❌ fail · ⏳ pending · 🧪 in test.
   ping succeeded, "Your bridge is live", Usage log shows Muse ping ok.
   Note: 2 earlier orphan Sheet/Script pairs from failed attempts exist
   in the account (harmless; delete manually if desired).
+
+- 2026-12-10 night: ALWAYS-ON + REAL SESSION COMPLETE (v0.4.1).
+  BridgeService FGS + ON/OFF notification + boot receiver + wizard
+  (notifications/battery/autostart verified on-device). Muse VM
+  network is proxy-only (UDP blocked, direct TCP intercepted), so
+  WebRTC P2P cannot reach it; session transport is sheet-stream:
+  base64 SSH-ciphertext chunks via the owner's Sheet Stream tab
+  (Apps Script v0.2.0), bridged by the service to Termux sshd.
+  E2E PROVEN: tools/bridge_ssh.py from the VM ran
+  `whoami; hostname; date` on the phone through the bridge
+  (u0_a490, exit 0). WebRTC remains future work for open-network
+  callers. Note: Apps Script daily runtime quota limits heavy
+  polling; fine for command sessions.

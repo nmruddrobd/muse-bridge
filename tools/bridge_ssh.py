@@ -41,6 +41,7 @@ class ChunkSocket:
         self.after = 0
         self.buf = bytearray()
         self.closed = False
+        self._closed = False
         self.lock = threading.Lock()
         self.poller = threading.Thread(target=self._poll, daemon=True)
         self.poller.start()
@@ -83,8 +84,15 @@ class ChunkSocket:
     def settimeout(self, t):
         pass
 
+    def gettimeout(self):
+        return None
+
+    def fileno(self):
+        return -1
+
     def close(self):
         self.closed = True
+        self._closed = True
         try:
             call("close_session", session=self.session)
         except Exception:
