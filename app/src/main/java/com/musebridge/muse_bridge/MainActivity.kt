@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var bridgeToggle: BridgeToggleView
     private lateinit var bridgeToggleLabel: TextView
     private lateinit var updateBtn: Button
+    private lateinit var fastBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +94,9 @@ class MainActivity : Activity() {
             askPasteLink()
         }
         updateBtn = Ui.ghostButton(root, "Update bridge script") { updateBridge() }
+        fastBtn = Ui.ghostButton(root, "Set up fast lane (your Firebase)") {
+            setupFastLane()
+        }
         signOutBtn = Ui.ghostButton(root, "Sign out") { confirmSignOut() }
 
         // — Rooms —
@@ -139,6 +143,11 @@ class MainActivity : Activity() {
             if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
         updateBtn.visibility =
             if (setUp) android.view.View.VISIBLE else android.view.View.GONE
+        fastBtn.visibility =
+            if (setUp) android.view.View.VISIBLE else android.view.View.GONE
+        fastBtn.text = if (Store.get(this, Store.K_FB_URL) != null)
+            "Fast lane ready ✓ (tap to redo)" else
+            "Set up fast lane (your Firebase)"
         refreshToggle(setUp)
         // If it was ON, make sure the service is actually running
         // (e.g. after force-stop, opening the app restores it).
@@ -201,6 +210,50 @@ class MainActivity : Activity() {
         bridgeToggle.alpha = if (setUp) 1f else 0.4f
         bridgeToggleLabel.text = if (on) "ON" else "OFF"
         bridgeToggleLabel.setTextColor(if (on) p.success else p.textDim)
+    }
+
+    private fun setupFastLane() {
+        fastBtn.isEnabled = false
+        fastBtn.text = "Setting up fast lane…"
+        kotlin.concurrent.thread {
+            try {
+                val access = Auth.accessToken(this)
+                    ?: throw IllegalStateException(
+                        "Sign in again first — new permissions are needed.")
+                val res = FirebaseSetup.provision(access) { msg ->
+                    runOnUiThread { fastBtn.text = msg }
+                }
+                Store.put(this, Store.K_FB_PROJECT, res.projectId)
+                Store.put(this, Store.K_FB_URL, res.databaseUrl)
+                BridgeLog.add(this, "Fast lane ready: ${res.projectId}")
+                // Record in the sheet so callers can find the fast lane.
+                try {
+                    val sheetId = Store.get(this, Store.K_SHEET_ID)
+                    if (sheetId != null) {
+                        GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                            listOf("fb_url", res.databaseUrl))
+                        GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                            listOf("fb_project", res.projectId))
+                    }
+                } catch (e: Exception) { /* sheet note is best-effort */ }
+                runOnUiThread {
+                    fastBtn.isEnabled = true
+                    onResume()
+                    android.widget.Toast.makeText(this,
+                        "Fast lane ready: ${res.databaseUrl}",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                BridgeLog.add(this, "Fast lane setup failed: ${e.message}")
+                runOnUiThread {
+                    fastBtn.isEnabled = true
+                    fastBtn.text = "Set up fast lane (your Firebase)"
+                    android.widget.Toast.makeText(this,
+                        "Fast lane failed: ${e.message}",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     private fun updateBridge() {

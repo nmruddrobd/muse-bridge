@@ -30,6 +30,8 @@ object Store {
     const val K_OAUTH_STATE = "oauth_state"
     const val K_AUTH_ERROR = "auth_error"
     const val K_BRIDGE_ON = "bridge_on"
+    const val K_FB_PROJECT = "fb_project"
+    const val K_FB_URL = "fb_url"
     const val K_WIZARD_DONE = "wizard_done"
     const val K_AUTOSTART_SEEN = "autostart_seen"
     const val K_RECENTS_SEEN = "recents_seen"

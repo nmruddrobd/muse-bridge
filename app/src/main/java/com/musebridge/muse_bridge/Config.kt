@@ -21,7 +21,9 @@ object Config {
         "https://www.googleapis.com/auth/drive.file",
         "https://www.googleapis.com/auth/spreadsheets",
         "https://www.googleapis.com/auth/script.projects",
-        "https://www.googleapis.com/auth/script.deployments"
+        "https://www.googleapis.com/auth/script.deployments",
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/firebase"
     )
-    const val APP_VERSION = "0.4.7"
+    const val APP_VERSION = "0.5.0"
 }
