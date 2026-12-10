@@ -160,22 +160,28 @@ def main():
     print("[bridge] SSH handshake over sheet-stream …", file=sys.stderr)
     transport.connect(username="u0_a490", pkey=key)
     print("[bridge] SSH authenticated ✓", file=sys.stderr)
-    chan = transport.open_session(timeout=60)
-    chan.settimeout(120)
-    chan.exec_command(cmd)
-    out = b""
-    while True:
-        data = chan.recv(65536)
-        if not data:
-            break
-        out += data
-    err = b""
-    while chan.recv_stderr_ready():
-        err += chan.recv_stderr(65536)
-    print(out.decode(errors="replace"), end="")
-    if err:
-        print(err.decode(errors="replace"), file=sys.stderr, end="")
-    print(f"[bridge] exit={chan.recv_exit_status()}", file=sys.stderr)
+    # Batch mode: commands separated by ";;" run one after another in
+    # the SAME session, so the slow session-open is paid only once.
+    for one in [c.strip() for c in cmd.split(";;") if c.strip()]:
+        t0 = time.time()
+        chan = transport.open_session(timeout=60)
+        chan.settimeout(120)
+        chan.exec_command(one)
+        out = b""
+        while True:
+            data = chan.recv(65536)
+            if not data:
+                break
+            out += data
+        err = b""
+        while chan.recv_stderr_ready():
+            err += chan.recv_stderr(65536)
+        print(out.decode(errors="replace"), end="")
+        if err:
+            print(err.decode(errors="replace"), file=sys.stderr, end="")
+        print(f"[bridge] exit={chan.recv_exit_status()} "
+              f"({time.time() - t0:.1f}s) :: {one[:60]}", file=sys.stderr)
+        chan.close()
     transport.close()
     sock.close()
 
