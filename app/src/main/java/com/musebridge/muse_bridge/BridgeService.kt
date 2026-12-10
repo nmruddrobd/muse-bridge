@@ -1,0 +1,319 @@
+package com.musebridge.muse_bridge
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.IBinder
+import android.util.Base64
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.Socket
+import kotlin.concurrent.thread
+
+/**
+ * The always-on heart of Muse Bridge.
+ *
+ * A foreground service with a persistent control notification. It polls
+ * the owner's Sheet for connection requests (7s idle, faster during a
+ * session). A session bridges bytes between the Sheet's Stream tab
+ * (base64 chunks of SSH ciphertext, written by the token-authenticated
+ * Apps Script for callers, by this app via the Sheets API for the
+ * phone) and Termux sshd at 127.0.0.1:8022.
+ *
+ * Why the Sheet carries data: Muse's VM network is proxy-only (no UDP,
+ * no direct TCP), so peer-to-peer WebRTC cannot reach it today. The
+ * Sheet is in the owner's own Google account — no third-party relay,
+ * no VPS — and SSH encryption means the Sheet only ever sees
+ * ciphertext. WebRTC remains the planned upgrade for callers on open
+ * networks.
+ */
+class BridgeService : Service() {
+
+    @Volatile private var running = false
+    @Volatile private var stateText = "Waiting for callers"
+    private var worker: Thread? = null
+
+    // Active session state
+    @Volatile private var sessionId: String? = null
+    @Volatile private var sessionLabel: String? = null
+    private var socket: Socket? = null
+    private var lastCallerSeq = 0
+    private var phoneSeq = 0
+    private val outBuffer = ByteArrayOutputStream()
+    @Volatile private var socketAlive = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Muse Bridge", NotificationManager.IMPORTANCE_LOW)
+                .apply { description = "Bridge on/off and live state" })
+        startForeground(NOTIF_ID, buildNotification())
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            Store.put(this, Store.K_BRIDGE_ON, "0")
+            stopBridge()
+            return START_NOT_STICKY
+        }
+        Store.put(this, Store.K_BRIDGE_ON, "1")
+        if (!running) {
+            running = true
+            worker = thread(name = "bridge-poll") { loop() }
+        }
+        refreshNotification()
+        return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Swiped from recents: the bridge stays on, held by the
+        // foreground notification, until turned off or force-stopped.
+        if (Store.get(this, Store.K_BRIDGE_ON) == "1") {
+            startForegroundService(Intent(this, BridgeService::class.java))
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        running = false
+        closeSession()
+        super.onDestroy()
+    }
+
+    private fun stopBridge() {
+        running = false
+        closeSession()
+        thread {
+            try {
+                val access = Auth.accessToken(this)
+                val sheetId = Store.get(this, Store.K_SHEET_ID)
+                if (access != null && sheetId != null) {
+                    GoogleApi.writeCell(access, sheetId, "Info!B3", "offline")
+                }
+            } catch (e: Exception) { /* best effort */ }
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /* ---------------- polling loop ---------------- */
+
+    private fun loop() {
+        var lastInfoWrite = 0L
+        while (running) {
+            try {
+                val access = Auth.accessToken(this)
+                val sheetId = Store.get(this, Store.K_SHEET_ID)
+                if (access == null || sheetId == null) {
+                    setState("Signed out — open the app")
+                    Thread.sleep(15000)
+                    continue
+                }
+                if (System.currentTimeMillis() - lastInfoWrite > 60000) {
+                    writeInfo(access, sheetId)
+                    lastInfoWrite = System.currentTimeMillis()
+                }
+                if (sessionId == null) {
+                    pollRequests(access, sheetId)
+                    Thread.sleep(7000)
+                } else {
+                    pollStream(access, sheetId)
+                    flushOut(access, sheetId)
+                    if (!socketAlive) {
+                        setState("Session ended")
+                        closeSession()
+                    }
+                    Thread.sleep(800)
+                }
+            } catch (e: InterruptedException) {
+                return
+            } catch (e: Exception) {
+                setState("Waiting — ${e.message?.take(40) ?: "network"}")
+                Thread.sleep(8000)
+            }
+        }
+    }
+
+    private fun writeInfo(access: String, sheetId: String) {
+        // Info rows: 1 header, 2 version, 3 status, 4 last_seen, 5 device
+        try {
+            val rows = GoogleApi.readRange(access, sheetId, "Info!A1:B20")
+            fun rowOf(key: String): Int {
+                for (i in rows.indices) if (rows[i].getOrNull(0) == key) return i + 1
+                return -1
+            }
+            var r = rowOf("status")
+            if (r < 0) {
+                GoogleApi.appendRow(access, sheetId, "Info!A:B", listOf("status", "online"))
+            } else GoogleApi.writeCell(access, sheetId, "Info!B$r", "online")
+            r = rowOf("last_seen")
+            if (r < 0) {
+                GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                    listOf("last_seen", GoogleApi.nowIso()))
+            } else GoogleApi.writeCell(access, sheetId, "Info!B$r", GoogleApi.nowIso())
+        } catch (e: Exception) { /* status is best effort */ }
+    }
+
+    private fun pollRequests(access: String, sheetId: String) {
+        val rows = GoogleApi.readRange(access, sheetId, "Requests!A2:G100")
+        for ((idx, row) in rows.withIndex()) {
+            if (row.size < 6) continue
+            val status = row[4]
+            if (status != "pending") continue
+            val payload = try { JSONObject(row[5]) } catch (e: Exception) { JSONObject() }
+            val session = payload.optString("session")
+            if (session.isEmpty()) continue
+            // Answer: connect to sshd, then mark answered.
+            if (openSshSocket()) {
+                sessionId = session
+                sessionLabel = row.getOrNull(2) ?: "caller"
+                lastCallerSeq = 0
+                phoneSeq = 0
+                GoogleApi.writeCell(access, sheetId, "Requests!E${idx + 2}", "answered")
+                GoogleApi.writeCell(access, sheetId, "Requests!G${idx + 2}",
+                    JSONObject().put("transport", "sheet-stream").toString())
+                setState("Connected: $sessionLabel")
+            } else {
+                GoogleApi.writeCell(access, sheetId, "Requests!E${idx + 2}", "ssh_asleep")
+                setState("SSH asleep — open Termux")
+            }
+            return
+        }
+        if (stateText.startsWith("Connected") || stateText.startsWith("Session")) {
+            setState("Waiting for callers")
+        }
+    }
+
+    private fun openSshSocket(): Boolean {
+        return try {
+            val s = Socket("127.0.0.1", 8022)
+            s.tcpNoDelay = true
+            socket = s
+            socketAlive = true
+            thread(name = "bridge-sshd-reader") {
+                val buf = ByteArray(16384)
+                try {
+                    while (socketAlive) {
+                        val n = s.getInputStream().read(buf)
+                        if (n < 0) break
+                        synchronized(outBuffer) { outBuffer.write(buf, 0, n) }
+                    }
+                } catch (e: Exception) { /* closed */ }
+                socketAlive = false
+            }
+            true
+        } catch (e: Exception) {
+            socketAlive = false
+            false
+        }
+    }
+
+    private fun pollStream(access: String, sheetId: String) {
+        val session = sessionId ?: return
+        val rows = GoogleApi.readRange(access, sheetId, "Stream!A2:E4000")
+        val fresh = rows.filter {
+            it.size >= 4 && it[0] == session && it[2] == "caller" &&
+                (it[1].toIntOrNull() ?: 0) > lastCallerSeq
+        }.sortedBy { it[1].toIntOrNull() ?: 0 }
+        for (row in fresh) {
+            val seq = row[1].toIntOrNull() ?: continue
+            if (seq <= lastCallerSeq) continue
+            val bytes = Base64.decode(row[3], Base64.DEFAULT)
+            socket?.getOutputStream()?.apply { write(bytes); flush() }
+            lastCallerSeq = seq
+        }
+        // Session closed by caller?
+        val reqs = GoogleApi.readRange(access, sheetId, "Requests!A2:G100")
+        val mine = reqs.firstOrNull { it.size >= 6 && it[5].contains(session) }
+        if (mine != null && mine[4] == "closed") {
+            setState("Session ended")
+            closeSession()
+        }
+    }
+
+    private fun flushOut(access: String, sheetId: String) {
+        val session = sessionId ?: return
+        val bytes: ByteArray
+        synchronized(outBuffer) {
+            if (outBuffer.size() == 0) return
+            bytes = outBuffer.toByteArray()
+            outBuffer.reset()
+        }
+        var off = 0
+        while (off < bytes.size) {
+            val end = minOf(off + 12000, bytes.size)
+            phoneSeq++
+            GoogleApi.appendRow(access, sheetId, "Stream!A:E", listOf(
+                session, phoneSeq.toString(), "phone",
+                Base64.encodeToString(bytes.copyOfRange(off, end), Base64.NO_WRAP),
+                GoogleApi.nowIso()))
+            off = end
+        }
+    }
+
+    private fun closeSession() {
+        socketAlive = false
+        try { socket?.close() } catch (e: Exception) { }
+        socket = null
+        sessionId = null
+        sessionLabel = null
+        synchronized(outBuffer) { outBuffer.reset() }
+    }
+
+    /* ---------------- notification ---------------- */
+
+    private fun setState(text: String) {
+        if (stateText != text) {
+            stateText = text
+            refreshNotification()
+        }
+    }
+
+    private fun refreshNotification() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(NOTIF_ID, buildNotification())
+    }
+
+    private fun buildNotification(): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val stopIntent = PendingIntent.getService(
+            this, 1,
+            Intent(this, BridgeService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setContentTitle("Muse Bridge — ON")
+            .setContentText(stateText)
+            .setContentIntent(openIntent)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Turn off", stopIntent).build())
+            .addAction(Notification.Action.Builder(null, "Open app", openIntent).build())
+            .build()
+    }
+
+    companion object {
+        const val CHANNEL = "bridge"
+        const val NOTIF_ID = 42
+        const val ACTION_STOP = "com.musebridge.STOP"
+
+        fun start(ctx: Context) {
+            ctx.startForegroundService(Intent(ctx, BridgeService::class.java))
+        }
+
+        fun stop(ctx: Context) {
+            ctx.startService(
+                Intent(ctx, BridgeService::class.java).setAction(ACTION_STOP))
+        }
+
+        fun isOn(ctx: Context): Boolean = Store.get(ctx, Store.K_BRIDGE_ON) == "1"
+    }
+}

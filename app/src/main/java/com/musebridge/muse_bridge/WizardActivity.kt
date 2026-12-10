@@ -1,0 +1,121 @@
+package com.musebridge.muse_bridge
+
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * First-run permission wizard for always-on operation. Each row shows
+ * its live state and opens the exact settings screen. Re-checked on
+ * every resume; reachable again from Home.
+ */
+class WizardActivity : Activity() {
+
+    private lateinit var body: LinearLayout
+    private val stateViews = mutableListOf<Pair<TextView, () -> Boolean>>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        body = Ui.screen(this, "Always on", "Keep the bridge awake")
+        Ui.text(body, "Android and MIUI both try to put background apps to sleep. " +
+            "These four switches are the strongest legal combination to keep " +
+            "your bridge reachable. Tap each row, turn it on, come back — " +
+            "the row turns green when it is done.", 14.5f)
+
+        row("1 · Notifications",
+            "The bridge's face and remote control: ON/OFF and live state.",
+            { notificationsOn() }) {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 11)
+            }
+        }
+        row("2 · Battery: No restrictions",
+            "Stops MIUI from killing the bridge to save power.",
+            { batteryUnrestricted() }) {
+            try {
+                startActivity(Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")))
+            } catch (e: Exception) {
+                openAppDetails()
+            }
+        }
+        row("3 · Autostart (MIUI)",
+            "Lets the bridge come back after a reboot or a kill.",
+            { Store.get(this, Store.K_AUTOSTART_SEEN) == "1" }) {
+            Store.put(this, Store.K_AUTOSTART_SEEN, "1")
+            val intents = listOf(
+                Intent().setComponent(ComponentName(
+                    "com.miui.securitycenter",
+                    "com.miui.permcenter.autostart.AutoStartManagementActivity")),
+                Intent("miui.intent.action.OP_AUTO_START").addCategory(Intent.CATEGORY_DEFAULT)
+            )
+            var opened = false
+            for (i in intents) {
+                try {
+                    i.putExtra("package_name", packageName)
+                    startActivity(i); opened = true; break
+                } catch (e: Exception) { /* try next */ }
+            }
+            if (!opened) openAppDetails()
+        }
+        row("4 · Lock in Recents (optional)",
+            "Open Recents, long-press Muse Bridge, tap the lock. Extra safety.",
+            { Store.get(this, Store.K_RECENTS_SEEN) == "1" }) {
+            Store.put(this, Store.K_RECENTS_SEEN, "1")
+            refreshStates()
+        }
+
+        Ui.primaryButton(body, "Done — back to Home") {
+            Store.put(this, Store.K_WIZARD_DONE, "1")
+            finish()
+        }
+        Ui.animateIn(body)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshStates()
+    }
+
+    private fun row(title: String, sub: String, done: () -> Boolean, onTap: () -> Unit) {
+        val card = Ui.card(body)
+        Ui.text(card, title, 16f, Ui.palette(this).text, bold = true)
+        Ui.text(card, sub, 13.5f)
+        val state = Ui.text(card, "", 13.5f)
+        stateViews.add(state to done)
+        card.setOnClickListener { onTap() }
+    }
+
+    private fun refreshStates() {
+        val p = Ui.palette(this)
+        for ((view, done) in stateViews) {
+            val ok = try { done() } catch (e: Exception) { false }
+            view.text = if (ok) "● Done" else "○ Tap to open settings"
+            view.setTextColor(if (ok) p.success else p.accent)
+        }
+    }
+
+    private fun notificationsOn(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 33) return true
+        return checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun batteryUnrestricted(): Boolean {
+        val pm = getSystemService(PowerManager::class.java)
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun openAppDetails() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:$packageName")))
+    }
+}

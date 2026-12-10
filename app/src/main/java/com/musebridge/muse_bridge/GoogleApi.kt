@@ -162,6 +162,41 @@ object GoogleApi {
         throw IllegalStateException("Deployment returned no web app URL")
     }
 
+    /** Uploads the newest bridge code and points the existing web-app
+     *  deployment at it. The URL (and token) stay the same. */
+    fun updateBridgeScript(access: String, scriptId: String) {
+        uploadScript(access, scriptId)
+        val version = request(
+            "POST", "https://script.googleapis.com/v1/projects/$scriptId/versions",
+            access, JSONObject().put("description", "Muse Bridge ${Config.APP_VERSION}")
+        )
+        val versionNumber = version.getInt("versionNumber")
+        val list = request(
+            "GET", "https://script.googleapis.com/v1/projects/$scriptId/deployments",
+            access, null)
+        val deployments = list.optJSONArray("deployments") ?: JSONArray()
+        for (i in 0 until deployments.length()) {
+            val d = deployments.getJSONObject(i)
+            val eps = d.optJSONArray("entryPoints") ?: continue
+            var isWebApp = false
+            for (j in 0 until eps.length()) {
+                if (eps.getJSONObject(j).optJSONObject("webApp") != null) isWebApp = true
+            }
+            if (!isWebApp) continue
+            val depId = d.getString("deploymentId")
+            request(
+                "PUT",
+                "https://script.googleapis.com/v1/projects/$scriptId/deployments/$depId",
+                access,
+                JSONObject().put("deploymentConfig", JSONObject()
+                    .put("versionNumber", versionNumber)
+                    .put("manifestFileName", "appsscript")
+                    .put("description", "Muse Bridge bridge endpoint")))
+            return
+        }
+        throw IllegalStateException("No web-app deployment found to update")
+    }
+
     /** Calls the deployed bridge exactly like an external caller would. */
     fun bridgePing(scriptUrl: String, token: String): JSONObject {
         val body = JSONObject().put("token", token).put("action", "ping")

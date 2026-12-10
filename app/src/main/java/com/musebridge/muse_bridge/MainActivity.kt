@@ -22,6 +22,8 @@ class MainActivity : Activity() {
     private lateinit var primaryBtn: Button
     private lateinit var pasteBtn: Button
     private lateinit var signOutBtn: Button
+    private lateinit var bridgeBtn: Button
+    private lateinit var updateBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,6 +76,22 @@ class MainActivity : Activity() {
         pasteBtn = Ui.ghostButton(root, "Browser didn't come back? Paste the link") {
             askPasteLink()
         }
+        bridgeBtn = Ui.primaryButton(root, "Turn bridge ON") {
+            if (BridgeService.isOn(this)) {
+                BridgeService.stop(this)
+            } else {
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    requestPermissions(
+                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+                }
+                BridgeService.start(this)
+                if (Store.get(this, Store.K_WIZARD_DONE) == null) {
+                    startActivity(Intent(this, WizardActivity::class.java))
+                }
+            }
+            onResume()
+        }
+        updateBtn = Ui.ghostButton(root, "Update bridge script") { updateBridge() }
         signOutBtn = Ui.ghostButton(root, "Sign out") { confirmSignOut() }
 
         // — Rooms —
@@ -82,6 +100,9 @@ class MainActivity : Activity() {
         }
         Ui.navRow(root, "Us", "Usage", "Who used the bridge, and when") {
             startActivity(Intent(this, UsageActivity::class.java))
+        }
+        Ui.navRow(root, "Aw", "Always-on switches", "Notifications, battery, autostart — keep it awake") {
+            startActivity(Intent(this, WizardActivity::class.java))
         }
         Ui.navRow(root, "Sh", "Termux SSH guide", "Five steps, with a live sshd test") {
             startActivity(Intent(this, GuideActivity::class.java))
@@ -115,6 +136,15 @@ class MainActivity : Activity() {
                 android.view.View.VISIBLE else android.view.View.GONE
         signOutBtn.visibility =
             if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
+        bridgeBtn.visibility =
+            if (setUp) android.view.View.VISIBLE else android.view.View.GONE
+        updateBtn.visibility =
+            if (setUp) android.view.View.VISIBLE else android.view.View.GONE
+        bridgeBtn.text = if (BridgeService.isOn(this))
+            "Bridge is ON — tap to turn off" else "Turn bridge ON"
+        // If it was ON, make sure the service is actually running
+        // (e.g. after force-stop, opening the app restores it).
+        if (setUp && BridgeService.isOn(this)) BridgeService.start(this)
         if (signedIn) {
             signOutBtn.text = "Sign out" +
                 (if (email != null) " ($email)" else "")
@@ -135,6 +165,27 @@ class MainActivity : Activity() {
                     statusDetail.text = "Open Termux and run  sshd  — the guide walks you through it."
                     statusDetail.setTextColor(p.textDim)
                 }
+            }
+        }
+    }
+
+    private fun updateBridge() {
+        android.widget.Toast.makeText(
+            this, "Updating bridge script…", android.widget.Toast.LENGTH_SHORT).show()
+        thread {
+            val msg = try {
+                val access = Auth.accessToken(this)
+                    ?: throw IllegalStateException("signed out")
+                val scriptId = Store.get(this, Store.K_SCRIPT_ID)
+                    ?: throw IllegalStateException("no script yet")
+                GoogleApi.updateBridgeScript(access, scriptId)
+                "Bridge script updated — same URL, same token"
+            } catch (e: Exception) {
+                "Update failed: ${e.message}"
+            }
+            runOnUiThread {
+                android.widget.Toast.makeText(
+                    this, msg, android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }

@@ -18,18 +18,20 @@
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.1.0';
+var BRIDGE_VERSION = '0.2.0';
 var SHEETS = {
   INFO: 'Info',
   TOKENS: 'Tokens',
   REQUESTS: 'Requests',
-  LOG: 'Log'
+  LOG: 'Log',
+  STREAM: 'Stream'
 };
 var HEADERS = {
   Info: ['Key', 'Value'],
   Tokens: ['Label', 'TokenHash', 'Created', 'Revoked'],
   Requests: ['Id', 'Time', 'Label', 'Action', 'Status', 'Payload', 'Answer'],
-  Log: ['Time', 'Label', 'Action', 'Result']
+  Log: ['Time', 'Label', 'Action', 'Result'],
+  Stream: ['Session', 'Seq', 'From', 'Data', 'Time']
 };
 /** Pending requests older than this are treated as expired. */
 var REQUEST_TTL_MS = 5 * 60 * 1000;
@@ -123,6 +125,48 @@ function doPost(e) {
           ok: true, request_id: req.id, status: status, answer: req.answer
         });
 
+
+      case 'send_chunk': {
+        // Caller -> phone data chunk (base64 of SSH ciphertext).
+        // Not logged per chunk (would flood the Log tab).
+        var session = String(body.session || '');
+        if (!session) return json_({ ok: false, error: 'missing_session' });
+        streamSheet_().appendRow([
+          session, Number(body.seq || 0), 'caller',
+          String(body.data || ''), new Date().toISOString()
+        ]);
+        return json_({ ok: true });
+      }
+
+      case 'get_chunks': {
+        // Phone -> caller chunks with seq > after.
+        var sess = String(body.session || '');
+        var after = Number(body.after || 0);
+        var rows = streamSheet_().getDataRange().getValues();
+        var chunks = [];
+        for (var i = 1; i < rows.length && chunks.length < 60; i++) {
+          if (String(rows[i][0]) === sess && String(rows[i][2]) === 'phone' &&
+              Number(rows[i][1]) > after) {
+            chunks.push({ seq: Number(rows[i][1]), data: String(rows[i][3]) });
+          }
+        }
+        chunks.sort(function (a, b) { return a.seq - b.seq; });
+        return json_({ ok: true, chunks: chunks });
+      }
+
+      case 'close_session': {
+        var cs = String(body.session || '');
+        var reqRows = sheet_(SHEETS.REQUESTS).getDataRange().getValues();
+        for (var j = 1; j < reqRows.length; j++) {
+          if (String(reqRows[j][5]).indexOf(cs) !== -1 &&
+              String(reqRows[j][4]) !== 'closed') {
+            sheet_(SHEETS.REQUESTS).getRange(j + 1, 5).setValue('closed');
+          }
+        }
+        log_(auth.label, 'close_session', cs);
+        return json_({ ok: true });
+      }
+
       default:
         log_(auth.label, body.action || '(none)', 'unknown_action');
         return json_({ ok: false, error: 'unknown_action' });
@@ -135,6 +179,23 @@ function doPost(e) {
 /* ------------------------------------------------------------------ */
 /* Internals                                                           */
 /* ------------------------------------------------------------------ */
+
+
+/** Stream tab, created on first use (older bridges predate it). */
+function streamSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(SHEETS.STREAM);
+  if (!sh) {
+    sh = ss.insertSheet(SHEETS.STREAM);
+    sh.appendRow(HEADERS.Stream);
+  }
+  // Keep the tab bounded: drop the oldest rows past 4000.
+  var last = sh.getLastRow();
+  if (last > 4000) {
+    sh.deleteRows(2, last - 2000);
+  }
+  return sh;
+}
 
 function authenticate_(plainToken) {
   if (!plainToken) return { ok: false, label: 'UNKNOWN', error: 'missing_token' };
