@@ -22,13 +22,29 @@ class MainActivity : Activity() {
     private lateinit var primaryBtn: Button
     private lateinit var pasteBtn: Button
     private lateinit var signOutBtn: Button
-    private lateinit var bridgeBtn: Button
+    private lateinit var bridgeToggle: BridgeToggleView
+    private lateinit var bridgeToggleLabel: TextView
     private lateinit var updateBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val p = Ui.palette(this)
-        val root = Ui.screen(this, "Muse Bridge", "Your private bridge")
+        val root = Ui.screen(this, "Muse Bridge", "Your private bridge") { slot ->
+            bridgeToggleLabel = TextView(this).apply {
+                text = "OFF"
+                textSize = 13f
+                typeface = android.graphics.Typeface.create(
+                    "sans-serif-medium", android.graphics.Typeface.BOLD)
+                setPadding(0, 0, Ui.dp(this@MainActivity, 8), 0)
+            }
+            slot.addView(bridgeToggleLabel)
+            bridgeToggle = BridgeToggleView(this)
+            slot.addView(bridgeToggle, LinearLayout.LayoutParams(
+                Ui.dp(this, 58), Ui.dp(this, 34)))
+            val tap = android.view.View.OnClickListener { toggleBridge() }
+            bridgeToggle.setOnClickListener(tap)
+            bridgeToggleLabel.setOnClickListener(tap)
+        }
 
         // — Hero —
         val hero = Ui.card(root)
@@ -76,21 +92,6 @@ class MainActivity : Activity() {
         pasteBtn = Ui.ghostButton(root, "Browser didn't come back? Paste the link") {
             askPasteLink()
         }
-        bridgeBtn = Ui.primaryButton(root, "Turn bridge ON") {
-            if (BridgeService.isOn(this)) {
-                BridgeService.stop(this)
-            } else {
-                if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    requestPermissions(
-                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
-                }
-                BridgeService.start(this)
-                if (Store.get(this, Store.K_WIZARD_DONE) == null) {
-                    startActivity(Intent(this, WizardActivity::class.java))
-                }
-            }
-            onResume()
-        }
         updateBtn = Ui.ghostButton(root, "Update bridge script") { updateBridge() }
         signOutBtn = Ui.ghostButton(root, "Sign out") { confirmSignOut() }
 
@@ -136,12 +137,9 @@ class MainActivity : Activity() {
                 android.view.View.VISIBLE else android.view.View.GONE
         signOutBtn.visibility =
             if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
-        bridgeBtn.visibility =
-            if (setUp) android.view.View.VISIBLE else android.view.View.GONE
         updateBtn.visibility =
             if (setUp) android.view.View.VISIBLE else android.view.View.GONE
-        bridgeBtn.text = if (BridgeService.isOn(this))
-            "Bridge is ON — tap to turn off" else "Turn bridge ON"
+        refreshToggle(setUp)
         // If it was ON, make sure the service is actually running
         // (e.g. after force-stop, opening the app restores it).
         if (setUp && BridgeService.isOn(this)) BridgeService.start(this)
@@ -167,6 +165,37 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun toggleBridge() {
+        if (!Store.isSetUp(this)) {
+            android.widget.Toast.makeText(this,
+                "Finish setup first, then the bridge can turn on.",
+                android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        if (BridgeService.isOn(this)) {
+            BridgeService.stop(this)
+        } else {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+            }
+            BridgeService.start(this)
+            if (Store.get(this, Store.K_WIZARD_DONE) == null) {
+                startActivity(Intent(this, WizardActivity::class.java))
+            }
+        }
+        onResume()
+    }
+
+    private fun refreshToggle(setUp: Boolean) {
+        val p = Ui.palette(this)
+        val on = setUp && BridgeService.isOn(this)
+        bridgeToggle.setOn(on, animate = true)
+        bridgeToggle.alpha = if (setUp) 1f else 0.4f
+        bridgeToggleLabel.text = if (on) "ON" else "OFF"
+        bridgeToggleLabel.setTextColor(if (on) p.success else p.textDim)
     }
 
     private fun updateBridge() {
@@ -246,5 +275,63 @@ class MainActivity : Activity() {
         statusDotHolder.removeAllViews()
         statusDotHolder.addView(PulseDotView(this, color),
             LinearLayout.LayoutParams(Ui.dp(this, 26), Ui.dp(this, 26)))
+    }
+}
+
+/** Pill toggle switch for the bridge: glowing accent track + white
+ *  knob when ON, quiet dim track when OFF, knob slides with a soft
+ *  animation. */
+class BridgeToggleView(ctx: android.content.Context) : android.view.View(ctx) {
+    private var on = false
+    private var knobX = 0f
+    private val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val knobPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val glowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+    fun setOn(value: Boolean, animate: Boolean) {
+        if (on == value && knobX != 0f) { invalidate(); return }
+        on = value
+        val target = if (on) 1f else 0f
+        if (!animate || width == 0) {
+            knobX = target
+            invalidate()
+            return
+        }
+        val start = knobX
+        android.animation.ValueAnimator.ofFloat(start, target).apply {
+            duration = 260
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener {
+                knobX = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val p = Ui.palette(context)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val r = h / 2f
+        // track: accent gradient feel via two-tone fill
+        trackPaint.color = if (on) p.accent else p.surfaceStroke
+        canvas.drawRoundRect(0f, 0f, w, h, r, r, trackPaint)
+        if (on) {
+            glowPaint.color = p.accent
+            glowPaint.alpha = 70
+            canvas.drawRoundRect(-3f, -3f, w + 3f, h + 3f, r + 3f, r + 3f, glowPaint)
+            canvas.drawRoundRect(0f, 0f, w, h, r, r, trackPaint)
+        }
+        val knobR = r - Ui.dp(context, 3)
+        val cx = r + knobX * (w - 2 * r)
+        knobPaint.color = android.graphics.Color.WHITE
+        knobPaint.setShadowLayer(6f, 0f, 2f, 0x55000000)
+        canvas.drawCircle(cx, r, knobR, knobPaint)
+        // tiny bridge dot on the knob
+        knobPaint.setShadowLayer(0f, 0f, 0f, 0)
+        knobPaint.color = if (on) p.accent else p.textDim
+        canvas.drawCircle(cx, r, knobR * 0.32f, knobPaint)
     }
 }

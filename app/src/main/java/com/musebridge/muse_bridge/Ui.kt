@@ -64,7 +64,8 @@ object Ui {
      *  + a scrollable content column below it. Returns the column.
      *  The strip under the clock stays empty on purpose (owner's rule):
      *  the header begins below the status bar, with its height added. */
-    fun screen(activity: Activity, eyebrow: String, title: String): LinearLayout {
+    fun screen(activity: Activity, eyebrow: String, title: String,
+               headerRight: ((LinearLayout) -> Unit)? = null): LinearLayout {
         val p = palette(activity)
         activity.window.statusBarColor = p.bgTop
         activity.window.navigationBarColor = p.bgBottom
@@ -80,26 +81,41 @@ object Ui {
 
         // — Sticky header —
         val header = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
             setBackgroundColor(p.bgTop)
             elevation = dp(activity, 6).toFloat()
             setPadding(dp(activity, 20), statusH + dp(activity, 12),
                 dp(activity, 20), dp(activity, 12))
         }
-        header.addView(TextView(activity).apply {
+        val headerText = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        header.addView(headerText)
+        headerText.addView(TextView(activity).apply {
             text = eyebrow.uppercase()
             textSize = 12f
             letterSpacing = 0.22f
             setTextColor(p.accent)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         })
-        header.addView(TextView(activity).apply {
+        headerText.addView(TextView(activity).apply {
             text = title
             textSize = 27f
             setTextColor(p.text)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setPadding(0, dp(activity, 3), 0, 0)
         })
+        if (headerRight != null) {
+            val slot = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            headerRight(slot)
+            header.addView(slot)
+        }
         page.addView(header)
 
         // — Scrolling content —
