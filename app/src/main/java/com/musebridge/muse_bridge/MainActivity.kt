@@ -139,6 +139,14 @@ class MainActivity : Activity() {
                 (if (email != null) " ($email)" else "") + "."
         }
         serverLine.setTextColor(if (setUp) p.success else p.textDim)
+        // A sign-in is pending: revive the loopback listener in case
+        // it died while the browser was in front, so reloading the
+        // browser tab can still land the redirect.
+        if (Store.get(this, Store.K_OAUTH_STATE) != null) {
+            try {
+                startForegroundService(Intent(this, SignInService::class.java))
+            } catch (e: Exception) { /* paste rescue remains */ }
+        }
         // Rescue path: a sign-in was started but never landed.
         pasteBtn.visibility =
             if (Store.get(this, Store.K_OAUTH_STATE) != null)

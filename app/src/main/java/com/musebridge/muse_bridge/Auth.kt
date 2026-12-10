@@ -72,7 +72,7 @@ object Auth {
             server.reuseAddress = true
             server.bind(java.net.InetSocketAddress(
                 InetAddress.getByName("127.0.0.1"), Config.LOOPBACK_PORT), 1)
-            server.soTimeout = 5 * 60 * 1000
+            server.soTimeout = 30 * 60 * 1000 // consent can take a while
             while (true) {
                 val socket = server.accept()
                 val requestLine = BufferedReader(
