@@ -147,7 +147,7 @@ def main():
             break
         if st.get("status") in ("expired", "ssh_asleep"):
             sys.exit(f"bridge not available: {st.get('status')}")
-        time.sleep(3)
+        time.sleep(1.5)
     else:
         sys.exit("timed out waiting for phone to answer (bridge ON?)")
 
