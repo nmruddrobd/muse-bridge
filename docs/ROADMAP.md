@@ -31,6 +31,9 @@ we go: ✅ pass · ❌ fail · ⏳ pending · 🧪 in test.
 - ⏳ Usage list page: reads `Log` + `Requests` tabs
 - ⏳ Termux SSH guide page with a "test sshd" button (127.0.0.1:8022)
 
+## v0.2.0 (2026-12-10) — icon fix + UI redesign, installed on owner phone
+- Icon regenerated full-bleed (no white corners; adaptive icon added). Release APK 156,221 bytes, debug 974,866 bytes. UI redesign per docs/UI-UX-PLAN.md phases A+B: own palette both themes, forceDarkAllowed=false, animated bridge hero, live SSH status card, guide step cards with copy buttons + auto test. Installed via adb over the 0.1.0 build (same signature), verified versionName 0.2.0.
+
 ## Step 3 — Automatic setup from the app
 - ⏳ App creates the Sheet via Sheets/Drive API after login
 - ⏳ App creates + deploys the Apps Script project via Apps Script API
