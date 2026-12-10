@@ -65,6 +65,12 @@ class UsageActivity : Activity() {
     private fun showRows(rows: List<List<String>>) {
         body.removeAllViews()
         val p = Ui.palette(this)
+        val local = BridgeLog.read(this)
+        if (local.isNotEmpty()) {
+            val card = Ui.card(body)
+            Ui.label(card, "On this phone")
+            local.take(30).forEach { Ui.text(card, it, 13f) }
+        }
         if (rows.isEmpty()) {
             val card = Ui.card(body)
             Ui.text(card, "No usage yet. When Muse (or any caller) uses a " +

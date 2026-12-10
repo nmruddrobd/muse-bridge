@@ -266,9 +266,11 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     fastBtn.isEnabled = true
                     fastBtn.text = "Set up fast lane (your Firebase)"
-                    android.widget.Toast.makeText(this,
-                        "Fast lane failed: ${e.message}",
-                        android.widget.Toast.LENGTH_LONG).show()
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Fast lane failed")
+                        .setMessage(e.message)
+                        .setPositiveButton("OK", null)
+                        .show()
                 }
             }
         }
