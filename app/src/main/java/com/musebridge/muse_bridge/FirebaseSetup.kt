@@ -45,7 +45,7 @@ object FirebaseSetup {
     }
 
     /** Runs the whole provisioning. [step] reports progress for the UI. */
-    fun provision(access: String, step: (String) -> Unit): Result {
+    fun provision(access: String, tokenHash: String, step: (String) -> Unit): Result {
         // 1) Google Cloud project in the user's account.
         step("Creating your cloud project…")
         val projectId = "muse-bridge-" + suffix()

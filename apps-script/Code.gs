@@ -18,7 +18,7 @@
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.2.2';
+var BRIDGE_VERSION = '0.3.0';
 var SHEETS = {
   INFO: 'Info',
   TOKENS: 'Tokens',
@@ -103,6 +103,17 @@ function doPost(e) {
       case 'ping':
         log_(auth.label, 'ping', 'ok');
         return json_({ ok: true, label: auth.label, version: BRIDGE_VERSION });
+
+      case 'info': {
+        // Fast-lane coordinates from the Info tab (fb_url etc.).
+        var rows = sheet_(SHEETS.INFO).getDataRange().getValues();
+        var info = {};
+        for (var i = 1; i < rows.length; i++) {
+          if (rows[i][0]) info[String(rows[i][0])] = String(rows[i][1] || '');
+        }
+        log_(auth.label, 'info', 'ok');
+        return json_({ ok: true, info: info });
+      }
 
       case 'request_connect':
         cleanupOld_();

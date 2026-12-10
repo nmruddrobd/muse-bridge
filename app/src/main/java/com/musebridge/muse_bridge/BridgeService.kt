@@ -47,6 +47,7 @@ class BridgeService : Service() {
     @Volatile private var socketAlive = false
     @Volatile private var lastActivityMs = 0L
     @Volatile private var signInListening = false
+    @Volatile private var fastLane: String? = null  // RTDB base for session
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -154,13 +155,23 @@ class BridgeService : Service() {
                         closeSession()
                         continue
                     }
-                    pollStream(access, sheetId)
-                    flushOut(access, sheetId)
-                    if (!socketAlive) {
-                        setState("Session ended")
-                        closeSession()
+                    if (fastLane != null) {
+                        pollFast()
+                        flushFast()
+                        if (!socketAlive) {
+                            setState("Session ended")
+                            closeSession()
+                        }
+                        Thread.sleep(250)
+                    } else {
+                        pollStream(access, sheetId)
+                        flushOut(access, sheetId)
+                        if (!socketAlive) {
+                            setState("Session ended")
+                            closeSession()
+                        }
+                        Thread.sleep(800)
                     }
-                    Thread.sleep(800)
                 }
             } catch (e: InterruptedException) {
                 return
@@ -203,13 +214,19 @@ class BridgeService : Service() {
             // Answer: connect to sshd, then mark answered.
             if (openSshSocket()) {
                 sessionId = session
+                fastLane = if (payload.optString("transport") == "fast") {
+                    val fb = Store.get(this, Store.K_FB_URL)
+                    val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+                    if (fb != null) "$fb/s/${GoogleApi.sha256Hex(token)}/$session"
+                    else null
+                } else null
                 lastActivityMs = System.currentTimeMillis()
                 sessionLabel = row.getOrNull(2) ?: "caller"
                 lastCallerSeq = 0
                 phoneSeq = 0
                 GoogleApi.writeCell(access, sheetId, "Requests!E${idx + 2}", "answered")
                 GoogleApi.writeCell(access, sheetId, "Requests!G${idx + 2}",
-                    JSONObject().put("transport", "sheet-stream").toString())
+                    JSONObject().put("transport", if (fastLane != null) "fast" else "sheet-stream").toString())
                 setState("Connected: $sessionLabel")
                 BridgeLog.add(this, "Session started: $sessionLabel")
             } else {
@@ -291,6 +308,68 @@ class BridgeService : Service() {
         }
     }
 
+    /* ---------------- fast lane (user's Firebase) ---------------- */
+
+    private fun httpJson(method: String, url: String, body: String?): String? {
+        return try {
+            val conn = java.net.URL(url).openConnection()
+                as java.net.HttpURLConnection
+            conn.requestMethod = method
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            if (body != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.outputStream.use { it.write(body.toByteArray()) }
+            }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream
+                else conn.errorStream)?.bufferedReader()?.readText()
+            if (code in 200..299) text else null
+        } catch (e: Exception) { null }
+    }
+
+    private fun pollFast() {
+        val base = fastLane ?: return
+        val text = httpJson("GET", "$base/c.json", null) ?: return
+        if (text == "null") return
+        val obj = try { JSONObject(text) } catch (e: Exception) { return }
+        val seqs = obj.keys().asSequence()
+            .mapNotNull { it.toIntOrNull() }
+            .filter { it > lastCallerSeq }.sorted().toList()
+        for (seq in seqs) {
+            if (seq != lastCallerSeq + 1) break
+            lastActivityMs = System.currentTimeMillis()
+            val bytes = Base64.decode(obj.optString(seq.toString()), Base64.DEFAULT)
+            socket?.getOutputStream()?.apply { write(bytes); flush() }
+            lastCallerSeq = seq
+        }
+        if (obj.optString("closed") == "1") {
+            setState("Session ended")
+            closeSession()
+        }
+    }
+
+    private fun flushFast() {
+        val base = fastLane ?: return
+        val bytes: ByteArray
+        synchronized(outBuffer) {
+            if (outBuffer.size() == 0) return
+            bytes = outBuffer.toByteArray()
+            outBuffer.reset()
+        }
+        var off = 0
+        while (off < bytes.size) {
+            val end = minOf(off + 60000, bytes.size)
+            phoneSeq++
+            val b64 = Base64.encodeToString(
+                bytes.copyOfRange(off, end), Base64.NO_WRAP)
+            httpJson("PUT", "$base/p/$phoneSeq.json",
+                JSONObject.quote(b64))
+            off = end
+        }
+    }
+
     private fun closeSession() {
         if (sessionId != null) BridgeLog.add(this, "Session ended: $sessionLabel")
         socketAlive = false
@@ -298,6 +377,7 @@ class BridgeService : Service() {
         socket = null
         sessionId = null
         sessionLabel = null
+        fastLane = null
         synchronized(outBuffer) { outBuffer.reset() }
     }
 

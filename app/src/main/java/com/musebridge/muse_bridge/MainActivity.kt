@@ -238,7 +238,9 @@ class MainActivity : Activity() {
                 val access = Auth.accessToken(this)
                     ?: throw IllegalStateException(
                         "Sign in again first — new permissions are needed.")
-                val res = FirebaseSetup.provision(access) { msg ->
+                val tokenHash = GoogleApi.sha256Hex(
+                    Store.get(this, Store.K_MUSE_TOKEN) ?: "")
+                val res = FirebaseSetup.provision(access, tokenHash) { msg ->
                     runOnUiThread { fastBtn.text = msg }
                 }
                 Store.put(this, Store.K_FB_PROJECT, res.projectId)
