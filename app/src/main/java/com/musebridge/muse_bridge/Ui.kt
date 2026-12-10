@@ -145,7 +145,7 @@ object Ui {
         val p = palette(ctx)
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(ctx, p.card, 22, p.accent)
+            background = rounded(ctx, p.surface, 22, p.surfaceStroke)
             setPadding(dp(ctx, 22), dp(ctx, 20), dp(ctx, 22), dp(ctx, 14))
         }
         text(card, title, 19f, p.text, bold = true)
