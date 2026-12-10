@@ -34,8 +34,11 @@ class GuideActivity : Activity() {
             Step("Install OpenSSH",
                 "In Termux, install the SSH server package:", "pkg install openssh"),
             Step("Add the public key",
-                "Put the public key you were given into  ~/.ssh/authorized_keys  — " +
-                    "only holders of the matching private key can ever log in."),
+                "The caller gives you their public key (Muse will hand you " +
+                    "its own). Paste it in Tokens → Add a caller's public key; " +
+                    "the app prepares a Termux command that installs it into " +
+                    "~/.ssh/authorized_keys. Only holders of the matching " +
+                    "private key can ever log in."),
             Step("Start the SSH server",
                 "Start sshd. It listens on port 8022:", "sshd"),
         )

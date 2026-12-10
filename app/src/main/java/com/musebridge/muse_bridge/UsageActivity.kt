@@ -28,6 +28,12 @@ class UsageActivity : Activity() {
     private fun load() {
         body.removeAllViews()
         val p = Ui.palette(this)
+        val local = BridgeLog.read(this)
+        if (local.isNotEmpty()) {
+            val card = Ui.card(body)
+            Ui.label(card, "On this phone")
+            local.take(30).forEach { Ui.text(card, it, 13f) }
+        }
         if (!Store.isSetUp(this)) {
             val card = Ui.card(body)
             Ui.text(card, "Nothing here yet", 18f, p.text, bold = true)

@@ -61,10 +61,12 @@ class BridgeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             Store.put(this, Store.K_BRIDGE_ON, "0")
+            BridgeLog.add(this, "Bridge OFF")
             stopBridge()
             return START_NOT_STICKY
         }
         Store.put(this, Store.K_BRIDGE_ON, "1")
+        BridgeLog.add(this, "Bridge ON")
         if (!running) {
             running = true
             worker = thread(name = "bridge-poll") { loop() }
@@ -187,6 +189,7 @@ class BridgeService : Service() {
                 GoogleApi.writeCell(access, sheetId, "Requests!G${idx + 2}",
                     JSONObject().put("transport", "sheet-stream").toString())
                 setState("Connected: $sessionLabel")
+                BridgeLog.add(this, "Session started: $sessionLabel")
             } else {
                 GoogleApi.writeCell(access, sheetId, "Requests!E${idx + 2}", "ssh_asleep")
                 setState("SSH asleep — open Termux")
@@ -267,6 +270,7 @@ class BridgeService : Service() {
     }
 
     private fun closeSession() {
+        if (sessionId != null) BridgeLog.add(this, "Session ended: $sessionLabel")
         socketAlive = false
         try { socket?.close() } catch (e: Exception) { }
         socket = null

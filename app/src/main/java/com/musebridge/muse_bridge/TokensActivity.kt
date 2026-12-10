@@ -94,6 +94,10 @@ class TokensActivity : Activity() {
             }
         }
         Ui.primaryButton(body, "+  New token") { askLabel() }
+        Ui.ghostButton(body, "Add a caller's public key") { askPublicKey() }
+        Ui.text(body, "A caller needs two things: a token (above) and their " +
+            "public key installed in Termux. The caller gives you the key; " +
+            "paste it here and the app prepares the Termux command.", 13.5f)
     }
 
     private fun confirmRevoke(label: String, sheetRow: Int) {
@@ -114,6 +118,41 @@ class TokensActivity : Activity() {
                                 Toast.LENGTH_LONG).show()
                         }
                     }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun askPublicKey() {
+        val input = EditText(this).apply {
+            hint = "ssh-ed25519 AAAA… caller-name"
+            minLines = 3
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Caller's public key")
+            .setMessage("Paste the public key the caller gave you. " +
+                "It is safe to share — the private key never leaves the caller.")
+            .setView(input)
+            .setPositiveButton("Prepare command") { _, _ ->
+                val key = input.text.toString().trim()
+                if (!key.startsWith("ssh-") || key.length < 60) {
+                    Toast.makeText(this, "That does not look like a public key.",
+                        Toast.LENGTH_LONG).show()
+                } else {
+                    val cmd = "mkdir -p ~/.ssh && echo '" + key +
+                        "' >> ~/.ssh/authorized_keys && chmod 700 ~/.ssh && " +
+                        "chmod 600 ~/.ssh/authorized_keys && echo KEY-ADDED"
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("termux command", cmd))
+                    BridgeLog.add(this, "Public key prepared for Termux install")
+                    AlertDialog.Builder(this)
+                        .setTitle("Command copied")
+                        .setMessage("Open Termux, paste, press Enter. " +
+                            "When you see KEY-ADDED, this caller can log in " +
+                            "through the bridge.")
+                        .setPositiveButton("OK", null)
+                        .show()
                 }
             }
             .setNegativeButton("Cancel", null)
