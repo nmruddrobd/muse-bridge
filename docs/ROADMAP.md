@@ -1,0 +1,49 @@
+# Muse Bridge — Roadmap & test log
+
+Each step lands only after it is verified. Status is recorded here as
+we go: ✅ pass · ❌ fail · ⏳ pending · 🧪 in test.
+
+## Step 0 — Foundation
+- ✅ App named: **Muse Bridge** (owner's choice, 2026-12-10)
+- ✅ Icon designed (two phones, bridge arcs, keyhole) — `assets/`
+- ✅ GitHub repo `muse-bridge` created (private, account `nmruddrobd`)
+  — first attempt via the Muse GitHub App failed (403: app
+  integrations cannot create repositories); solved the same day by
+  replicating the phone's own system: a `gh` CLI user-token login on
+  Muse's VM, authorised by the owner via device code. Same scopes
+  as the phone: repo/gist/read:org/workflow (no delete_repo).
+- ✅ First bridge code (`apps-script/Code.gs`) written + syntax-checked
+
+## Step 1 — Apps Script bridge (in owner's Google account)
+- ⏳ `setup()` creates Info/Tokens/Requests/Log tabs with headers
+- ⏳ Token validation by SHA-256 hash against `Tokens` tab
+- ⏳ `request_connect` writes a pending request + a Log row
+- ⏳ Caller can poll request status by id
+- ⏳ Bad token is rejected and the attempt is logged as UNKNOWN
+- 🧪 Test: deploy manually in a test Google account, call with
+  curl — once with the right token, once with a wrong one
+
+## Step 2 — Android app skeleton (Flutter)
+- ⏳ Google sign-in screen (one button)
+- ⏳ Home screen: server status (sheet found / missing / recreated)
+- ⏳ Token list page: create token (label → shown once), revoke token
+- ⏳ Usage list page: reads `Log` + `Requests` tabs
+- ⏳ Termux SSH guide page with a "test sshd" button (127.0.0.1:8022)
+
+## Step 3 — Automatic setup from the app
+- ⏳ App creates the Sheet via Sheets/Drive API after login
+- ⏳ App creates + deploys the Apps Script project via Apps Script API
+  (owner enables the Apps Script API once — guided in-app)
+- ⏳ Delete-the-sheet test: app recreates everything on next start
+
+## Step 4 — Real connection
+- ⏳ WebRTC DataChannel between caller client and phone app,
+  signaling exchanged through the sheet request row
+- ⏳ DataChannel ⇄ 127.0.0.1:8022 bridge on the phone
+- ⏳ Local port on the caller side ⇄ DataChannel
+- 🧪 Test: SSH into Termux through the bridge, run a command
+
+## Step 5 — Hardening
+- ⏳ Foreground service / wake-up behaviour on MIUI
+- ⏳ Token rotation, request expiry (pending requests die in 5 min)
+- ⏳ Rate-limit guard in the script (per-token call cap per minute)

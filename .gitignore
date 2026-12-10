@@ -1,0 +1,14 @@
+*.muse-github-snapshot-sync.json
+.DS_Store
+
+# Flutter / Dart
+app/.dart_tool/
+app/build/
+app/.flutter-plugins*
+app/android/local.properties
+
+# Secrets — never commit real tokens, keys or service files
+*token*
+*secret*
+google-services.json
+*.keystore
