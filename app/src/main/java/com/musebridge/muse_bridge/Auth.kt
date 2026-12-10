@@ -43,7 +43,8 @@ object Auth {
         val redirectUri = "http://127.0.0.1:${Config.LOOPBACK_PORT}/oauth2redirect"
         // Foreground service holds the process (and the listener) alive
         // while the browser is in front; MIUI kills plain background apps.
-        ctx.startForegroundService(Intent(ctx, SignInService::class.java))
+        ctx.startForegroundService(Intent(ctx, BridgeService::class.java)
+            .setAction(BridgeService.ACTION_SIGNIN_LISTEN))
         val challenge = b64url(
             MessageDigest.getInstance("SHA-256")
                 .digest(verifier.toByteArray(Charsets.US_ASCII))

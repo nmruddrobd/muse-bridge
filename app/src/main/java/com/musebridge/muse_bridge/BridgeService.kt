@@ -46,6 +46,7 @@ class BridgeService : Service() {
     private val outBuffer = ByteArrayOutputStream()
     @Volatile private var socketAlive = false
     @Volatile private var lastActivityMs = 0L
+    @Volatile private var signInListening = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -60,6 +61,26 @@ class BridgeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SIGNIN_LISTEN) {
+            // The sign-in loopback listener lives in THIS service:
+            // a separate SignInService got "Stop FGS timeout" from
+            // Android/MIUI after ~50s (2026-12-11), so the browser
+            // redirect found no server. BridgeService stays alive.
+            if (!signInListening) {
+                signInListening = true
+                thread(name = "signin-listen", isDaemon = true) {
+                    try {
+                        Auth.runLoopbackServer(applicationContext,
+                            "http://127.0.0.1:${Config.LOOPBACK_PORT}/oauth2redirect")
+                    } finally {
+                        signInListening = false
+                    }
+                }
+            }
+            if (!running) return START_STICKY
+            refreshNotification()
+            return START_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
             Store.put(this, Store.K_BRIDGE_ON, "0")
             BridgeLog.add(this, "Bridge OFF")
@@ -317,6 +338,7 @@ class BridgeService : Service() {
         const val CHANNEL = "bridge"
         const val NOTIF_ID = 42
         const val ACTION_STOP = "com.musebridge.STOP"
+        const val ACTION_SIGNIN_LISTEN = "com.musebridge.SIGNIN_LISTEN"
 
         fun start(ctx: Context) {
             ctx.startForegroundService(Intent(ctx, BridgeService::class.java))

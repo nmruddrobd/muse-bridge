@@ -144,7 +144,8 @@ class MainActivity : Activity() {
         // browser tab can still land the redirect.
         if (Store.get(this, Store.K_OAUTH_STATE) != null) {
             try {
-                startForegroundService(Intent(this, SignInService::class.java))
+                startForegroundService(Intent(this, BridgeService::class.java)
+                    .setAction(BridgeService.ACTION_SIGNIN_LISTEN))
             } catch (e: Exception) { /* paste rescue remains */ }
         }
         // Rescue path: a sign-in was started but never landed.
