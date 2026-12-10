@@ -114,14 +114,31 @@ object FirebaseSetup {
         val (c4, t4) = call(
             access, "POST",
             "https://firebasedatabase.googleapis.com/v1beta/projects/$projectId/" +
-                "locations/-/instances?databaseId=$dbId",
-            JSONObject().put("name", "projects/$projectId/locations/-/instances/$dbId")
+                "locations/us-central1/instances?databaseId=$dbId",
+            JSONObject().put("name", "projects/$projectId/locations/us-central1/instances/$dbId")
                 .put("type", "DEFAULT_DATABASE")
         )
-        if (c4 !in 200..299) {
-            throw IllegalStateException("Database create failed ($c4): ${t4.take(300)}")
+        var cc4 = c4
+        var tt4 = t4
+        var attempt4 = 0
+        while (cc4 !in 200..299 && attempt4 < 5) {
+            attempt4++
+            step("Creating your database… (retry $attempt4)")
+            Thread.sleep(15000)
+            val r = call(
+                access, "POST",
+                "https://firebasedatabase.googleapis.com/v1beta/projects/$projectId/" +
+                    "locations/us-central1/instances?databaseId=$dbId",
+                JSONObject().put("name",
+                    "projects/$projectId/locations/us-central1/instances/$dbId")
+                    .put("type", "DEFAULT_DATABASE")
+            )
+            cc4 = r.first; tt4 = r.second
         }
-        val databaseUrl = JSONObject(t4).optString("databaseUrl")
+        if (cc4 !in 200..299) {
+            throw IllegalStateException("Database create failed ($cc4): ${tt4.take(300)}")
+        }
+        val databaseUrl = JSONObject(tt4).optString("databaseUrl")
             .ifEmpty { "https://$dbId.firebaseio.com" }
 
         // 5) Rules: locked by default; the bridge token hash check will
