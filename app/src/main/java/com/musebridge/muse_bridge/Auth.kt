@@ -5,15 +5,22 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Base64
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import kotlin.concurrent.thread
 
 /** Google sign-in without any library: OAuth 2.0 authorization-code
- *  flow with PKCE in the system browser, redirect back into the app
- *  via the package scheme. Tokens live encrypted in [Store]. */
+ *  flow with PKCE in the system browser. Google redirects the browser
+ *  to a tiny loopback server this app runs on 127.0.0.1 (the Desktop
+ *  client flow), the app exchanges the code, then the page bounces
+ *  back into the app via its scheme. Tokens live encrypted in [Store]. */
 object Auth {
 
     private fun b64url(bytes: ByteArray): String =
@@ -25,19 +32,29 @@ object Auth {
         return b64url(buf)
     }
 
+    @Volatile private var serverRunning = false
+
     /** Opens the browser at Google's consent screen. */
     fun startSignIn(ctx: Context) {
+        val appCtx = ctx.applicationContext
         val verifier = randomToken(48)
         val state = randomToken(24)
-        Store.put(ctx, Store.K_PKCE_VERIFIER, verifier)
-        Store.put(ctx, Store.K_OAUTH_STATE, state)
+        Store.put(appCtx, Store.K_PKCE_VERIFIER, verifier)
+        Store.put(appCtx, Store.K_OAUTH_STATE, state)
+        Store.remove(appCtx, Store.K_AUTH_ERROR)
+
+        val redirectUri = "http://127.0.0.1:${Config.LOOPBACK_PORT}/oauth2redirect"
+        if (!serverRunning) {
+            serverRunning = true
+            thread(isDaemon = true) { runLoopbackServer(appCtx, redirectUri) }
+        }
         val challenge = b64url(
             MessageDigest.getInstance("SHA-256")
                 .digest(verifier.toByteArray(Charsets.US_ASCII))
         )
         val url = Uri.parse("https://accounts.google.com/o/oauth2/v2/auth").buildUpon()
             .appendQueryParameter("client_id", Config.CLIENT_ID)
-            .appendQueryParameter("redirect_uri", Config.REDIRECT_URI)
+            .appendQueryParameter("redirect_uri", redirectUri)
             .appendQueryParameter("response_type", "code")
             .appendQueryParameter("scope", Config.SCOPES.joinToString(" "))
             .appendQueryParameter("access_type", "offline")
@@ -49,8 +66,73 @@ object Auth {
         ctx.startActivity(Intent(Intent.ACTION_VIEW, url))
     }
 
+    /** Waits for the browser redirect, exchanges the code, answers with
+     *  a page that returns the user to the app. */
+    private fun runLoopbackServer(ctx: Context, redirectUri: String) {
+        var server: ServerSocket? = null
+        try {
+            server = ServerSocket(Config.LOOPBACK_PORT, 1, InetAddress.getByName("127.0.0.1"))
+            server.soTimeout = 5 * 60 * 1000
+            while (true) {
+                val socket = server.accept()
+                val requestLine = BufferedReader(
+                    InputStreamReader(socket.getInputStream())).readLine() ?: ""
+                val path = requestLine.split(" ").getOrElse(1) { "" }
+                if (!path.startsWith("/oauth2redirect")) {
+                    respond(socket, 404, "Not found")
+                    socket.close()
+                    continue
+                }
+                val uri = Uri.parse("http://127.0.0.1$path")
+                val error = exchangeCode(ctx, uri, redirectUri)
+                if (error == null) {
+                    respond(socket, 200, page(
+                        "Signed in ✓",
+                        "Returning to Muse Bridge…",
+                        autoReturn = true))
+                } else {
+                    Store.put(ctx, Store.K_AUTH_ERROR, error)
+                    respond(socket, 200, page("Sign-in failed", error, autoReturn = false))
+                }
+                socket.close()
+                break
+            }
+        } catch (e: Exception) {
+            Store.put(ctx, Store.K_AUTH_ERROR,
+                "Sign-in listener stopped (${e.message}). Please try again.")
+        } finally {
+            try { server?.close() } catch (e: Exception) { }
+            serverRunning = false
+        }
+    }
+
+    private fun page(title: String, body: String, autoReturn: Boolean): String {
+        val refresh = if (autoReturn)
+            "<meta http-equiv=\"refresh\" content=\"1;url=${Config.DONE_URI}\">" else ""
+        return "<!doctype html><html><head><meta charset=\"utf-8\">$refresh" +
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+            "<title>Muse Bridge</title></head>" +
+            "<body style=\"font-family:sans-serif;background:#0b1220;color:#e8eef7;" +
+            "display:flex;flex-direction:column;align-items:center;justify-content:center;" +
+            "min-height:90vh;text-align:center;padding:24px\">" +
+            "<h2>$title</h2><p>$body</p>" +
+            "<p><a style=\"color:#7cc4ff;font-size:18px\" href=\"${Config.DONE_URI}\">" +
+            "Open Muse Bridge</a></p></body></html>"
+    }
+
+    private fun respond(socket: java.net.Socket, code: Int, html: String) {
+        val bytes = html.toByteArray(Charsets.UTF_8)
+        val head = "HTTP/1.1 $code OK\r\nContent-Type: text/html; charset=utf-8\r\n" +
+            "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+        socket.getOutputStream().apply {
+            write(head.toByteArray(Charsets.US_ASCII))
+            write(bytes)
+            flush()
+        }
+    }
+
     /** Exchanges the redirect code for tokens. Returns error text or null. */
-    fun handleRedirect(ctx: Context, uri: Uri): String? {
+    private fun exchangeCode(ctx: Context, uri: Uri, redirectUri: String): String? {
         val error = uri.getQueryParameter("error")
         if (error != null) return "Google sign-in was cancelled or denied ($error)."
         val code = uri.getQueryParameter("code")
@@ -61,19 +143,19 @@ object Auth {
         }
         val verifier = Store.get(ctx, Store.K_PKCE_VERIFIER)
             ?: return "Sign-in session lost — please try again."
-        val form = mapOf(
+        val json = postForm("https://oauth2.googleapis.com/token", mapOf(
             "code" to code,
             "client_id" to Config.CLIENT_ID,
-            "redirect_uri" to Config.REDIRECT_URI,
+            "client_secret" to Config.CLIENT_SECRET,
+            "redirect_uri" to redirectUri,
             "grant_type" to "authorization_code",
             "code_verifier" to verifier
-        )
-        val json = postForm("https://oauth2.googleapis.com/token", form)
-            ?: return "Token exchange failed — check the connection and retry."
+        )) ?: return "Token exchange failed — check the connection and retry."
         val access = json.optString("access_token")
         val refresh = json.optString("refresh_token")
         if (access.isEmpty()) {
-            return "Google returned no access token: " + json.optString("error", "unknown")
+            return "Google returned no access token: " +
+                json.optString("error_description", json.optString("error", "unknown"))
         }
         saveAccess(ctx, access, json.optLong("expires_in", 3600))
         if (refresh.isNotEmpty()) Store.put(ctx, Store.K_REFRESH, refresh)
@@ -104,14 +186,12 @@ object Auth {
         val current = Store.get(ctx, Store.K_ACCESS)
         if (current != null && System.currentTimeMillis() / 1000 < exp) return current
         val refresh = Store.get(ctx, Store.K_REFRESH) ?: return null
-        val json = postForm(
-            "https://oauth2.googleapis.com/token",
-            mapOf(
-                "client_id" to Config.CLIENT_ID,
-                "grant_type" to "refresh_token",
-                "refresh_token" to refresh
-            )
-        ) ?: return null
+        val json = postForm("https://oauth2.googleapis.com/token", mapOf(
+            "client_id" to Config.CLIENT_ID,
+            "client_secret" to Config.CLIENT_SECRET,
+            "grant_type" to "refresh_token",
+            "refresh_token" to refresh
+        )) ?: return null
         val access = json.optString("access_token")
         if (access.isEmpty()) return null
         saveAccess(ctx, access, json.optLong("expires_in", 3600))

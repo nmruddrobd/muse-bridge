@@ -28,6 +28,7 @@ object Store {
     const val K_MUSE_TOKEN = "muse_token"
     const val K_PKCE_VERIFIER = "pkce_verifier"
     const val K_OAUTH_STATE = "oauth_state"
+    const val K_AUTH_ERROR = "auth_error"
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

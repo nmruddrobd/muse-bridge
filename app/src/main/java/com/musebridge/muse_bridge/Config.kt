@@ -1,13 +1,20 @@
 package com.musebridge.muse_bridge
 
-/** Step 3 configuration. The Client ID belongs to the owner's Google
- *  Cloud project "Muse Bridge" (muse-bridge-517310), created
- *  2026-12-10. An Android OAuth client ID is not a secret — it is
- *  bound to this package name + signing certificate. */
+/** Step 3 configuration. Project: owner's Google Cloud project
+ *  "Muse Bridge" (muse-bridge-517310).
+ *
+ *  Sign-in uses a *Desktop app* OAuth client with a loopback redirect
+ *  (http://127.0.0.1:8765/...): Google blocks custom-scheme redirects
+ *  for Android clients (Error 400 invalid_request, seen 2026-12-10),
+ *  and the loopback flow needs no libraries, keeping the APK tiny.
+ *  Per Google's own docs, an installed app's client secret is not
+ *  treated as confidential — PKCE is what protects the code exchange. */
 object Config {
     const val CLIENT_ID =
-        "291511281788-hi6lj5ddoh831se3oi6v4dua2kob40q9.apps.googleusercontent.com"
-    const val REDIRECT_URI = "com.musebridge.muse_bridge:/oauth2redirect"
+        "291511281788-tsq85crsudgfksh84benon87gcmd9psh.apps.googleusercontent.com"
+    const val CLIENT_SECRET = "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"
+    const val LOOPBACK_PORT = 8765
+    const val DONE_URI = "com.musebridge.muse_bridge://done"
     val SCOPES = listOf(
         "openid",
         "email",
@@ -16,5 +23,5 @@ object Config {
         "https://www.googleapis.com/auth/script.projects",
         "https://www.googleapis.com/auth/script.deployments"
     )
-    const val APP_VERSION = "0.3.0"
+    const val APP_VERSION = "0.3.1"
 }
