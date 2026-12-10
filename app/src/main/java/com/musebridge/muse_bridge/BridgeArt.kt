@@ -30,9 +30,9 @@ class BridgeArtView(ctx: Context) : View(ctx) {
         val w = width.toFloat()
         val h = height.toFloat()
         val cx = w / 2f
-        val baseY = h * 0.78f           // device tops sit here
-        val devW = w * 0.16f
-        val devH = h * 0.52f
+        val baseY = h * 0.58f           // device tops sit here
+        val devW = w * 0.15f
+        val devH = h * 0.36f            // baseY + devH stays inside the view
         val left = cx - w * 0.34f
         val right = cx + w * 0.34f
 
@@ -42,8 +42,10 @@ class BridgeArtView(ctx: Context) : View(ctx) {
         }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
-        // Bridge arcs (concentric, brightest in the middle of the pulse cycle)
-        val radii = floatArrayOf(w * 0.335f, w * 0.265f, w * 0.20f)
+        // Bridge arcs (concentric, brightest in the middle of the pulse cycle;
+        // outer radius capped so the arc top never leaves the view)
+        val rOut = minOf(w * 0.335f, baseY * 0.97f)
+        val radii = floatArrayOf(rOut, rOut * 0.79f, rOut * 0.60f)
         radii.forEachIndexed { i, r ->
             val glow = 0.45f + 0.55f * kotlin.math.sin(
                 (phase * 2 * Math.PI - i * 0.7).toFloat()
@@ -56,7 +58,6 @@ class BridgeArtView(ctx: Context) : View(ctx) {
 
         // Travelling pulse dot along the outer arc
         val ang = Math.PI * (1.0 - phase)
-        val rOut = w * 0.335f
         fill.color = p.accent
         canvas.drawCircle(
             cx + (rOut * kotlin.math.cos(ang)).toFloat(),

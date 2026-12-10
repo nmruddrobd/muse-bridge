@@ -60,41 +60,62 @@ object Ui {
             if (stroke != null) setStroke(dp(ctx, 1), stroke)
         }
 
-    /** Full-screen gradient backdrop + scrollable column. Returns the column. */
+    /** Fixed header (never scrolls, never slides under the status bar)
+     *  + a scrollable content column below it. Returns the column.
+     *  The strip under the clock stays empty on purpose (owner's rule):
+     *  the header begins below the status bar, with its height added. */
     fun screen(activity: Activity, eyebrow: String, title: String): LinearLayout {
         val p = palette(activity)
         activity.window.statusBarColor = p.bgTop
         activity.window.navigationBarColor = p.bgBottom
+        val statusH = activity.resources.getIdentifier("status_bar_height", "dimen", "android")
+            .let { if (it > 0) activity.resources.getDimensionPixelSize(it) else 0 }
 
-        val root = LinearLayout(activity).apply {
+        val page = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(activity, 20), dp(activity, 26), dp(activity, 20), dp(activity, 28))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(p.bgTop, p.bgBottom)
             )
         }
-        root.addView(TextView(activity).apply {
+
+        // — Sticky header —
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(p.bgTop)
+            elevation = dp(activity, 6).toFloat()
+            setPadding(dp(activity, 20), statusH + dp(activity, 12),
+                dp(activity, 20), dp(activity, 12))
+        }
+        header.addView(TextView(activity).apply {
             text = eyebrow.uppercase()
             textSize = 12f
             letterSpacing = 0.22f
             setTextColor(p.accent)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         })
-        root.addView(TextView(activity).apply {
+        header.addView(TextView(activity).apply {
             text = title
-            textSize = 28f
+            textSize = 27f
             setTextColor(p.text)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setPadding(0, dp(activity, 4), 0, dp(activity, 18))
+            setPadding(0, dp(activity, 3), 0, 0)
         })
+        page.addView(header)
+
+        // — Scrolling content —
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(activity, 20), dp(activity, 18), dp(activity, 20), dp(activity, 28))
+        }
         val scroll = ScrollView(activity).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(p.bgTop, p.bgBottom)
-            )
             isFillViewport = true
             addView(root)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
         }
-        activity.setContentView(scroll)
+        page.addView(scroll)
+        activity.setContentView(page)
         return root
     }
 
