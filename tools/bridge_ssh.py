@@ -52,6 +52,9 @@ class ChunkSocket:
         self.lock = threading.Lock()
         self.poller = threading.Thread(target=self._poll, daemon=True)
         self.poller.start()
+        self.send_queue = []
+        self.sender = threading.Thread(target=self._sender, daemon=True)
+        self.sender.start()
 
     def _poll(self):
         while not self.closed:
@@ -66,10 +69,31 @@ class ChunkSocket:
                 print(f"[poll error] {e}", file=sys.stderr)
             time.sleep(0.9)
 
+    def _sender(self):
+        # Serialized, retrying sender: paramiko never blocks on the
+        # script endpoint and chunk order is preserved.
+        while not self.closed:
+            item = None
+            with self.lock:
+                if self.send_queue:
+                    item = self.send_queue.pop(0)
+            if item is None:
+                time.sleep(0.05)
+                continue
+            seq, data = item
+            while not self.closed:
+                try:
+                    call("send_chunk", session=self.session, seq=seq,
+                         data=base64.b64encode(data).decode())
+                    break
+                except Exception as e:
+                    print(f"[send retry] {e}", file=sys.stderr)
+                    time.sleep(2)
+
     def send(self, data):
         self.seq += 1
-        call("send_chunk", session=self.session, seq=self.seq,
-             data=base64.b64encode(data).decode())
+        with self.lock:
+            self.send_queue.append((self.seq, bytes(data)))
         return len(data)
 
     def sendall(self, data):
