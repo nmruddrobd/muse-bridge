@@ -175,8 +175,13 @@ class MainActivity : Activity() {
             return
         }
         if (BridgeService.isOn(this)) {
+            // Record OFF synchronously: onResume would otherwise see
+            // the old ON state and restart the service, cancelling
+            // the stop before it is processed.
+            Store.put(this, Store.K_BRIDGE_ON, "0")
             BridgeService.stop(this)
         } else {
+            Store.put(this, Store.K_BRIDGE_ON, "1")
             if (android.os.Build.VERSION.SDK_INT >= 33) {
                 requestPermissions(
                     arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
