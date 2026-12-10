@@ -34,6 +34,19 @@ we go: ✅ pass · ❌ fail · ⏳ pending · 🧪 in test.
 ## v0.2.0 (2026-12-10) — icon fix + UI redesign, installed on owner phone
 - Icon regenerated full-bleed (no white corners; adaptive icon added). Release APK 156,221 bytes, debug 974,866 bytes. UI redesign per docs/UI-UX-PLAN.md phases A+B: own palette both themes, forceDarkAllowed=false, animated bridge hero, live SSH status card, guide step cards with copy buttons + auto test. Installed via adb over the 0.1.0 build (same signature), verified versionName 0.2.0.
 
+## Google Cloud setup — DONE 2026-12-10 (owner's account, one-time)
+- Project: Muse Bridge (ID `muse-bridge-517310`, number 291511281788)
+- APIs enabled: Drive, Sheets, Apps Script
+- OAuth consent: External, Testing status; scopes declared: drive.file,
+  spreadsheets, script.projects, script.deployments; owner Gmail added
+  as test user (Testing refresh tokens expire in 7 days — setup is
+  one-time, re-auth only if setup is ever redone)
+- Android OAuth client "Muse Bridge Android" created (package
+  com.musebridge.muse_bridge, SHA-1 46:2A:AF:6F:...:D9:4D):
+  Client ID `291511281788-hi6lj5ddoh831se3oi6v4dua2kob40q9.apps.googleusercontent.com`
+- Done by Android automation in the owner's Chrome at his request;
+  screen timeout was raised during the work and restored after.
+
 ## Step 3 — Automatic setup from the app
 - ⏳ App creates the Sheet via Sheets/Drive API after login
 - ⏳ App creates + deploys the Apps Script project via Apps Script API
