@@ -23,7 +23,7 @@ object ScriptSource {
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.2.1';
+var BRIDGE_VERSION = '0.2.2';
 var SHEETS = {
   INFO: 'Info',
   TOKENS: 'Tokens',
@@ -110,6 +110,7 @@ function doPost(e) {
         return json_({ ok: true, label: auth.label, version: BRIDGE_VERSION });
 
       case 'request_connect':
+        cleanupOld_();
         var id = Utilities.getUuid();
         sheet_(SHEETS.REQUESTS).appendRow([
           id, new Date().toISOString(), auth.label, 'connect',
@@ -176,6 +177,7 @@ function doPost(e) {
           }
         }
         log_(auth.label, 'close_session', cs);
+        cleanupOld_();
         return json_({ ok: true });
       }
 
@@ -192,6 +194,29 @@ function doPost(e) {
 /* Internals                                                           */
 /* ------------------------------------------------------------------ */
 
+
+
+/** Delete Stream/Requests rows older than 1 hour so the Sheet stays
+ *  small and every read stays fast. Log is kept (usage history). */
+function cleanupOld_() {
+  var cutoff = Date.now() - 60 * 60 * 1000;
+  [['Stream', 5], ['Requests', 2]].forEach(function (spec) {
+    var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(spec[0]);
+    if (!sh || sh.getLastRow() < 2) return;
+    var times = sh.getRange(2, spec[1], sh.getLastRow() - 1, 1).getValues();
+    var old = 0;
+    for (var i = 0; i < times.length; i++) {
+      var t = new Date(times[i][0]).getTime();
+      if (t && t < cutoff) old++; else break;
+    }
+    if (old > 0) sh.deleteRows(2, old);
+  });
+  // Hard cap as a second guard.
+  var stream = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Stream');
+  if (stream && stream.getLastRow() > 1500) {
+    stream.deleteRows(2, stream.getLastRow() - 1000);
+  }
+}
 
 /** Stream tab, created on first use (older bridges predate it). */
 function streamSheet_() {

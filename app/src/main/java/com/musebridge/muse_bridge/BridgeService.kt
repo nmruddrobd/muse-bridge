@@ -224,7 +224,7 @@ class BridgeService : Service() {
 
     private fun pollStream(access: String, sheetId: String) {
         val session = sessionId ?: return
-        val rows = GoogleApi.readRange(access, sheetId, "Stream!A2:E4000")
+        val rows = GoogleApi.readRange(access, sheetId, "Stream!A2:E1200")
         val fresh = rows.filter {
             it.size >= 4 && it[0] == session && it[2] == "caller" &&
                 (it[1].toIntOrNull() ?: 0) > lastCallerSeq
