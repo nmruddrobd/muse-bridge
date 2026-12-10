@@ -88,7 +88,9 @@ class MainActivity : Activity() {
                     }
                     Auth.startSignIn(this)
                 }
-                else -> startActivity(Intent(this, SetupActivity::class.java))
+                !Store.isSetUp(this) ->
+                    startActivity(Intent(this, SetupActivity::class.java))
+                else -> showToken()
             }
         }
         pasteBtn = Ui.ghostButton(root, "Browser didn't come back? Paste the link") {
@@ -297,6 +299,20 @@ class MainActivity : Activity() {
                     this, msg, android.widget.Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    private fun showToken() {
+        val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
+        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+        val pair = "$url\n$token"
+        Ui.dialog(this, "Your Muse token",
+            "Give this pair to Muse personally — never post it anywhere.\n\n$pair",
+            "Copy", {
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("bridge", pair))
+                android.widget.Toast.makeText(this, "Copied",
+                    android.widget.Toast.LENGTH_SHORT).show()
+            }, "Close", null)
     }
 
     private fun confirmSignOut() {

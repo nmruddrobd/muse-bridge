@@ -77,6 +77,8 @@ class SetupActivity : Activity() {
     }
 
     private fun runSetup() {
+        // Already built? Never create a second bridge over the first.
+        if (Store.isSetUp(this)) { showDone(); return }
         val p = Ui.palette(this)
         showSteps()
         thread {
@@ -165,10 +167,9 @@ class SetupActivity : Activity() {
             "($error). Tap below, choose the same account, approve, " +
             "come back and test again.", 14.5f)
         Ui.primaryButton(card, "Approve bridge in browser") {
-            val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
-            val chooser = "https://accounts.google.com/AccountChooser?continue=" +
-                java.net.URLEncoder.encode(url, "UTF-8")
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(chooser)))
+            val scriptId = Store.get(this, Store.K_SCRIPT_ID) ?: ""
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
+                "https://script.google.com/home/projects/$scriptId/edit")))
         }
         Ui.ghostButton(card, "Test ping again") {
             val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
@@ -184,7 +185,7 @@ class SetupActivity : Activity() {
                 }
             }
         }
-        Ui.ghostButton(body, "Run setup again (creates a fresh bridge)") { runSetup() }
+        Ui.ghostButton(body, "Back to home") { finish() }
     }
 
     private fun showError(message: String, needsToggle: Boolean) {
@@ -231,7 +232,7 @@ class SetupActivity : Activity() {
             copy("Muse Bridge pair", "URL: $url\nToken: $token")
         }
 
-        Ui.ghostButton(body, "Run setup again (creates a fresh bridge)") { runSetup() }
+        Ui.ghostButton(body, "Back to home") { finish() }
     }
 
     private fun copy(label: String, value: String) {
