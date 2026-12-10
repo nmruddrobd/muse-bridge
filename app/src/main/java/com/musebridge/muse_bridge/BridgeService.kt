@@ -45,6 +45,7 @@ class BridgeService : Service() {
     private var phoneSeq = 0
     private val outBuffer = ByteArrayOutputStream()
     @Volatile private var socketAlive = false
+    @Volatile private var lastActivityMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -124,6 +125,11 @@ class BridgeService : Service() {
                     pollRequests(access, sheetId)
                     Thread.sleep(7000)
                 } else {
+                    if (System.currentTimeMillis() - lastActivityMs > 90000) {
+                        setState("Session timed out — waiting")
+                        closeSession()
+                        continue
+                    }
                     pollStream(access, sheetId)
                     flushOut(access, sheetId)
                     if (!socketAlive) {
@@ -173,6 +179,7 @@ class BridgeService : Service() {
             // Answer: connect to sshd, then mark answered.
             if (openSshSocket()) {
                 sessionId = session
+                lastActivityMs = System.currentTimeMillis()
                 sessionLabel = row.getOrNull(2) ?: "caller"
                 lastCallerSeq = 0
                 phoneSeq = 0
@@ -225,6 +232,7 @@ class BridgeService : Service() {
         for (row in fresh) {
             val seq = row[1].toIntOrNull() ?: continue
             if (seq <= lastCallerSeq) continue
+            lastActivityMs = System.currentTimeMillis()
             val bytes = Base64.decode(row[3], Base64.DEFAULT)
             socket?.getOutputStream()?.apply { write(bytes); flush() }
             lastCallerSeq = seq

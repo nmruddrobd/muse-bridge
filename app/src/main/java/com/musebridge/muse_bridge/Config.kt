@@ -23,5 +23,5 @@ object Config {
         "https://www.googleapis.com/auth/script.projects",
         "https://www.googleapis.com/auth/script.deployments"
     )
-    const val APP_VERSION = "0.4.2"
+    const val APP_VERSION = "0.4.3"
 }

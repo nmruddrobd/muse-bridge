@@ -18,7 +18,7 @@
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.2.0';
+var BRIDGE_VERSION = '0.2.1';
 var SHEETS = {
   INFO: 'Info',
   TOKENS: 'Tokens',
@@ -76,8 +76,15 @@ function doGet() {
  *   { "token": "...", "action": "get_request", "request_id": "<id>" }
  */
 function doPost(e) {
-  var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  // Chunk traffic must not queue behind the script lock (it caused
+  // HTTP 400s under load); appendRow/read are safe enough unlocked.
+  var peek = {};
+  try { peek = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) {}
+  var lock = null;
+  if (peek.action !== 'send_chunk' && peek.action !== 'get_chunks') {
+    lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+  }
   try {
     var body = {};
     try {
@@ -172,7 +179,7 @@ function doPost(e) {
         return json_({ ok: false, error: 'unknown_action' });
     }
   } finally {
-    lock.releaseLock();
+    if (lock) lock.releaseLock();
   }
 }
 

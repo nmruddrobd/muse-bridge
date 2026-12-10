@@ -28,8 +28,15 @@ def call(action, **kw):
     body = json.dumps({"token": CFG["token"], "action": action, **kw}).encode()
     req = urllib.request.Request(
         CFG["url"], data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=40) as r:
-        return json.loads(r.read().decode())
+    last = None
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=40) as r:
+                return json.loads(r.read().decode())
+        except Exception as e:
+            last = e
+            time.sleep(3)
+    raise last
 
 
 class ChunkSocket:
