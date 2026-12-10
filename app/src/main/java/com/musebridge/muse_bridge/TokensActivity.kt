@@ -1,7 +1,6 @@
 package com.musebridge.muse_bridge
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -101,11 +100,9 @@ class TokensActivity : Activity() {
     }
 
     private fun confirmRevoke(label: String, sheetRow: Int) {
-        AlertDialog.Builder(this)
-            .setTitle("Revoke “$label”?")
-            .setMessage("This caller will no longer be able to use the bridge. " +
-                "Other tokens keep working.")
-            .setPositiveButton("Revoke") { _, _ ->
+        Ui.dialog(this, "Revoke “$label”?",
+            "This caller will no longer be able to use the bridge. " +
+                "Other tokens keep working.", "Revoke", {
                 thread {
                     try {
                         val access = Auth.accessToken(this) ?: return@thread
@@ -119,9 +116,7 @@ class TokensActivity : Activity() {
                         }
                     }
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+            }, "Cancel", null)
     }
 
     private fun askPublicKey() {
@@ -129,12 +124,10 @@ class TokensActivity : Activity() {
             hint = "ssh-ed25519 AAAA… caller-name"
             minLines = 3
         }
-        AlertDialog.Builder(this)
-            .setTitle("Caller's public key")
-            .setMessage("Paste the public key the caller gave you. " +
-                "It is safe to share — the private key never leaves the caller.")
-            .setView(input)
-            .setPositiveButton("Prepare command") { _, _ ->
+        Ui.dialog(this, "Caller's public key",
+            "Paste the public key the caller gave you. " +
+                "It is safe to share — the private key never leaves the caller.",
+            "Prepare command", {
                 val key = input.text.toString().trim()
                 if (!key.startsWith("ssh-") || key.length < 60) {
                     Toast.makeText(this, "That does not look like a public key.",
@@ -146,27 +139,19 @@ class TokensActivity : Activity() {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("termux command", cmd))
                     BridgeLog.add(this, "Public key prepared for Termux install")
-                    AlertDialog.Builder(this)
-                        .setTitle("Command copied")
-                        .setMessage("Open Termux, paste, press Enter. " +
+                    Ui.dialog(this, "Command copied",
+                        "Open Termux, paste, press Enter. " +
                             "When you see KEY-ADDED, this caller can log in " +
-                            "through the bridge.")
-                        .setPositiveButton("OK", null)
-                        .show()
+                            "through the bridge.", "OK", null)
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+            }, "Cancel", null, input)
     }
 
     private fun askLabel() {
         val input = EditText(this).apply { hint = "Caller name, e.g. Muse" }
-        AlertDialog.Builder(this)
-            .setTitle("New token")
-            .setMessage("Name the caller. Whoever uses this token appears in " +
-                "Usage under this name.")
-            .setView(input)
-            .setPositiveButton("Create") { _, _ ->
+        Ui.dialog(this, "New token",
+            "Name the caller. Whoever uses this token appears in " +
+                "Usage under this name.", "Create", {
                 val label = input.text.toString().trim()
                 if (label.isEmpty()) {
                     Toast.makeText(this, "Give the caller a name first.",
@@ -174,9 +159,7 @@ class TokensActivity : Activity() {
                 } else {
                     createToken(label)
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+            }, "Cancel", null, input)
     }
 
     private fun createToken(label: String) {
@@ -189,18 +172,15 @@ class TokensActivity : Activity() {
                 GoogleApi.appendRow(access, sheetId, "Tokens!A:D", listOf(
                     label, GoogleApi.sha256Hex(token), GoogleApi.nowIso(), "FALSE"))
                 runOnUiThread {
-                    AlertDialog.Builder(this)
-                        .setTitle("Token for “$label”")
-                        .setMessage("Copy it now — it is shown only once:\n\n$token")
-                        .setPositiveButton("Copy token") { _, _ ->
+                    Ui.dialog(this, "Token for “$label”",
+                        "Copy it now — it is shown only once:\n\n$token",
+                        "Copy token", {
                             val cm = getSystemService(Context.CLIPBOARD_SERVICE)
                                 as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("token", token))
                             Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
                             load()
-                        }
-                        .setNegativeButton("Done") { _, _ -> load() }
-                        .show()
+                        }, "Done", { load() })
                 }
             } catch (e: Exception) {
                 runOnUiThread {

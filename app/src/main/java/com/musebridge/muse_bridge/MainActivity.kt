@@ -270,11 +270,8 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     fastBtn.isEnabled = true
                     fastBtn.text = "Set up fast lane (your Firebase)"
-                    android.app.AlertDialog.Builder(this)
-                        .setTitle("Fast lane failed")
-                        .setMessage(e.message)
-                        .setPositiveButton("OK", null)
-                        .show()
+                    Ui.dialog(this, "Fast lane failed",
+                        e.message ?: "unknown error", "OK", null)
                 }
             }
         }
@@ -317,14 +314,11 @@ class MainActivity : Activity() {
 
     private fun confirmSignOut() {
         val email = Store.get(this, Store.K_EMAIL)
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Sign out?")
-            .setMessage(
-                "This removes " + (email ?: "your account") + " from this phone " +
+        Ui.dialog(this, "Sign out?",
+            "This removes " + (email ?: "your account") + " from this phone " +
                 "and revokes the app's Google permission.\n\n" +
-                "The bridge Sheet and Script stay in that Google account. " +
-                "Signing in again will run setup afresh and create a new bridge.")
-            .setPositiveButton("Sign out") { _, _ ->
+                "The bridge Sheet and Script stay in that Google account.",
+            "Sign out", {
                 thread {
                     Auth.signOut(this)
                     runOnUiThread {
@@ -333,21 +327,17 @@ class MainActivity : Activity() {
                         onResume()
                     }
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+            }, "Cancel", null)
     }
 
     private fun askPasteLink() {
         val input = android.widget.EditText(this).apply {
             hint = "http://127.0.0.1:8765/oauth2redirect?code=…"
         }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Paste the redirect link")
-            .setMessage("In the browser, copy the whole 127.0.0.1 address " +
-                "(it contains your sign-in code) and paste it here.")
-            .setView(input)
-            .setPositiveButton("Finish sign-in") { _, _ ->
+        Ui.dialog(this, "Paste the redirect link",
+            "In the browser, copy the whole 127.0.0.1 address " +
+                "(it contains your sign-in code) and paste it here.",
+            "Finish sign-in", {
                 val pasted = input.text.toString()
                 thread {
                     val error = Auth.exchangePasted(this, pasted)
@@ -362,9 +352,7 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+            }, "Cancel", null, input)
     }
 
     private fun setDot(color: Int) {
