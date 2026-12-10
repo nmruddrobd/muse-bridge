@@ -1,0 +1,63 @@
+plugins {
+    id("com.android.application") version "8.7.3"
+    id("org.jetbrains.kotlin.android") version "2.0.20"
+}
+
+android {
+    namespace = "com.musebridge.muse_bridge"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.musebridge.muse_bridge"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+
+    // ONE signature for every build, always (owner's rule, 2026-12-10):
+    // debug and release are signed with the same keystore, supplied by
+    // CI secrets (or a local env), so every update installs cleanly
+    // over the previous build. If no keystore env is present, Gradle's
+    // default debug signing is used as a local-dev fallback only.
+    val ksPath = System.getenv("KEYSTORE_FILE")
+    if (ksPath != null) {
+        signingConfigs {
+            create("bridge") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (ksPath != null) signingConfig = signingConfigs.getByName("bridge")
+        }
+        release {
+            if (ksPath != null) signingConfig = signingConfigs.getByName("bridge")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    // Deliberately no AndroidX / no third-party libraries yet:
+    // the framework already in the phone does the work, and the APK
+    // stays small. Libraries are added only when a step truly needs one.
+}

@@ -17,7 +17,7 @@ Agreed design, distilled from the owner's requirements (2026-12-10).
 
 ### Pieces
 
-- **Android app (Flutter)** — the owner's control panel.
+- **Android app (native Kotlin, no framework)** — the owner's control panel.
 - **Google Sheet (user's Drive)** — the notice board / rendezvous.
   Tabs: `Info`, `Tokens`, `Requests`, `Log`.
 - **Apps Script web app** bound to that sheet — the gatekeeper.

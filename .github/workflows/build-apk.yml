@@ -1,8 +1,8 @@
 name: Build APK
 
-# Builds the Muse Bridge debug APK on GitHub's runners (which already
-# carry the JDK and Android SDK) and stores it as a downloadable
-# artifact. Triggered manually, or automatically when app/ changes.
+# Builds the Muse Bridge APKs (debug + release) on GitHub's runners.
+# Both are signed with the ONE project keystore (from repo secrets) —
+# the same signature every time, so updates install over old builds.
 on:
   workflow_dispatch:
   push:
@@ -24,23 +24,33 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Flutter (stable)
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
+      - name: Ensure Android SDK 35 is present
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
 
-      - name: Install packages
+      - name: Decode the project keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/muse-bridge.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/muse-bridge.jks" >> "$GITHUB_ENV"
+
+      - name: Build debug + release APKs (same signature)
         working-directory: app
-        run: flutter pub get
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug assembleRelease --no-daemon
 
-      - name: Build debug APK
-        working-directory: app
-        run: flutter build apk --debug
-
-      - name: Upload APK artifact
+      - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
           name: muse-bridge-apk
-          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

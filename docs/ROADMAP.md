@@ -23,7 +23,7 @@ we go: ✅ pass · ❌ fail · ⏳ pending · 🧪 in test.
 - 🧪 Test: deploy manually in a test Google account, call with
   curl — once with the right token, once with a wrong one
 
-## Step 2 — Android app skeleton (Flutter)
+## Step 2 — Android app skeleton (native Kotlin — switched from Flutter on 2026-12-10: the Flutter debug APK was 142 MB because every APK carries the whole Flutter engine ×3 ABIs; Muse Bridge is Android-only, so native Kotlin keeps the APK to a few MB. One signing keystore is used for ALL builds, debug and release, so updates always install over the old version.)
 - ⏳ Google sign-in screen (one button)
 - ⏳ Home screen: server status (sheet found / missing / recreated)
 - ⏳ Token list page: create token (label → shown once), revoke token

@@ -12,3 +12,9 @@ app/android/local.properties
 *secret*
 google-services.json
 *.keystore
+
+# Android / Gradle (Kotlin app)
+app/build/
+app/.gradle/
+app/local.properties
+build-ci/

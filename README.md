@@ -28,7 +28,7 @@ owner controls:
 | Path | What it is |
 |---|---|
 | `apps-script/` | The Apps Script bridge (Code.gs) that the app generates and deploys into the user's own Google account |
-| `app/` | The Android app (Flutter) — login, sheet check/repair, token list, usage list, Termux SSH guide |
+| `app/` | The Android app (native Kotlin) — login, sheet check/repair, token list, usage list, Termux SSH guide |
 | `docs/DESIGN.md` | The full design, as agreed with the owner |
 | `docs/ROADMAP.md` | Step-by-step build checklist with pass/fail status |
 | `assets/` | App icon |
