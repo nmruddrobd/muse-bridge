@@ -28,7 +28,7 @@ class SignInService : Service() {
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("Muse Bridge")
             .setContentText("Waiting for Google sign-in to finish…")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_bridge_notif)
             .setContentIntent(openApp)
             .setOngoing(true)
             .build()
