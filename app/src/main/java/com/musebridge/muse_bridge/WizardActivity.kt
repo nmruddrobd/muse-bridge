@@ -89,7 +89,7 @@ class WizardActivity : Activity() {
                 PowerMode.shizukuState(this) +
                 ". Tap to connect — Allow puts Muse Bridge in Shizuku's list.",
             { PowerMode.shizukuGranted() },
-            { "Shizuku: " + when (PowerMode.shizukuState()) {
+            { "Shizuku: " + when (PowerMode.shizukuState(this)) {
                 "granted" -> "● Connected (shell ready)"
                 "running" -> "○ Running, not connected — tap to Allow"
                 "installed-not-running" -> "○ Installed, not running — tap to open"
@@ -154,7 +154,7 @@ class WizardActivity : Activity() {
 
         Ui.primaryButton(body, "Check Shizuku / ADB status") {
             refreshStates()
-            val msg = "Shizuku: ${PowerMode.shizukuState()}" +
+            val msg = "Shizuku: ${PowerMode.shizukuState(this)}" +
                 (if (PowerMode.shizukuGranted())
                     " (uid ${PowerMode.shizukuUid()})" else "") +
                 "\nADB: ${Store.get(this, Store.K_ADB_STATE) ?: "not connected"}"
