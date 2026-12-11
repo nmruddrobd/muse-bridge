@@ -23,6 +23,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
     var states: Map<Node, State> = emptyMap()
     var bridgeOn: Boolean = false
     var fastLane: Boolean = false
+    var notes: Map<Node, String> = emptyMap()
     var onNodeTap: ((Node) -> Unit)? = null
 
     private var scale = 1f
