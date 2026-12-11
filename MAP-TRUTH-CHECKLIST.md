@@ -1,0 +1,11 @@
+# Map truth checklist (2026-12-12)
+- [ ] 1. Token match check (ping ok = match, else red + reason)
+- [x] 2. Firebase error shown (lane self-test error text)
+- [ ] 3. Sign-in expiry node colour
+- [ ] 4. Last session result in map popup
+- [x] 5. Termux banner verified (done: SshCheck.banner)
+- [ ] 6. Bridge service alive check
+- [ ] 7. Sheet exists check
+- [ ] 8. Zoom shows error line under node
+- [ ] 9. Tap popup: problem + Fix button
+- [ ] 10. Build, install, verify

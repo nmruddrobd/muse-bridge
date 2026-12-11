@@ -287,12 +287,23 @@ class SetupActivity : Activity() {
         Ui.text(card, message, 14.5f, p.error)
         if (needsToggle) {
             Ui.text(card, "One switch is needed in your Google account: " +
-                "“Google Apps Script API” must be ON. Tap below, turn it on, " +
+                "“Google Apps Script API” must be ON. The link opens in " +
+                "your signed-in account — tap the switch in the picture, " +
                 "come back and retry.")
+            val guide = android.widget.ImageView(this).apply {
+                setImageResource(R.drawable.guide_script_api)
+                adjustViewBounds = true
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            }
+            card.addView(guide, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT))
             Ui.ghostButton(card, "Open Apps Script settings") {
-                startActivity(Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse("https://script.google.com/home/usersettings")))
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
+                    "https://accounts.google.com/AccountChooser?Email=" +
+                        Uri.encode(Store.get(this, Store.K_EMAIL) ?: "") +
+                        "&continue=" + Uri.encode(
+                            "https://script.google.com/home/usersettings"))))
             }
         }
         Ui.primaryButton(body, "Retry setup") { runSetup() }
@@ -321,8 +332,25 @@ class SetupActivity : Activity() {
             copy("Muse Bridge pair", "Connect to my phone with Muse Bridge. First read the guide at https://gist.github.com/nmruddrobd/475e1c95d347bf0c5c25f55670e39aaf and follow it. My pair:\nURL: $url\nToken: $token")
         }
         if (Store.get(this, Store.K_FB_URL) == null) {
-            Ui.text(card, "Fast lane pending — accept the Firebase terms, then " +
+            Ui.text(card, "Fast lane pending — one Firebase terms tick " +
+                "is needed. You do not build a project; the app does. " +
+                "Tap the box in the picture, accept the terms, then " +
                 "retry from Home.", 14f, p.accent)
+            val fbGuide = android.widget.ImageView(this).apply {
+                setImageResource(R.drawable.guide_firebase)
+                adjustViewBounds = true
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            }
+            card.addView(fbGuide, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT))
+            Ui.ghostButton(card, "Open Firebase console") {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
+                    "https://accounts.google.com/AccountChooser?Email=" +
+                        Uri.encode(Store.get(this, Store.K_EMAIL) ?: "") +
+                        "&continue=" + Uri.encode(
+                            "https://console.firebase.google.com/"))))
+            }
         }
         Ui.ghostButton(body, "Back to home") { finish() }
     }
