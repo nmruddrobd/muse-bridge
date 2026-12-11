@@ -307,7 +307,8 @@ object Auth {
             val cm = ctx.getSystemService(android.credentials.CredentialManager::class.java)
             cm?.clearCredentialState(
                 android.credentials.ClearCredentialStateRequest(),
-                { it.run() },
+                null,
+                java.util.concurrent.Executor { it.run() },
                 object : android.os.OutcomeReceiver<Void, android.credentials.ClearCredentialStateException> {
                     override fun onResult(result: Void?) {}
                     override fun onError(error: android.credentials.ClearCredentialStateException) {}
