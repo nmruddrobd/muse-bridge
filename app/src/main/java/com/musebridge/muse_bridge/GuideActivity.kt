@@ -19,6 +19,7 @@ import kotlin.concurrent.thread
 class GuideActivity : Activity() {
 
     private lateinit var resultChip: TextView
+    private var dangerCard: LinearLayout? = null
     private lateinit var resultText: TextView
 
     private data class Step(val title: String, val body: String, val command: String? = null)
@@ -81,6 +82,34 @@ class GuideActivity : Activity() {
         resultChip = Ui.chip(test, "TESTING…", p.textDim)
         resultText = Ui.text(test, "", 14f)
         Ui.ghostButton(test, "Test again") { runTest() }
+
+        // Danger zone: only visible while SSH is actually installed/up.
+        val danger = Ui.card(root)
+        danger.setBackgroundColor(android.graphics.Color.rgb(69, 10, 10))
+        Ui.text(danger, "⚠ Danger zone — uninstall SSH", 16.5f,
+            android.graphics.Color.rgb(248, 113, 113), bold = true)
+        Ui.text(danger, "Removes the SSH server from Termux. " +
+            "Muse will no longer be able to work on this phone.",
+            14f, android.graphics.Color.rgb(254, 202, 202))
+        Ui.ghostButton(danger, "How to uninstall SSH") {
+            Ui.dialog(this, "Uninstall SSH from Termux",
+                "This is not one tap — follow the steps:\n\n" +
+                "1. Tap Copy command below\n" +
+                "2. Open Termux, paste, press Enter\n" +
+                "3. Termux asks to confirm — type y\n\n" +
+                "Command: pkg uninstall openssh",
+                "Copy command", {
+                    copyText("uninstall ssh", "pkg uninstall openssh")
+                    try {
+                        startActivity(packageManager
+                            .getLaunchIntentForPackage("ai.antigem")
+                            ?: packageManager
+                                .getLaunchIntentForPackage("com.termux"))
+                    } catch (e: Exception) { }
+                }, "Cancel", {})
+        }
+        danger.visibility = android.view.View.GONE
+        dangerCard = danger
 
         Ui.animateIn(root)
         runTest()
@@ -209,6 +238,8 @@ class GuideActivity : Activity() {
         thread {
             val banner = SshCheck.banner()
             runOnUiThread {
+                dangerCard?.visibility = if (banner != null)
+                    android.view.View.VISIBLE else android.view.View.GONE
                 if (banner != null) {
                     resultChip.text = "●  SSHD IS UP"
                     resultChip.setTextColor(p.success)
