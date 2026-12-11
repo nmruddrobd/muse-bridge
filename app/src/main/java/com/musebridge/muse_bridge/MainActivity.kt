@@ -15,6 +15,8 @@ import kotlin.concurrent.thread
  *  then the way into each room. */
 class MainActivity : Activity() {
 
+    private lateinit var statusCard: LinearLayout
+    private var permPopupShown = false
     private lateinit var statusDotHolder: LinearLayout
     private lateinit var statusWord: TextView
     private lateinit var statusDetail: TextView
@@ -55,11 +57,12 @@ class MainActivity : Activity() {
         Ui.text(hero, "Your phone. Your server.", 19f, p.text, bold = true).apply {
             gravity = Gravity.CENTER
         }
-        Ui.text(hero, "No one else in between — no Tailscale server, no relay, no VPS. " +
+        Ui.text(hero, "No one else in between — no relay, no VPS. " +
             "Just this phone and the callers you name.", 14f).apply { gravity = Gravity.CENTER }
 
         // — Live status —
         val status = Ui.card(root)
+        statusCard = status
         Ui.label(status, "Bridge status")
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -145,6 +148,51 @@ class MainActivity : Activity() {
         Ui.text(side, "Muse Bridge v" + Config.APP_VERSION, 12.5f)
     }
 
+    /** One popup per missing permission, in order. Granted ones
+     *  never show; if a permission is later taken away, its popup
+     *  returns on next open. */
+    private fun showMissingPermissions() {
+        val missing = mutableListOf<Triple<String, String, () -> Unit>>()
+        val notifOn = android.os.Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!notifOn) missing.add(Triple(
+            "Notifications permission",
+            "Bridge-er mukh ar remote control: ON/OFF ar live state " +
+                "notification-ei thake.") {
+            if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 11)
+        })
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) missing.add(Triple(
+            "Battery: No restrictions",
+            "MIUI jeno battery bachate bridge-ke ghum pariye na dey.") {
+            try {
+                startActivity(Intent(
+                    android.provider.Settings
+                        .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:$packageName")))
+            } catch (e: Exception) { /* settings manually */ }
+        })
+        if (UiTreeService.instance == null) missing.add(Triple(
+            "UI control (Accessibility)",
+            "Muse jeno screen list akare pore tap korte pare. " +
+                "Blocked hole: App info → ⋮ → Allow restricted settings.") {
+            try {
+                startActivity(Intent(
+                    android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (e: Exception) { /* settings manually */ }
+        })
+        fun next(i: Int) {
+            if (i >= missing.size) return
+            val (title, why, open) = missing[i]
+            Ui.dialog(this, title, why, "Settings kholo", {
+                open()
+            }, "Pore", { next(i + 1) })
+        }
+        next(0)
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == Auth.REQ_AUTH) {
@@ -198,7 +246,13 @@ class MainActivity : Activity() {
         fastBtn.text = if (Store.get(this, Store.K_FB_URL) != null)
             "Fast lane ready ✓ (tap to redo)" else
             "Set up fast lane (your Firebase)"
+        statusCard.visibility =
+            if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
         refreshToggle(setUp)
+        if (!permPopupShown) {
+            permPopupShown = true
+            showMissingPermissions()
+        }
         // If it was ON, make sure the service is actually running
         // (e.g. after force-stop, opening the app restores it).
         if (setUp && BridgeService.isOn(this)) BridgeService.start(this)
