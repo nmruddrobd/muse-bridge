@@ -227,6 +227,16 @@ class MainActivity : Activity() {
                 Ui.dialog(this, "Google bridge live ✓",
                     "Sheet + Script live in your account. " +
                     (Store.get(this, Store.K_EMAIL) ?: ""), "OK", {})
+            else if (sheetOk == false || tokenOk == false)
+                Ui.dialog(this, "Bridge problem",
+                    if (sheetOk == false)
+                        "The bridge sheet is missing from Drive. " +
+                        "Run setup again to rebuild it."
+                    else "The token does not match the sheet. " +
+                        "Run setup again to issue a fresh pair.",
+                    "Fix it", {
+                        startActivity(Intent(this, SetupActivity::class.java))
+                    }, "Later", {})
             else if (Store.isSignedIn(this))
                 startActivity(Intent(this, SetupActivity::class.java))
             else Auth.startSignInNative(this)
@@ -245,6 +255,11 @@ class MainActivity : Activity() {
             BridgeMapView.Node.FASTLANE -> if (done)
                 Ui.dialog(this, "Fast lane ready ✓",
                     "Data travels through your own Firebase — fast.", "OK", {})
+            else if (laneOk == false)
+                Ui.dialog(this, "Fast lane blocked",
+                    "Your Firebase lane refused the app's own test. " +
+                    "Fix re-writes the lane rules with your token.",
+                    "Fix it", { setupFastLane() }, "Later", {})
             else setupFastLane()
             BridgeMapView.Node.NOTIF -> if (done)
                 Ui.dialog(this, "Notifications on ✓",
