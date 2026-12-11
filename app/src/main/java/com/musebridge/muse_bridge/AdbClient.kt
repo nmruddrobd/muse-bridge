@@ -1,0 +1,91 @@
+package com.musebridge.muse_bridge
+
+import android.content.Context
+import android.os.Build
+import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import java.io.File
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.PrivateKey
+import java.security.Security
+import java.security.cert.Certificate
+import java.security.cert.CertificateFactory
+import java.security.spec.PKCS8EncodedKeySpec
+import java.util.Date
+import java.util.concurrent.TimeUnit
+
+/** The app's own ADB client: pairs with this phone's adbd over
+ *  wireless debugging (SPAKE2+TLS via libadb-android, Apache-2.0
+ *  option), no Shizuku app or PC needed. Key stays app-private. */
+class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
+
+    private val dir = File(ctx.filesDir, "adb").apply { mkdirs() }
+    private val keyFile = File(dir, "adb_key")
+    private val certFile = File(dir, "adb_cert")
+    private val privKey: PrivateKey
+    private val cert: Certificate
+
+    init {
+        Security.removeProvider("BC")
+        Security.addProvider(BouncyCastleProvider())
+        setApi(Build.VERSION.SDK_INT)
+        setTimeout(15, TimeUnit.SECONDS)
+        if (!keyFile.exists() || !certFile.exists()) generate()
+        privKey = KeyFactory.getInstance("RSA")
+            .generatePrivate(PKCS8EncodedKeySpec(keyFile.readBytes()))
+        cert = certFile.inputStream().use {
+            CertificateFactory.getInstance("X.509").generateCertificate(it)
+        }
+    }
+
+    private fun generate() {
+        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+            .generateKeyPair()
+        val name = X500Name("CN=Muse Bridge")
+        val now = System.currentTimeMillis()
+        val builder = JcaX509v3CertificateBuilder(
+            name, BigInteger.valueOf(now), Date(now - 86400000),
+            Date(now + 10L * 365 * 86400000), name, pair.public)
+        val signer = JcaContentSignerBuilder("SHA256withRSA").build(pair.private)
+        val certificate = JcaX509CertificateConverter()
+            .getCertificate(builder.build(signer))
+        keyFile.writeBytes(pair.private.encoded)
+        certFile.writeBytes(certificate.encoded)
+    }
+
+    override fun getPrivateKey(): PrivateKey = privKey
+    override fun getCertificate(): Certificate = cert
+    override fun getDeviceName(): String = "Muse Bridge"
+
+    companion object {
+        @Volatile private var instance: AdbClient? = null
+        fun get(ctx: Context): AdbClient = instance ?: synchronized(this) {
+            instance ?: AdbClient(ctx.applicationContext).also { instance = it }
+        }
+
+        fun pair(ctx: Context, port: Int, code: String): String = try {
+            val ok = get(ctx).pair("127.0.0.1", port, code)
+            BridgeLog.add(ctx, "ADB pair ${if (ok) "ok" else "failed"}")
+            if (ok) "OK paired" else "ERROR pairing failed"
+        } catch (e: Exception) { "ERROR ${e.message}" }
+
+        fun connect(ctx: Context, port: Int): String = try {
+            val ok = get(ctx).connect("127.0.0.1", port)
+            if (ok) "OK connected" else "ERROR connect failed"
+        } catch (e: Exception) { "ERROR ${e.message}" }
+
+        fun shell(ctx: Context, command: String): String = try {
+            val stream = get(ctx).openStream("shell:$command")
+            val out = stream.openInputStream().bufferedReader().readText()
+            stream.close()
+            BridgeLog.add(ctx, "ADB shell: ${command.take(60)}")
+            out.trim().ifEmpty { "OK" }
+        } catch (e: Exception) { "ERROR ${e.message}" }
+    }
+}

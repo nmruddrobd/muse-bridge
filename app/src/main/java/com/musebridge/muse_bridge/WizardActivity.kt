@@ -106,12 +106,43 @@ class WizardActivity : Activity() {
             }
         }
         row("7 · Power mode: ADB (optional)",
-            "Wireless debugging pairing inside the app is coming; " +
-                "for now tap to open Developer options.",
+            "Pair with this phone's wireless debugging inside the app — " +
+                "no PC, no Shizuku. Developer options → Wireless debugging → " +
+                "Pair device with pairing code, then tap here and enter " +
+                "the pairing port and 6-digit code (port,code).",
             { false }) {
-            try {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-            } catch (e: Exception) { openAppDetails() }
+            val input = android.widget.EditText(this).apply {
+                hint = "pairing port,code  e.g. 37123,123456"
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+            Ui.dialog(this, "ADB pairing",
+                "Enter pairing port and code from Wireless debugging. " +
+                    "After pairing, connect with the connect port shown " +
+                    "on the Wireless debugging screen: connect,port",
+                "Pair / Connect", {
+                    val value = input.text.toString().trim()
+                    kotlin.concurrent.thread {
+                        val result = if (value.startsWith("connect")) {
+                            val port = value.substringAfter(",").trim().toIntOrNull() ?: 0
+                            AdbClient.connect(this, port)
+                        } else {
+                            val parts = value.split(",")
+                            val port = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: 0
+                            val code = parts.getOrNull(1)?.trim() ?: ""
+                            AdbClient.pair(this, port, code)
+                        }
+                        runOnUiThread {
+                            android.widget.Toast.makeText(this, result,
+                                android.widget.Toast.LENGTH_LONG).show()
+                            refreshStates()
+                        }
+                    }
+                }, "Developer options", {
+                    try {
+                        startActivity(Intent(
+                            Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                    } catch (e: Exception) { openAppDetails() }
+                }, input)
         }
 
         Ui.primaryButton(body, "Done — back to Home") {

@@ -200,8 +200,16 @@ class BridgeService : Service() {
                     "\"screenshot\":${svc != null},\"shizuku\":\"$shizuku\"," +
                     "\"adb\":\"guided\",\"shell\":$shell}"
             }
-            "shell" -> PowerMode.shizukuShell(this,
-                cmd.removePrefix("shell ").trim())
+            "shell" -> if (PowerMode.shizukuGranted())
+                PowerMode.shizukuShell(this, cmd.removePrefix("shell ").trim())
+                else AdbClient.shell(this, cmd.removePrefix("shell ").trim())
+            "adb_pair" -> {
+                val p2 = parts.getOrNull(1)?.split(",")
+                AdbClient.pair(this, p2?.getOrNull(0)?.toIntOrNull() ?: 0,
+                    p2?.getOrNull(1) ?: "")
+            }
+            "adb_connect" -> AdbClient.connect(this,
+                parts.getOrNull(1)?.toIntOrNull() ?: 0)
             "ui_tree" -> svc?.snapshot() ?: "ERROR accessibility not enabled"
             "tap_node" -> svc?.tapNode(parts.getOrNull(1)?.toIntOrNull() ?: -1,
                 parts.getOrNull(2) ?: "", false) ?: "ERROR accessibility not enabled"
