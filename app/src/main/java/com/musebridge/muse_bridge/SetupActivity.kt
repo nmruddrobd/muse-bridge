@@ -201,9 +201,12 @@ class SetupActivity : Activity() {
         card.addView(guide, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT))
-        Ui.text(card, "When the editor opens, click the ▶ Run button at the top, " +
-            "tarpor Review permissions → account beche Allow dao. " +
-            "Fire eshe Test ping again chap dao.", 14.5f, p.text, bold = true)
+        Ui.text(card, "1. Click the ▶ Run button at the top.\n" +
+            "2. Review permissions → choose your account → Allow.\n" +
+            "3. When the Execution log says \"Execution completed\", " +
+            "you are done — come back to this app. It checks by itself " +
+            "every few seconds and will tell you when the bridge answers.",
+            14.5f, p.text, bold = true)
         Ui.primaryButton(card, "Approve bridge in browser") {
             val scriptId = Store.get(this, Store.K_SCRIPT_ID) ?: ""
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
@@ -211,6 +214,24 @@ class SetupActivity : Activity() {
                     Uri.encode(Store.get(this, Store.K_EMAIL) ?: "") +
                     "&continue=" + Uri.encode(
                         "https://script.google.com/home/projects/$scriptId/edit"))))
+        }
+        // Auto-check: the moment approval lands, say so — the user
+        // should not have to guess whether Run worked.
+        thread {
+            val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
+            val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+            repeat(60) {
+                Thread.sleep(5000)
+                if (isFinishing) return@thread
+                if (try { GoogleApi.bridgePing(url, token); true } catch (e: Exception) { false }) {
+                    runOnUiThread {
+                        android.widget.Toast.makeText(this,
+                            "Bridge approved — it answers now!",
+                            android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    return@thread
+                }
+            }
         }
         Ui.ghostButton(card, "Test ping again") {
             val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
