@@ -84,6 +84,36 @@ class WizardActivity : Activity() {
             }
         }
 
+        row("6 · Power mode: Shizuku (optional)",
+            "Shell-level help if you use Shizuku. State: " +
+                PowerMode.shizukuState(this) +
+                ". Tap to connect — Allow puts Muse Bridge in Shizuku's list.",
+            { PowerMode.shizukuGranted() }) {
+            when {
+                !PowerMode.shizukuInstalled(this) -> {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://shizuku.rikka.app/download/")))
+                    } catch (e: Exception) { openAppDetails() }
+                }
+                !PowerMode.shizukuRunning() -> {
+                    try {
+                        startActivity(packageManager.getLaunchIntentForPackage(
+                            "moe.shizuku.privileged.api"))
+                    } catch (e: Exception) { openAppDetails() }
+                }
+                else -> PowerMode.requestShizuku()
+            }
+        }
+        row("7 · Power mode: ADB (optional)",
+            "Wireless debugging pairing inside the app is coming; " +
+                "for now tap to open Developer options.",
+            { false }) {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+            } catch (e: Exception) { openAppDetails() }
+        }
+
         Ui.primaryButton(body, "Done — back to Home") {
             Store.put(this, Store.K_WIZARD_DONE, "1")
             finish()

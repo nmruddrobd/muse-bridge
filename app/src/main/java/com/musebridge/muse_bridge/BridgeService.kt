@@ -194,12 +194,14 @@ class BridgeService : Service() {
         val parts = cmd.split(" ", limit = 4)
         return when (parts[0]) {
             "capabilities" -> {
-                val shizuku = try {
-                    packageManager.getPackageInfo("moe.shizuku.privileged.api", 0); true
-                } catch (e: Exception) { false }
+                val shizuku = PowerMode.shizukuState(this)
+                val shell = PowerMode.shizukuGranted()
                 "{\"ui_tree\":${svc != null},\"gestures\":${svc != null}," +
-                    "\"screenshot\":${svc != null},\"shizuku\":$shizuku,\"shell\":false}"
+                    "\"screenshot\":${svc != null},\"shizuku\":\"$shizuku\"," +
+                    "\"adb\":\"guided\",\"shell\":$shell}"
             }
+            "shell" -> PowerMode.shizukuShell(this,
+                cmd.removePrefix("shell ").trim())
             "ui_tree" -> svc?.snapshot() ?: "ERROR accessibility not enabled"
             "tap_node" -> svc?.tapNode(parts.getOrNull(1)?.toIntOrNull() ?: -1,
                 parts.getOrNull(2) ?: "", false) ?: "ERROR accessibility not enabled"
