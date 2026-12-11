@@ -224,11 +224,10 @@ class SetupActivity : Activity() {
                 Thread.sleep(5000)
                 if (isFinishing) return@thread
                 if (try { GoogleApi.bridgePing(url, token); true } catch (e: Exception) { false }) {
-                    runOnUiThread {
-                        android.widget.Toast.makeText(this,
-                            "Bridge approved — it answers now!",
-                            android.widget.Toast.LENGTH_LONG).show()
-                    }
+                    StepNotify.show(this, "Bridge approved ✓",
+                        "Tap OK to continue setup — the app finishes " +
+                            "the rest by itself.")
+                    runOnUiThread { autoAdvance() }
                     return@thread
                 }
             }
@@ -278,6 +277,42 @@ class SetupActivity : Activity() {
             }
         }
         Ui.ghostButton(body, "Back to home") { finish() }
+    }
+
+    /** Approval landed by itself: mark steps, run fast lane, show pair. */
+    private fun autoAdvance() {
+        val p = Ui.palette(this)
+        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+        showSteps()
+        for (i in 0..6) setStep(i, "\u25CF", p.success)
+        thread {
+            if (Store.get(this, Store.K_FB_URL) == null) {
+                setStep(7, "\u25D0", p.accent)
+                try {
+                    val access = Auth.accessToken(this)
+                    val sheetId = Store.get(this, Store.K_SHEET_ID) ?: ""
+                    if (access != null) {
+                        val res = FirebaseSetup.provision(access,
+                            GoogleApi.sha256Hex(token)) { }
+                        Store.put(this, Store.K_FB_PROJECT, res.projectId)
+                        Store.put(this, Store.K_FB_URL, res.databaseUrl)
+                        try {
+                            GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                                listOf("fb_url", res.databaseUrl))
+                            GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                                listOf("fb_project", res.projectId))
+                        } catch (e: Exception) { /* best effort */ }
+                        setStep(7, "\u25CF", p.success)
+                        StepNotify.show(this, "Fast lane ready ✓",
+                            "Tap OK — your bridge is fully live.")
+                    } else setStep(7, "\u25CB", p.accent)
+                } catch (e: Exception) {
+                    setStep(7, "\u25CB", p.accent)
+                    BridgeLog.add(this, "Fast lane auto failed: ${e.message}")
+                }
+            } else setStep(7, "\u25CF", p.success)
+            runOnUiThread { appendPairAndFinish() }
+        }
     }
 
     private fun showError(message: String, needsToggle: Boolean) {
