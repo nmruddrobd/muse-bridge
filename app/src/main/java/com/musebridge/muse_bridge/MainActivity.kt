@@ -15,6 +15,7 @@ import kotlin.concurrent.thread
  *  then the way into each room. */
 class MainActivity : Activity() {
 
+    private var drawerEmail: TextView? = null
     private lateinit var mapView: BridgeMapView
     private lateinit var legendLine: TextView
     private var sshAwake: Boolean? = null
@@ -231,7 +232,8 @@ class MainActivity : Activity() {
             setPadding(Ui.dp(this@MainActivity, 14), 0, 0, 0)
         }
         Ui.text(headTexts, "Muse Bridge", 20f, p.text, bold = true)
-        Ui.text(headTexts, Store.get(this, Store.K_EMAIL) ?: "Not signed in", 13f)
+        drawerEmail = Ui.text(headTexts,
+            Store.get(this, Store.K_EMAIL) ?: "Not signed in", 13f)
         head.addView(headTexts)
         side.addView(head)
         fun divider() {
@@ -436,6 +438,7 @@ class MainActivity : Activity() {
                 (if (email != null) " ($email)" else "")
         }
 
+        drawerEmail?.text = Store.get(this, Store.K_EMAIL) ?: "Not signed in"
         refreshMap()
         thread {
             val banner = SshCheck.banner()
