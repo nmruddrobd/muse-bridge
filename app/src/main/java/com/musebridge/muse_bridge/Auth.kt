@@ -2,6 +2,7 @@ package com.musebridge.muse_bridge
 
 import android.content.Context
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
@@ -300,6 +301,25 @@ object Auth {
      *  then wipe auth + setup state from this phone. The Sheet/Script
      *  stay in the Google account; signing in again runs setup afresh. */
     fun signOut(ctx: Context) {
+        // Forget the default account so the next sign-in shows the
+        // account picker again (account change must work).
+        try {
+            val cm = ctx.getSystemService(android.credentials.CredentialManager::class.java)
+            cm?.clearCredentialState(
+                android.credentials.ClearCredentialStateRequest(),
+                { it.run() },
+                object : android.os.OutcomeReceiver<Void, android.credentials.ClearCredentialStateException> {
+                    override fun onResult(result: Void?) {}
+                    override fun onError(error: android.credentials.ClearCredentialStateException) {}
+                })
+        } catch (e: Exception) { /* older Android: skip */ }
+        Store.get(ctx, Store.K_ACCESS)?.let { token ->
+            try {
+                Tasks.await(Identity.getAuthorizationClient(ctx)
+                    .clearToken(ClearTokenRequest.builder().setToken(token).build()),
+                    10, TimeUnit.SECONDS)
+            } catch (e: Exception) { /* best effort */ }
+        }
         val refresh = Store.get(ctx, Store.K_REFRESH)
         if (refresh != null) {
             try {

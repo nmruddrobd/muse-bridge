@@ -25,5 +25,5 @@ object Config {
         "https://www.googleapis.com/auth/cloud-platform",
         "https://www.googleapis.com/auth/firebase"
     )
-    const val APP_VERSION = "0.7.1"
+    const val APP_VERSION = "0.7.2"
 }
