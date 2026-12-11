@@ -95,6 +95,9 @@ class MainActivity : Activity() {
         val D = BridgeMapView.State.DONE
         val M = BridgeMapView.State.MISSING
         val O = BridgeMapView.State.OPTIONAL
+        val N = BridgeMapView.State.NOT_NEEDED
+        val shizukuOk = PowerMode.shizukuGranted()
+        val adbOk = Store.get(this, Store.K_ADB_STATE) == "connected"
         mapView.states = mapOf(
             BridgeMapView.Node.PHONE to if (sshAwake == true) D else M,
             BridgeMapView.Node.BRIDGE to if (Store.isSetUp(this)) D else M,
@@ -107,13 +110,20 @@ class MainActivity : Activity() {
             BridgeMapView.Node.AUTOSTART to
                 if (Store.get(this, Store.K_AUTOSTART_SEEN) == "1") D else O,
             BridgeMapView.Node.UICONTROL to when {
-                UiTreeService.instance != null || powerCovered -> D
+                UiTreeService.instance != null -> D
+                powerCovered -> N
                 else -> M
             },
-            BridgeMapView.Node.SHIZUKU to
-                if (PowerMode.shizukuGranted()) D else O,
-            BridgeMapView.Node.ADB to
-                if (Store.get(this, Store.K_ADB_STATE) == "connected") D else O
+            BridgeMapView.Node.SHIZUKU to when {
+                shizukuOk -> D
+                adbOk -> N
+                else -> O
+            },
+            BridgeMapView.Node.ADB to when {
+                adbOk -> D
+                shizukuOk -> N
+                else -> O
+            }
         )
         mapView.bridgeOn = BridgeService.isOn(this)
         mapView.fastLane = Store.get(this, Store.K_FB_URL) != null

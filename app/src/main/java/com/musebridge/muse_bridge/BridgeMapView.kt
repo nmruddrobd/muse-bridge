@@ -18,7 +18,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
 
     enum class Node { PHONE, BRIDGE, CALLER, FASTLANE, NOTIF, BATTERY,
         AUTOSTART, UICONTROL, SHIZUKU, ADB }
-    enum class State { DONE, MISSING, OPTIONAL }
+    enum class State { DONE, MISSING, OPTIONAL, NOT_NEEDED }
 
     var states: Map<Node, State> = emptyMap()
     var bridgeOn: Boolean = false
@@ -99,6 +99,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
         return when (state) {
             State.DONE -> p.success
             State.MISSING -> 0xFFFBBF24.toInt()
+            State.NOT_NEEDED -> p.surfaceStroke
             else -> p.textDim
         }
     }
@@ -168,10 +169,17 @@ class BridgeMapView(ctx: Context) : View(ctx) {
                     .toFloat() else 0f
             paint.style = Paint.Style.FILL
             paint.color = colour(states[node])
-            paint.alpha = dim
+            paint.alpha = if (states[node] == State.NOT_NEEDED) 90 else dim
             canvas.drawCircle(x, y, Ui.dp(context, 11).toFloat() +
                 pulse * Ui.dp(context, 4), paint)
-            label(x, y + Ui.dp(context, 30), label)
+            if (states[node] == State.NOT_NEEDED) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = Ui.dp(context, 2).toFloat()
+                val r = Ui.dp(context, 13).toFloat()
+                canvas.drawLine(x - r, y + r, x + r, y - r, paint)
+            }
+            label(x, y + Ui.dp(context, 30),
+                if (states[node] == State.NOT_NEEDED) "$label · lagbe na" else label)
         }
         box(Node.PHONE, "Phone")
         // Bridge centre circle
