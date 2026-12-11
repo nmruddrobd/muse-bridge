@@ -63,7 +63,10 @@ class GuideActivity : Activity() {
             Step("Start the SSH server",
                 "Start sshd. It listens on port 8022:", "sshd"),
         )
-        steps.forEachIndexed { i, step -> stepCard(root, i + 1, step) }
+        steps.forEachIndexed { i, step ->
+            stepCard(root, i + 1, step)
+            if (i == 2) pairCard(root)
+        }
 
         // — Step 5: the live test —
         val test = Ui.card(root)
@@ -81,6 +84,40 @@ class GuideActivity : Activity() {
 
         Ui.animateIn(root)
         runTest()
+    }
+
+    /** The Muse pair lives here, at the step where it is needed. */
+    private fun pairCard(root: LinearLayout) {
+        val p = Ui.palette(this)
+        val pair = Ui.card(root)
+        Ui.label(pair, "Your Muse pair — always here")
+        val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
+        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+        if (url.isEmpty()) {
+            Ui.text(pair, "Finish setup first — your pair appears here.")
+            return
+        }
+        Ui.text(pair, "Bridge URL", 13f, p.text, bold = true)
+        Ui.text(pair, url, 13f)
+        Ui.ghostButton(pair, "Copy URL") { copyText("Bridge URL", url) }
+        Ui.text(pair, "Muse token", 13f, p.text, bold = true)
+        Ui.text(pair, token, 13f)
+        Ui.ghostButton(pair, "Copy token") { copyText("Muse token", token) }
+        Ui.text(pair, "Connect Muse in 3 steps: ① Copy the message " +
+            "below  ② Paste it in your Muse  ③ Muse connects " +
+            "by itself.", 14f, p.text)
+        Ui.primaryButton(pair, "Copy message for Muse") {
+            copyText("Muse Bridge pair",
+                "Connect to my phone with Muse Bridge. First read the guide at " +
+                "https://gist.github.com/nmruddrobd/475e1c95d347bf0c5c25f55670e39aaf and follow it. " +
+                "My pair:\nURL: $url\nToken: $token")
+        }
+    }
+
+    private fun copyText(label: String, value: String) {
+        val cm = getSystemService(android.content.ClipboardManager::class.java)
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+        android.widget.Toast.makeText(this, "Copied", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun autoSetup(card: LinearLayout) {
