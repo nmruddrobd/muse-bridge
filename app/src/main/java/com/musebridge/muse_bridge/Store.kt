@@ -35,6 +35,7 @@ object Store {
     const val K_WIZARD_DONE = "wizard_done"
     const val K_AUTOSTART_SEEN = "autostart_seen"
     const val K_RECENTS_SEEN = "recents_seen"
+    const val K_ADB_STATE = "adb_state"
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

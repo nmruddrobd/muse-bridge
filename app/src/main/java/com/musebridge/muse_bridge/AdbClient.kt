@@ -71,12 +71,14 @@ class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
 
         fun pair(ctx: Context, port: Int, code: String): String = try {
             val ok = get(ctx).pair("127.0.0.1", port, code)
+            if (ok) Store.put(ctx, Store.K_ADB_STATE, "paired")
             BridgeLog.add(ctx, "ADB pair ${if (ok) "ok" else "failed"}")
             if (ok) "OK paired" else "ERROR pairing failed"
         } catch (e: Exception) { "ERROR ${e.message}" }
 
         fun connect(ctx: Context, port: Int): String = try {
             val ok = get(ctx).connect("127.0.0.1", port)
+            if (ok) Store.put(ctx, Store.K_ADB_STATE, "connected")
             if (ok) "OK connected" else "ERROR connect failed"
         } catch (e: Exception) { "ERROR ${e.message}" }
 
@@ -84,6 +86,7 @@ class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
             val stream = get(ctx).openStream("shell:$command")
             val out = stream.openInputStream().bufferedReader().readText()
             stream.close()
+            Store.put(ctx, Store.K_ADB_STATE, "connected")
             BridgeLog.add(ctx, "ADB shell: ${command.take(60)}")
             out.trim().ifEmpty { "OK" }
         } catch (e: Exception) { "ERROR ${e.message}" }

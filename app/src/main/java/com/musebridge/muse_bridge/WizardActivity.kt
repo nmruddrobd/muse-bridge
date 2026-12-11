@@ -88,7 +88,12 @@ class WizardActivity : Activity() {
             "Shell-level help if you use Shizuku. State: " +
                 PowerMode.shizukuState(this) +
                 ". Tap to connect — Allow puts Muse Bridge in Shizuku's list.",
-            { PowerMode.shizukuGranted() }) {
+            { PowerMode.shizukuGranted() },
+            { "Shizuku: " + when (PowerMode.shizukuState()) {
+                "granted" -> "● Connected (shell ready)"
+                "running" -> "○ Running, not connected — tap to Allow"
+                "installed-not-running" -> "○ Installed, not running — tap to open"
+                else -> "○ Not installed — tap to get it" } }) {
             when {
                 !PowerMode.shizukuInstalled(this) -> {
                     try {
@@ -110,7 +115,11 @@ class WizardActivity : Activity() {
                 "no PC, no Shizuku. Developer options → Wireless debugging → " +
                 "Pair device with pairing code, then tap here and enter " +
                 "the pairing port and 6-digit code (port,code).",
-            { false }) {
+            { Store.get(this, Store.K_ADB_STATE) == "connected" },
+            { "ADB: " + when (Store.get(this, Store.K_ADB_STATE)) {
+                "connected" -> "● Connected (shell ready)"
+                "paired" -> "○ Paired, not connected — connect port দাও"
+                else -> "○ Not connected — tap to pair" } }) {
             val input = android.widget.EditText(this).apply {
                 hint = "pairing port,code  e.g. 37123,123456"
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
@@ -145,6 +154,14 @@ class WizardActivity : Activity() {
                 }, input)
         }
 
+        Ui.primaryButton(body, "Check Shizuku / ADB status") {
+            refreshStates()
+            val msg = "Shizuku: ${PowerMode.shizukuState()}" +
+                (if (PowerMode.shizukuGranted())
+                    " (uid ${PowerMode.shizukuUid()})" else "") +
+                "\nADB: ${Store.get(this, Store.K_ADB_STATE) ?: "not connected"}"
+            Ui.dialog(this, "Power mode status", msg, "OK", null)
+        }
         Ui.primaryButton(body, "Done — back to Home") {
             Store.put(this, Store.K_WIZARD_DONE, "1")
             finish()
@@ -157,10 +174,18 @@ class WizardActivity : Activity() {
         refreshStates()
     }
 
-    private fun row(title: String, sub: String, done: () -> Boolean, onTap: () -> Unit) {
+    private val statusViews = mutableListOf<Pair<android.widget.TextView, () -> String>>()
+
+    private fun row(title: String, sub: String, done: () -> Boolean,
+                    status: (() -> String)? = null, onTap: () -> Unit) {
         val card = Ui.card(body)
         Ui.text(card, title, 16f, Ui.palette(this).text, bold = true)
         Ui.text(card, sub, 13.5f)
+        if (status != null) {
+            val st = Ui.text(card, status(), 14f,
+                Ui.palette(this).accent, bold = true)
+            statusViews.add(st to status)
+        }
         val state = Ui.text(card, "", 13.5f)
         stateViews.add(state to done)
         card.setOnClickListener { onTap() }
@@ -172,6 +197,9 @@ class WizardActivity : Activity() {
             val ok = try { done() } catch (e: Exception) { false }
             view.text = if (ok) "● Done" else "○ Tap to open settings"
             view.setTextColor(if (ok) p.success else p.accent)
+        }
+        for ((view, status) in statusViews) {
+            view.text = try { status() } catch (e: Exception) { "" }
         }
     }
 
