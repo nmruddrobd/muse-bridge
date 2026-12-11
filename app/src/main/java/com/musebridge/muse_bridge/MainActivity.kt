@@ -576,6 +576,33 @@ class MainActivity : Activity() {
         refreshMap()
         autoEnableUiControl()
         thread {
+            // Sweep old fast-lane session folders (>1 day marker file).
+            try {
+                val fb = Store.get(this, Store.K_FB_URL)
+                val tok = Store.get(this, Store.K_MUSE_TOKEN)
+                if (fb != null && tok != null) {
+                    val lane = GoogleApi.sha256Hex(tok)
+                    val day = System.currentTimeMillis() / 86400000
+                    val last = Store.get(this, "fb_sweep_day")?.toLongOrNull() ?: 0
+                    if (day > last) {
+                        val u = java.net.URL("$fb/s/$lane.json?shallow=true")
+                        val c = u.openConnection() as java.net.HttpURLConnection
+                        val body = c.inputStream.bufferedReader().readText()
+                        val keys = org.json.JSONObject(body).keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            if (k != "selftest") {
+                                val d = java.net.URL("$fb/s/$lane/$k.json")
+                                    .openConnection() as java.net.HttpURLConnection
+                                d.requestMethod = "DELETE"; d.responseCode
+                            }
+                        }
+                        Store.put(this, "fb_sweep_day", day.toString())
+                    }
+                }
+            } catch (e: Exception) { /* best effort */ }
+        }
+        thread {
             val banner = SshCheck.banner()
             runOnUiThread {
                 sshAwake = banner != null
