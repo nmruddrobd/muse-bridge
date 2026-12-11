@@ -316,6 +316,55 @@ class MainActivity : Activity() {
         Ui.text(side, "Muse Bridge v" + Config.APP_VERSION, 12.5f)
     }
 
+
+    /** One popup per missing permission, in order. Granted ones
+     *  never show; if a permission is later taken away, its popup
+     *  returns on next open. UI control is skipped when Shizuku
+     *  or ADB already covers it. */
+    private fun showMissingPermissions() {
+        val missing = mutableListOf<Triple<String, String, () -> Unit>>()
+        val notifOn = android.os.Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!notifOn) missing.add(Triple(
+            "Notifications permission",
+            "The bridge face and remote control: ON/OFF and live state " +
+                "live in the notification.") {
+            if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 11)
+        })
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) missing.add(Triple(
+            "Battery: No restrictions",
+            "So MIUI does not sleep the bridge to save battery.") {
+            try {
+                startActivity(Intent(
+                    android.provider.Settings
+                        .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:$packageName")))
+            } catch (e: Exception) { /* settings manually */ }
+        })
+        val powerCovered = PowerMode.shizukuGranted() ||
+            Store.get(this, Store.K_ADB_STATE) == "connected"
+        if (UiTreeService.instance == null && !powerCovered) missing.add(Triple(
+            "UI control (Accessibility)",
+            "So Muse can read the screen as a list and tap. " +
+                "If blocked: App info → ⋮ → Allow restricted settings.") {
+            try {
+                startActivity(Intent(
+                    android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (e: Exception) { /* settings manually */ }
+        })
+        fun next(i: Int) {
+            if (i >= missing.size) return
+            val (title, why, open) = missing[i]
+            Ui.dialog(this, title, why, "Open settings", {
+                open()
+            }, "Later", { next(i + 1) })
+        }
+        next(0)
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == Auth.REQ_AUTH) {
