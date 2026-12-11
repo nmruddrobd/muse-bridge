@@ -236,6 +236,43 @@ class BridgeService : Service() {
                 svc?.guardApprovedFor = cmd.removePrefix("approve_tap ").trim()
                 "OK approved next tap"
             }
+            "batch" -> {
+                // batch tap_text Settings ;; wait 800 ;; assert_text Wi-Fi
+                val steps = cmd.removePrefix("batch ").split(";;")
+                    .map { it.trim() }.filter { it.isNotEmpty() }
+                val out = StringBuilder()
+                for ((i, step) in steps.withIndex()) {
+                    val r = when {
+                        step.startsWith("wait ") -> {
+                            Thread.sleep(step.removePrefix("wait ")
+                                .toLongOrNull() ?: 500); "OK wait"
+                        }
+                        step.startsWith("assert_text ") -> {
+                            val want = step.removePrefix("assert_text ")
+                            val tree = svc?.snapshot() ?: ""
+                            if (tree.contains(want, true)) "OK assert"
+                            else "FAIL assert: $want not on screen"
+                        }
+                        else -> handleUiCommand(step)
+                    }
+                    out.append("${i + 1}. $r\n")
+                    if (r.startsWith("FAIL") || r.startsWith("ERROR") ||
+                        r.startsWith("NEEDS_APPROVAL")) break
+                }
+                out.toString().trim()
+            }
+            "wait_text" -> {
+                val want = cmd.removePrefix("wait_text ").trim()
+                val deadline = System.currentTimeMillis() + 15000
+                var found = false
+                while (System.currentTimeMillis() < deadline) {
+                    if ((svc?.snapshot() ?: "").contains(want, true)) {
+                        found = true; break
+                    }
+                    Thread.sleep(400)
+                }
+                if (found) "OK found: $want" else "FAIL not found: $want"
+            }
             "tap_text" -> svc?.tapText(cmd.removePrefix("tap_text ").trim())
                 ?: "ERROR accessibility not enabled"
             "ui_tree" -> svc?.snapshot() ?: "ERROR accessibility not enabled"
