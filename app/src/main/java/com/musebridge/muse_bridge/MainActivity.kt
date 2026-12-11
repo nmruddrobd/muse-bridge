@@ -46,7 +46,7 @@ class MainActivity : Activity() {
             val tap = android.view.View.OnClickListener { toggleBridge() }
             bridgeToggle.setOnClickListener(tap)
             bridgeToggleLabel.setOnClickListener(tap)
-        }
+        }, drawer = { side, drawerLayout -> buildDrawer(side, drawerLayout) })
 
         // — Hero —
         val hero = Ui.card(root)
@@ -96,30 +96,53 @@ class MainActivity : Activity() {
         pasteBtn = Ui.ghostButton(root, "Browser didn't come back? Paste the link") {
             askPasteLink()
         }
-        updateBtn = Ui.ghostButton(root, "Update bridge script") { updateBridge() }
-        fastBtn = Ui.ghostButton(root, "Set up fast lane (your Firebase)") {
-            setupFastLane()
-        }
-        reauthBtn = Ui.ghostButton(root, "Re-authorize (new permissions)") {
-            Auth.startSignInNative(this)
-        }
-        signOutBtn = Ui.ghostButton(root, "Sign out") { confirmSignOut() }
-
-        // — Rooms —
-        Ui.navRow(root, "Tk", "Tokens", "One named key per caller — Muse gets its own") {
-            startActivity(Intent(this, TokensActivity::class.java))
-        }
-        Ui.navRow(root, "Us", "Usage", "Who used the bridge, and when") {
-            startActivity(Intent(this, UsageActivity::class.java))
-        }
-        Ui.navRow(root, "Se", "Settings", "Always-on, UI control, Shizuku / ADB power modes") {
-            startActivity(Intent(this, WizardActivity::class.java))
-        }
-        Ui.navRow(root, "Sh", "Termux SSH guide", "Five steps, with a live sshd test") {
-            startActivity(Intent(this, GuideActivity::class.java))
-        }
-
         Ui.animateIn(root)
+    }
+
+
+    private fun buildDrawer(side: LinearLayout,
+                            drawerLayout: androidx.drawerlayout.widget.DrawerLayout) {
+        val p = Ui.palette(this)
+        Ui.text(side, "Muse Bridge", 22f, p.text, bold = true)
+        Ui.text(side, Store.get(this, Store.K_EMAIL) ?: "Not signed in", 13.5f)
+        fun item(label: String, selected: Boolean = false, action: () -> Unit) {
+            val tv = Ui.text(side, label, 17f,
+                if (selected) p.bgTop else p.text, bold = selected)
+            tv.setPadding(Ui.dp(this, 16), Ui.dp(this, 14),
+                Ui.dp(this, 16), Ui.dp(this, 14))
+            if (selected) tv.background = Ui.rounded(this, p.accent, 16)
+            tv.setOnClickListener {
+                drawerLayout.closeDrawers()
+                action()
+            }
+        }
+        item("⌂  Home", selected = true) { }
+        item("Tk  Tokens") {
+            startActivity(Intent(this, TokensActivity::class.java)) }
+        item("Us  Usage") {
+            startActivity(Intent(this, UsageActivity::class.java)) }
+        item("Se  Settings") {
+            startActivity(Intent(this, WizardActivity::class.java)) }
+        item("Sh  Termux SSH guide") {
+            startActivity(Intent(this, GuideActivity::class.java)) }
+        Ui.label(side, "Bridge tools")
+        updateBtn = Ui.ghostButton(side, "Update bridge script") {
+            drawerLayout.closeDrawers(); updateBridge() }
+        fastBtn = Ui.ghostButton(side, "Set up fast lane (your Firebase)") {
+            drawerLayout.closeDrawers(); setupFastLane() }
+        reauthBtn = Ui.ghostButton(side, "Re-authorize (new permissions)") {
+            drawerLayout.closeDrawers(); Auth.startSignInNative(this) }
+        val spacer = android.view.View(this)
+        side.addView(spacer, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        val signOutRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        signOutBtn = Ui.ghostButton(signOutRow, "Sign out ⏻") {
+            drawerLayout.closeDrawers(); confirmSignOut() }
+        side.addView(signOutRow)
+        Ui.text(side, "Muse Bridge v" + Config.APP_VERSION, 12.5f)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

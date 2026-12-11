@@ -11,8 +11,8 @@ android {
         applicationId = "com.musebridge.muse_bridge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 52
-        versionName = "0.9.4"
+        versionCode = 53
+        versionName = "0.9.5"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -65,6 +65,7 @@ dependencies {
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    implementation("androidx.drawerlayout:drawerlayout:1.2.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     // Own ADB client (wireless debugging pairing), Apache-2.0 option.

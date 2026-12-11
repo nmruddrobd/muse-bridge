@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1700" viewBox="0 0 900 1700" font-family="sans-serif">
+<rect width="900" height="1700" fill="#07272e"/>
+<text x="60" y="90" fill="#2dd4bf" font-size="26" letter-spacing="6">MUSE BRIDGE</text>
+<text x="60" y="150" fill="#ffffff" font-size="52" font-weight="bold">Your bridge</text>
+<!-- toggle -->
+<rect x="690" y="80" width="150" height="72" rx="36" fill="#2dd4bf"/>
+<circle cx="804" cy="116" r="28" fill="#ffffff"/>
+<text x="630" y="128" fill="#4ade80" font-size="30" font-weight="bold">ON</text>
+<!-- status card -->
+<rect x="50" y="200" width="800" height="330" rx="36" fill="#0d2d35" stroke="#1f4a52" stroke-width="2"/>
+<text x="90" y="262" fill="#2dd4bf" font-size="24" letter-spacing="4">STATUS</text>
+<text x="90" y="322" fill="#4ade80" font-size="32">● Bridge live — musebridgeapp@gmail.com</text>
+<text x="90" y="382" fill="#4ade80" font-size="32">● Fast lane ready (your Firebase)</text>
+<text x="90" y="442" fill="#cbd5e1" font-size="32">● UI control on   ○ Shizuku   ○ ADB</text>
+<text x="90" y="498" fill="#94a3b8" font-size="27">Last used by Muse · 2 min ago</text>
+<!-- primary -->
+<rect x="50" y="570" width="800" height="110" rx="28" fill="#14b8a6"/>
+<text x="450" y="640" fill="#07272e" font-size="36" font-weight="bold" text-anchor="middle">Show my Muse pair</text>
+<!-- menu -->
+<g font-size="36" fill="#ffffff" font-weight="bold">
+<rect x="50" y="730" width="800" height="150" rx="32" fill="#0d2d35" stroke="#1f4a52" stroke-width="2"/>
+<rect x="85" y="765" width="80" height="80" rx="22" fill="#14b8a6"/><text x="125" y="818" fill="#07272e" text-anchor="middle" font-size="32">Tk</text>
+<text x="200" y="800">Tokens</text><text x="200" y="845" fill="#94a3b8" font-size="27" font-weight="normal">Your pair + one key per caller</text>
+<text x="800" y="820" fill="#2dd4bf">›</text>
+<rect x="50" y="910" width="800" height="150" rx="32" fill="#0d2d35" stroke="#1f4a52" stroke-width="2"/>
+<rect x="85" y="945" width="80" height="80" rx="22" fill="#14b8a6"/><text x="125" y="998" fill="#07272e" text-anchor="middle" font-size="32">Us</text>
+<text x="200" y="980">Usage</text><text x="200" y="1025" fill="#94a3b8" font-size="27" font-weight="normal">Who used the bridge, and when</text>
+<text x="800" y="1000" fill="#2dd4bf">›</text>
+<rect x="50" y="1090" width="800" height="150" rx="32" fill="#0d2d35" stroke="#1f4a52" stroke-width="2"/>
+<rect x="85" y="1125" width="80" height="80" rx="22" fill="#14b8a6"/><text x="125" y="1178" fill="#07272e" text-anchor="middle" font-size="32">Se</text>
+<text x="200" y="1160">Settings</text><text x="200" y="1205" fill="#94a3b8" font-size="27" font-weight="normal">Always-on · Control · Power · Bridge</text>
+<text x="800" y="1180" fill="#2dd4bf">›</text>
+<rect x="50" y="1270" width="800" height="150" rx="32" fill="#0d2d35" stroke="#1f4a52" stroke-width="2"/>
+<rect x="85" y="1305" width="80" height="80" rx="22" fill="#14b8a6"/><text x="125" y="1358" fill="#07272e" text-anchor="middle" font-size="32">Sh</text>
+<text x="200" y="1340">Termux SSH guide</text><text x="200" y="1385" fill="#94a3b8" font-size="27" font-weight="normal">Five steps, with a live sshd test</text>
+<text x="800" y="1360" fill="#2dd4bf">›</text>
+</g>
+<text x="450" y="1520" fill="#64748b" font-size="26" text-anchor="middle">Update script · Fast lane redo · Re-authorize · Sign out</text>
+<text x="450" y="1570" fill="#64748b" font-size="26" text-anchor="middle">→ Settings · Bridge tab</text>
+</svg>

@@ -65,7 +65,8 @@ object Ui {
      *  The strip under the clock stays empty on purpose (owner's rule):
      *  the header begins below the status bar, with its height added. */
     fun screen(activity: Activity, eyebrow: String, title: String,
-               headerRight: ((LinearLayout) -> Unit)? = null): LinearLayout {
+               headerRight: ((LinearLayout) -> Unit)? = null,
+               drawer: ((LinearLayout, androidx.drawerlayout.widget.DrawerLayout) -> Unit)? = null): LinearLayout {
         val p = palette(activity)
         activity.window.statusBarColor = p.bgTop
         activity.window.navigationBarColor = p.bgBottom
@@ -131,7 +132,37 @@ object Ui {
             )
         }
         page.addView(scroll)
-        activity.setContentView(page)
+        if (drawer != null) {
+            val drawerLayout = androidx.drawerlayout.widget.DrawerLayout(activity)
+            drawerLayout.addView(page, androidx.drawerlayout.widget.DrawerLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT))
+            val side = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(p.surface)
+                setPadding(dp(activity, 24), statusH + dp(activity, 24),
+                    dp(activity, 24), dp(activity, 24))
+            }
+            drawer(side, drawerLayout)
+            val sideParams = androidx.drawerlayout.widget.DrawerLayout.LayoutParams(
+                dp(activity, 300), LinearLayout.LayoutParams.MATCH_PARENT)
+            sideParams.gravity = android.view.Gravity.START
+            drawerLayout.addView(side, sideParams)
+            // hamburger at header left
+            val burger = TextView(activity).apply {
+                text = "☰"
+                textSize = 26f
+                setTextColor(p.accent)
+                setPadding(0, 0, dp(activity, 16), 0)
+                setOnClickListener {
+                    drawerLayout.openDrawer(android.view.Gravity.START)
+                }
+            }
+            header.addView(burger, 0)
+            activity.setContentView(drawerLayout)
+        } else {
+            activity.setContentView(page)
+        }
         return root
     }
 

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1700" viewBox="0 0 900 1700" font-family="sans-serif">
+<rect width="900" height="1700" fill="#07272e"/>
+<!-- dimmed home behind -->
+<rect x="560" y="0" width="340" height="1700" fill="#052027"/>
+<text x="600" y="120" fill="#2dd4bf" font-size="24" letter-spacing="5">MUSE BRIDGE</text>
+<text x="600" y="185" fill="#ffffff" font-size="44" font-weight="bold">Your bridge</text>
+<rect x="600" y="250" width="260" height="220" rx="30" fill="#0d2d35"/>
+<rect x="600" y="510" width="260" height="90" rx="24" fill="#14b8a6"/>
+<!-- sidebar -->
+<rect x="0" y="0" width="560" height="1700" fill="#0a2e36"/>
+<rect x="556" y="0" width="4" height="1700" fill="#1f4a52"/>
+<!-- header: avatar + account -->
+<circle cx="110" cy="130" r="52" fill="#14b8a6"/>
+<text x="110" y="148" fill="#07272e" font-size="44" font-weight="bold" text-anchor="middle">M</text>
+<text x="190" y="122" fill="#ffffff" font-size="34" font-weight="bold">Muse Bridge</text>
+<text x="190" y="165" fill="#94a3b8" font-size="25">musebridgeapp@gmail.com</text>
+<line x1="50" y1="230" x2="510" y2="230" stroke="#1f4a52" stroke-width="2"/>
+<!-- nav items -->
+<g font-size="34">
+<rect x="30" y="270" width="500" height="96" rx="24" fill="#14b8a6"/>
+<text x="80" y="332" fill="#07272e" font-weight="bold">⌂  Home</text>
+<text x="80" y="452" fill="#e2e8f0">Tk  Tokens</text>
+<text x="80" y="572" fill="#e2e8f0">Us  Usage</text>
+<text x="80" y="692" fill="#e2e8f0">Se  Settings</text>
+<text x="80" y="812" fill="#e2e8f0">Sh  Termux SSH guide</text>
+</g>
+<line x1="50" y1="880" x2="510" y2="880" stroke="#1f4a52" stroke-width="2"/>
+<text x="80" y="960" fill="#2dd4bf" font-size="26" letter-spacing="4">STATUS</text>
+<text x="80" y="1025" fill="#4ade80" font-size="29">● Bridge live · Fast lane ready</text>
+<text x="80" y="1085" fill="#cbd5e1" font-size="29">● UI control   ○ Shizuku   ○ ADB</text>
+<!-- toggle -->
+<text x="80" y="1210" fill="#e2e8f0" font-size="32">Bridge</text>
+<rect x="360" y="1165" width="150" height="72" rx="36" fill="#2dd4bf"/>
+<circle cx="474" cy="1201" r="28" fill="#ffffff"/>
+<text x="285" y="1213" fill="#4ade80" font-size="30" font-weight="bold">ON</text>
+<line x1="50" y1="1300" x2="510" y2="1300" stroke="#1f4a52" stroke-width="2"/>
+<text x="510" y="1625" fill="#f87171" font-size="32" text-anchor="end">Sign out ⏻</text>
+<text x="80" y="1600" fill="#64748b" font-size="25">Muse Bridge v0.9.4</text>
+</svg>
