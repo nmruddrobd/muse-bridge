@@ -128,6 +128,11 @@ class UiTreeService : AccessibilityService() {
         }.filter { it.second > 0 }.sortedByDescending { it.second }
         val best = scored.firstOrNull()?.first
             ?: return "ERROR not found: $query"
+        if (guarded(best.text)) {
+            BridgeLog.add(this, "Approval guard blocked tap_text: ${best.text}")
+            return "NEEDS_APPROVAL ${best.text} — ask the user, then " +
+                "approve_tap ${best.text}"
+        }
         var target: AccessibilityNodeInfo? = best.info
         while (target != null && !target.isClickable) target = target.parent
         val ok = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true ||
@@ -142,8 +147,25 @@ class UiTreeService : AccessibilityService() {
         return lastNodes.getOrNull(index)
     }
 
+    private val guardWords = listOf(
+        "pay", "send", "delete", "install", "buy", "confirm payment",
+        "পাঠাও", "মুছ", "ডিলিট", "ইনস্টল", "কিন", "পেমেন্ট")
+    @Volatile var guardApprovedFor: String = ""
+
+    private fun guarded(text: String): Boolean {
+        val t = text.lowercase()
+        if (guardWords.none { t.contains(it) }) return false
+        if (guardApprovedFor == text) { guardApprovedFor = ""; return false }
+        return true
+    }
+
     fun tapNode(index: Int, snapshotId: String, longPress: Boolean): String {
         val nd = node(index, snapshotId) ?: return "ERROR stale snapshot or bad index"
+        if (guarded(nd.text)) {
+            BridgeLog.add(this, "Approval guard blocked tap: ${nd.text}")
+            return "NEEDS_APPROVAL ${nd.text} — ask the user, then " +
+                "approve_tap ${nd.text}"
+        }
         val action = if (longPress) AccessibilityNodeInfo.ACTION_LONG_CLICK
                      else AccessibilityNodeInfo.ACTION_CLICK
         val ok = nd.info.performAction(action) ||
@@ -154,6 +176,9 @@ class UiTreeService : AccessibilityService() {
 
     fun setText(index: Int, snapshotId: String, text: String): String {
         val nd = node(index, snapshotId) ?: return "ERROR stale snapshot or bad index"
+        if (nd.info.isPassword)
+            return "ERROR password field — secret typing only, " +
+                "plain text refused"
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }

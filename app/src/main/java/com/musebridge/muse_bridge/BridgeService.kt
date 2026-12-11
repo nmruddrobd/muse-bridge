@@ -210,6 +210,10 @@ class BridgeService : Service() {
             }
             "adb_connect" -> AdbClient.connect(this,
                 parts.getOrNull(1)?.toIntOrNull() ?: 0)
+            "approve_tap" -> {
+                svc?.guardApprovedFor = cmd.removePrefix("approve_tap ").trim()
+                "OK approved next tap"
+            }
             "tap_text" -> svc?.tapText(cmd.removePrefix("tap_text ").trim())
                 ?: "ERROR accessibility not enabled"
             "ui_tree" -> svc?.snapshot() ?: "ERROR accessibility not enabled"
