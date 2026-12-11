@@ -297,7 +297,7 @@ class SetupActivity : Activity() {
             "below  ② Paste it in your Muse  ③ Muse connects " +
             "by itself.", 14f, p.text)
         Ui.primaryButton(card, "Copy message for Muse") {
-            copy("Muse Bridge pair", "Here is my Muse Bridge pair — connect to my phone:\nURL: $url\nToken: $token")
+            copy("Muse Bridge pair", "Connect to my phone with Muse Bridge. First read the guide at https://github.com/nmruddrobd/muse-bridge/blob/main/CONNECT.md and follow it. My pair:\nURL: $url\nToken: $token")
         }
         if (Store.get(this, Store.K_FB_URL) == null) {
             Ui.text(card, "Fast lane pending — accept the Firebase terms, then " +
@@ -343,7 +343,7 @@ class SetupActivity : Activity() {
             "below  ② Paste it in your Muse  ③ Muse connects " +
             "by itself.", 14f, p.text)
         Ui.primaryButton(pair, "Copy message for Muse") {
-            copy("Muse Bridge pair", "Here is my Muse Bridge pair — connect to my phone:\nURL: $url\nToken: $token")
+            copy("Muse Bridge pair", "Connect to my phone with Muse Bridge. First read the guide at https://github.com/nmruddrobd/muse-bridge/blob/main/CONNECT.md and follow it. My pair:\nURL: $url\nToken: $token")
         }
 
         if (Store.get(this, Store.K_FB_URL) == null) {
