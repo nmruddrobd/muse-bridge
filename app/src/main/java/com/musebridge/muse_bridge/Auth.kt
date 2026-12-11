@@ -74,6 +74,9 @@ object Auth {
             server.bind(java.net.InetSocketAddress(
                 InetAddress.getByName("127.0.0.1"), Config.LOOPBACK_PORT), 1)
             server.soTimeout = 30 * 60 * 1000 // consent can take a while
+            BridgeLog.add(ctx, "Sign-in listener ON :${Config.LOOPBACK_PORT}")
+            var donePage: String? = null
+            var doneAt = 0L
             while (true) {
                 val socket = server.accept()
                 val requestLine = BufferedReader(
@@ -84,21 +87,33 @@ object Auth {
                     socket.close()
                     continue
                 }
+                if (donePage != null) {
+                    // Chrome often re-requests / reloads after the code
+                    // exchange; keep answering instead of refusing.
+                    respond(socket, 200, donePage)
+                    socket.close()
+                    if (System.currentTimeMillis() - doneAt > 120000) break
+                    continue
+                }
                 val uri = Uri.parse("http://127.0.0.1$path")
                 val error = exchangeCode(ctx, uri, redirectUri)
-                if (error == null) {
-                    respond(socket, 200, page(
-                        "Signed in ✓",
-                        "Returning to Muse Bridge…",
-                        autoReturn = true))
+                donePage = if (error == null) {
+                    page("Signed in ✓", "Returning to Muse Bridge…",
+                        autoReturn = true)
                 } else {
                     Store.put(ctx, Store.K_AUTH_ERROR, error)
-                    respond(socket, 200, page("Sign-in failed", error, autoReturn = false))
+                    page("Sign-in failed", error, autoReturn = false)
                 }
+                doneAt = System.currentTimeMillis()
+                respond(socket, 200, donePage)
                 socket.close()
-                break
+                // Stay up 2 more minutes for reloads, then stop.
+                server.soTimeout = 120000
             }
+        } catch (e: java.net.SocketTimeoutException) {
+            BridgeLog.add(ctx, "Sign-in listener done (timeout)")
         } catch (e: Exception) {
+            BridgeLog.add(ctx, "Sign-in listener error: ${e.message}")
             Store.put(ctx, Store.K_AUTH_ERROR,
                 "Sign-in listener stopped (${e.message}). Please try again.")
         } finally {
