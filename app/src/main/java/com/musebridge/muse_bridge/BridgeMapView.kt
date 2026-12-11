@@ -138,9 +138,12 @@ class BridgeMapView(ctx: Context) : View(ctx) {
             if (bridgeOn && (fastLane || i == 0)) {
                 val pm = android.graphics.PathMeasure(path, false)
                 val pos = FloatArray(2)
-                pm.getPosTan(pm.length * ((phase + i * 0.33f) % 1f), pos, null)
+                pm.getPosTan(pm.length * (1f - (phase + i * 0.33f) % 1f), pos, null)
                 paint.style = Paint.Style.FILL
-                paint.color = p.accent
+                // Muse connected: blue dots flow right -> left,
+                // from Muse back to the phone.
+                paint.color = if (states[Node.CALLER] == State.DONE)
+                    0xFF38BDF8.toInt() else p.accent
                 paint.alpha = 255
                 canvas.drawCircle(pos[0], pos[1], Ui.dp(context, 5).toFloat(), paint)
             }
