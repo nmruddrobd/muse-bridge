@@ -18,6 +18,7 @@ class MainActivity : Activity() {
     private lateinit var mapView: BridgeMapView
     private lateinit var legendLine: TextView
     private var sshAwake: Boolean? = null
+    private var callerAlive: Boolean? = null
     private var permPopupShown = false
     private lateinit var primaryBtn: Button
     private lateinit var pasteBtn: Button
@@ -101,8 +102,12 @@ class MainActivity : Activity() {
         mapView.states = mapOf(
             BridgeMapView.Node.PHONE to if (sshAwake == true) D else M,
             BridgeMapView.Node.BRIDGE to if (Store.isSetUp(this)) D else M,
-            BridgeMapView.Node.CALLER to
-                if (Store.get(this, Store.K_MUSE_TOKEN) != null) D else M,
+            BridgeMapView.Node.CALLER to when {
+                Store.get(this, Store.K_MUSE_TOKEN) == null ||
+                    !Store.isSetUp(this) -> BridgeMapView.State.BROKEN
+                callerAlive == true -> D
+                else -> BridgeMapView.State.SLEEPING
+            },
             BridgeMapView.Node.FASTLANE to
                 if (Store.get(this, Store.K_FB_URL) != null) D else O,
             BridgeMapView.Node.NOTIF to if (notifOn) D else M,
@@ -128,7 +133,7 @@ class MainActivity : Activity() {
         mapView.bridgeOn = BridgeService.isOn(this)
         mapView.fastLane = Store.get(this, Store.K_FB_URL) != null
         mapView.invalidate()
-        val missing = mapView.states.values.count { it == M }
+        val missing = mapView.states.values.count { it == M || it == BridgeMapView.State.BROKEN }
         legendLine.text = when {
             !Store.isSignedIn(this) -> "Sign in and the map goes live"
             missing == 0 -> "● All ready — tap a yellow node to open its setting"
@@ -151,10 +156,18 @@ class MainActivity : Activity() {
             else if (Store.isSignedIn(this))
                 startActivity(Intent(this, SetupActivity::class.java))
             else Auth.startSignInNative(this)
-            BridgeMapView.Node.CALLER -> if (done) showToken()
-            else if (Store.isSignedIn(this))
-                startActivity(Intent(this, SetupActivity::class.java))
-            else Auth.startSignInNative(this)
+            BridgeMapView.Node.CALLER -> when {
+                mapView.states[node] == BridgeMapView.State.SLEEPING ->
+                    Ui.dialog(this, "Muse is sleeping",
+                        "Setup is complete, but Muse has not answered " +
+                        "the last ping. The pair is ready whenever " +
+                        "Muse wakes.", "Show my pair", { showToken() },
+                        "OK", {})
+                done -> showToken()
+                else if (Store.isSignedIn(this))
+                    startActivity(Intent(this, SetupActivity::class.java))
+                else Auth.startSignInNative(this)
+            }
             BridgeMapView.Node.FASTLANE -> if (done)
                 Ui.dialog(this, "Fast lane ready ✓",
                     "Data travels through your own Firebase — fast.", "OK", {})
@@ -428,6 +441,17 @@ class MainActivity : Activity() {
             val banner = SshCheck.banner()
             runOnUiThread {
                 sshAwake = banner != null
+                refreshMap()
+            }
+        }
+        thread {
+            val url = Store.get(this, Store.K_SCRIPT_URL)
+            val token = Store.get(this, Store.K_MUSE_TOKEN)
+            val alive = if (url != null && token != null) try {
+                GoogleApi.bridgePing(url, token).optBoolean("ok")
+            } catch (e: Exception) { false } else false
+            runOnUiThread {
+                callerAlive = alive
                 refreshMap()
             }
         }

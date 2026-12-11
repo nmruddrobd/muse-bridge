@@ -18,7 +18,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
 
     enum class Node { PHONE, BRIDGE, CALLER, FASTLANE, NOTIF, BATTERY,
         AUTOSTART, UICONTROL, SHIZUKU, ADB }
-    enum class State { DONE, MISSING, OPTIONAL, NOT_NEEDED }
+    enum class State { DONE, MISSING, OPTIONAL, NOT_NEEDED, BROKEN, SLEEPING }
 
     var states: Map<Node, State> = emptyMap()
     var bridgeOn: Boolean = false
@@ -77,7 +77,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
             Node.NOTIF to (w * 0.10f to h * 0.24f),
             Node.BATTERY to (w * 0.26f to h * 0.12f),
             Node.AUTOSTART to (w * 0.74f to h * 0.12f),
-            Node.UICONTROL to (w * 0.90f to h * 0.24f),
+            Node.UICONTROL to (w * 0.86f to h * 0.24f),
             Node.SHIZUKU to (w * 0.30f to h * 0.88f),
             Node.ADB to (w * 0.70f to h * 0.88f)
         )
@@ -100,6 +100,8 @@ class BridgeMapView(ctx: Context) : View(ctx) {
             State.DONE -> p.success
             State.MISSING -> 0xFFFBBF24.toInt()
             State.NOT_NEEDED -> p.surfaceStroke
+            State.BROKEN -> 0xFFF87171.toInt()
+            State.SLEEPING -> 0xFF38BDF8.toInt()
             else -> p.textDim
         }
     }
