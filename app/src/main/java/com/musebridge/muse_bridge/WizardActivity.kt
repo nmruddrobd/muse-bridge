@@ -98,6 +98,21 @@ class WizardActivity : Activity() {
             }
         }
 
+        // Per-tool toggles: shell is OFF until the user turns it on.
+        fun toolRow(title: String, key: String, defaultOn: Boolean) {
+            row(title, "Tap to turn " +
+                if ((Store.get(this, key) ?: if (defaultOn) "1" else "0") == "1")
+                    "OFF" else "ON",
+                { (Store.get(this, key) ?: if (defaultOn) "1" else "0") == "1" }) {
+                val cur = Store.get(this, key) ?: if (defaultOn) "1" else "0"
+                Store.put(this, key, if (cur == "1") "0" else "1")
+                refreshStates()
+            }
+        }
+        toolRow("Tool · Tap & swipe", "tool_tap", true)
+        toolRow("Tool · Type text", "tool_type", true)
+        toolRow("Tool · Shell commands (power)", "tool_shell", false)
+
         section = newSection()
         row("6 · Power mode: Shizuku (optional)",
             "Shell-level help if you use Shizuku. State: " +
