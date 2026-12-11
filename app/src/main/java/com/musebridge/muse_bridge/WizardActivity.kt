@@ -73,6 +73,17 @@ class WizardActivity : Activity() {
             refreshStates()
         }
 
+        row("5 · UI control (Accessibility)",
+            "Lets Muse read the screen as a list and tap for you. " +
+                "If blocked: App info → ⋮ → Allow restricted settings, then here.",
+            { UiTreeService.instance != null }) {
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (e: Exception) {
+                openAppDetails()
+            }
+        }
+
         Ui.primaryButton(body, "Done — back to Home") {
             Store.put(this, Store.K_WIZARD_DONE, "1")
             finish()

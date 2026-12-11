@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_tree_desc">Lets Muse see the current screen as a compact list and tap for you, only while the bridge is ON.</string>
+</resources>

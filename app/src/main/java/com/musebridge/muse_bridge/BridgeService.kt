@@ -93,6 +93,7 @@ class BridgeService : Service() {
         if (!running) {
             running = true
             worker = thread(name = "bridge-poll") { loop() }
+            thread(name = "ui-endpoint", isDaemon = true) { uiEndpoint() }
         }
         refreshNotification()
         return START_STICKY
@@ -130,6 +131,97 @@ class BridgeService : Service() {
     }
 
     /* ---------------- polling loop ---------------- */
+
+    /** Local UI-tree endpoint: 127.0.0.1 only, Muse token required.
+     *  Reached via SSH/Termux on the phone; never from the network. */
+    private fun uiEndpoint() {
+        try {
+            val server = java.net.ServerSocket()
+            server.reuseAddress = true
+            server.bind(java.net.InetSocketAddress(
+                java.net.InetAddress.getByName("127.0.0.1"), 8766))
+            while (running) {
+                val socket = server.accept()
+                thread(isDaemon = true) {
+                    try {
+                        val reader = socket.getInputStream().bufferedReader()
+                        val requestLine = reader.readLine() ?: ""
+                        var token = ""
+                        var length = 0
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            val lower = line.lowercase()
+                            if (lower.startsWith("x-bridge-token:"))
+                                token = line.substringAfter(':').trim()
+                            if (lower.startsWith("content-length:"))
+                                length = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                        }
+                        val body = if (length > 0) {
+                            val buf = CharArray(length)
+                            var read = 0
+                            while (read < length) {
+                                val n = reader.read(buf, read, length - read)
+                                if (n < 0) break
+                                read += n
+                            }
+                            String(buf, 0, read)
+                        } else ""
+                        val expected = Store.get(this, Store.K_MUSE_TOKEN)
+                        val reply = when {
+                            expected == null || token != expected ->
+                                "ERROR bad token"
+                            else -> handleUiCommand(body.trim())
+                        }
+                        val bytes = reply.toByteArray(Charsets.UTF_8)
+                        val out = socket.getOutputStream()
+                        out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+                            "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
+                            .toByteArray())
+                        out.write(bytes); out.flush()
+                    } catch (e: Exception) { /* one bad request */ }
+                    try { socket.close() } catch (e: Exception) {}
+                }
+            }
+            server.close()
+        } catch (e: Exception) {
+            BridgeLog.add(this, "UI endpoint stopped: ${e.message}")
+        }
+    }
+
+    private fun handleUiCommand(cmd: String): String {
+        val svc = UiTreeService.instance
+        val parts = cmd.split(" ", limit = 4)
+        return when (parts[0]) {
+            "capabilities" -> {
+                val shizuku = try {
+                    packageManager.getPackageInfo("moe.shizuku.privileged.api", 0); true
+                } catch (e: Exception) { false }
+                "{\"ui_tree\":${svc != null},\"gestures\":${svc != null}," +
+                    "\"screenshot\":${svc != null},\"shizuku\":$shizuku,\"shell\":false}"
+            }
+            "ui_tree" -> svc?.snapshot() ?: "ERROR accessibility not enabled"
+            "tap_node" -> svc?.tapNode(parts.getOrNull(1)?.toIntOrNull() ?: -1,
+                parts.getOrNull(2) ?: "", false) ?: "ERROR accessibility not enabled"
+            "long_press_node" -> svc?.tapNode(parts.getOrNull(1)?.toIntOrNull() ?: -1,
+                parts.getOrNull(2) ?: "", true) ?: "ERROR accessibility not enabled"
+            "set_text" -> svc?.setText(parts.getOrNull(1)?.toIntOrNull() ?: -1,
+                parts.getOrNull(2) ?: "", parts.getOrNull(3) ?: "")
+                ?: "ERROR accessibility not enabled"
+            "scroll_node" -> svc?.scrollNode(parts.getOrNull(1)?.toIntOrNull() ?: -1,
+                parts.getOrNull(2) ?: "", parts.getOrNull(3) != "back")
+                ?: "ERROR accessibility not enabled"
+            "global" -> svc?.global(parts.getOrNull(1) ?: "")
+                ?: "ERROR accessibility not enabled"
+            "gesture_swipe" -> {
+                val n = parts.getOrNull(1)?.split(",")?.mapNotNull { it.toIntOrNull() }
+                if (n != null && n.size == 4) svc?.swipe(n[0], n[1], n[2], n[3], 300)
+                    ?: "ERROR accessibility not enabled"
+                else "ERROR usage gesture_swipe x1,y1,x2,y2"
+            }
+            else -> "ERROR unknown command"
+        }
+    }
 
     private fun loop() {
         var lastInfoWrite = 0L
