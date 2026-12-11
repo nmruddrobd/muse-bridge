@@ -149,6 +149,8 @@ object FirebaseSetup {
             "rules", JSONObject()
                 .put(".read", false)
                 .put(".write", false)
+                .put("s", JSONObject().put(tokenHash, JSONObject()
+                    .put(".read", true).put(".write", true)))
         )
         val (c5, t5) = call(
             access, "PUT", "$databaseUrl/.settings/rules.json", rules
@@ -158,5 +160,18 @@ object FirebaseSetup {
         }
         step("Fast lane ready")
         return Result(projectId, databaseUrl)
+    }
+
+    /** Re-apply rules for the current token (token changed after
+     *  provisioning would otherwise 401 the fast lane). */
+    fun refreshRules(access: String, databaseUrl: String, tokenHash: String) {
+        val rules = JSONObject().put(
+            "rules", JSONObject()
+                .put(".read", false)
+                .put(".write", false)
+                .put("s", JSONObject().put(tokenHash, JSONObject()
+                    .put(".read", true).put(".write", true)))
+        )
+        call(access, "PUT", "$databaseUrl/.settings/rules.json", rules)
     }
 }

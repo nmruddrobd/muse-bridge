@@ -437,6 +437,9 @@ class MainActivity : Activity() {
                 val sheetId = Store.get(this, Store.K_SHEET_ID)
                     ?: return@thread
                 val rows = GoogleApi.readRange(access, sheetId, "Info!A:B")
+                FirebaseSetup.refreshRules(access, fbLocal,
+                    GoogleApi.sha256Hex(
+                        Store.get(this, Store.K_MUSE_TOKEN) ?: ""))
                 if (rows.none { it.firstOrNull() == "fb_url" }) {
                     GoogleApi.appendRow(access, sheetId, "Info!A:B",
                         listOf("fb_url", fbLocal))
