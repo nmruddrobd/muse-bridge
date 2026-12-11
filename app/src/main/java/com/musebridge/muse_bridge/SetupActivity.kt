@@ -26,7 +26,8 @@ class SetupActivity : Activity() {
         "Create the Apps Script bridge project",
         "Upload the bridge code",
         "Deploy it as a web app",
-        "Ping the bridge with the Muse token"
+        "Ping the bridge with the Muse token",
+        "Set up the fast lane (your own Firebase)"
     )
     private val stepViews = mutableListOf<TextView>()
 
@@ -123,7 +124,27 @@ class SetupActivity : Activity() {
                     runOnUiThread { showPingHelp(pingError) }
                     return@thread
                 }
-                setStep(step, "●", p.success)
+                setStep(step++, "●", p.success)
+                // Fast lane in the same flow: user's own Firebase.
+                setStep(step, "◐", p.accent)
+                try {
+                    val res = FirebaseSetup.provision(access,
+                        GoogleApi.sha256Hex(museToken)) { }
+                    Store.put(this, Store.K_FB_PROJECT, res.projectId)
+                    Store.put(this, Store.K_FB_URL, res.databaseUrl)
+                    try {
+                        GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                            listOf("fb_url", res.databaseUrl))
+                        GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                            listOf("fb_project", res.projectId))
+                    } catch (e: Exception) { /* best effort */ }
+                    setStep(step, "●", p.success)
+                } catch (e: Exception) {
+                    // Bridge works without it; fast lane can be redone
+                    // from Home. Do not fail the whole setup.
+                    setStep(step, "○", p.accent)
+                    BridgeLog.add(this, "Fast lane in setup failed: ${e.message}")
+                }
                 runOnUiThread { showDone() }
             } catch (e: Exception) {
                 setStep(step, "✕", p.error)
@@ -180,6 +201,27 @@ class SetupActivity : Activity() {
             Toast.makeText(this, "Pinging your bridge…", Toast.LENGTH_SHORT).show()
             thread {
                 val err = pingWithRetries(url, token)
+                if (err == null && Store.get(this, Store.K_FB_URL) == null) {
+                    try {
+                        val access = Auth.accessToken(this)
+                        val sheetId = Store.get(this, Store.K_SHEET_ID) ?: ""
+                        if (access != null) {
+                            val res = FirebaseSetup.provision(access,
+                                GoogleApi.sha256Hex(token)) { }
+                            Store.put(this, Store.K_FB_PROJECT, res.projectId)
+                            Store.put(this, Store.K_FB_URL, res.databaseUrl)
+                            try {
+                                GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                                    listOf("fb_url", res.databaseUrl))
+                                GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                                    listOf("fb_project", res.projectId))
+                            } catch (e: Exception) { /* best effort */ }
+                        }
+                    } catch (e: Exception) {
+                        BridgeLog.add(this,
+                            "Fast lane after approval failed: ${e.message}")
+                    }
+                }
                 runOnUiThread {
                     if (err == null) showDone()
                     else Toast.makeText(this,
