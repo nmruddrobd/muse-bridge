@@ -418,6 +418,22 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Self-heal: bridge ON but service dead (update/kill) -> restart.
+        if (Store.get(this, Store.K_BRIDGE_ON) == "1" && Store.isSetUp(this)) {
+            BridgeService.start(this)
+        }
+        // Sheet deleted in Drive? Warn calmly; setup recreates it.
+        if (Store.isSetUp(this)) thread {
+            val access = Auth.accessToken(this) ?: return@thread
+            val sheetId = Store.get(this, Store.K_SHEET_ID) ?: return@thread
+            if (!GoogleApi.sheetExists(access, sheetId)) {
+                BridgeLog.add(this, "Bridge sheet missing in Drive")
+                runOnUiThread {
+                    legendLine.text =
+                        "● Bridge sheet was deleted — tap Continue setup to rebuild"
+                }
+            }
+        }
         val p = Ui.palette(this)
         val signedIn = Store.isSignedIn(this)
         val setUp = Store.isSetUp(this)
