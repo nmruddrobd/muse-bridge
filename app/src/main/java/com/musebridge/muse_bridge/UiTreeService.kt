@@ -18,6 +18,8 @@ class UiTreeService : AccessibilityService() {
         @Volatile var instance: UiTreeService? = null
         @Volatile var lastSnapshotId: String = ""
         @Volatile var lastNodes: List<Node> = emptyList()
+        @Volatile var lastLines: Set<String> = emptySet()
+        @Volatile var lastEventAt: Long = 0
     }
 
     data class Node(
@@ -28,7 +30,9 @@ class UiTreeService : AccessibilityService() {
 
     override fun onServiceConnected() { instance = this }
     override fun onDestroy() { if (instance == this) instance = null; super.onDestroy() }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        lastEventAt = System.currentTimeMillis()
+    }
     override fun onInterrupt() {}
 
     private fun bridgeOn(): Boolean =
@@ -80,7 +84,56 @@ class UiTreeService : AccessibilityService() {
             .joinToString("") { "%02x".format(it) }
         lastSnapshotId = id
         lastNodes = nodes
+        lastLines = body.lines().toSet()
         return "snapshot: $id  app: $pkg  nodes: ${nodes.size}\n$body"
+    }
+
+    /** Wait until accessibility events go quiet (max 1.5s), then
+     *  return only changed lines vs the previous snapshot. */
+    fun diffAfterSettle(): String {
+        val deadline = System.currentTimeMillis() + 1500
+        while (System.currentTimeMillis() < deadline) {
+            if (System.currentTimeMillis() - lastEventAt > 350) break
+            Thread.sleep(60)
+        }
+        val before = lastLines
+        val full = snapshot()
+        if (full.startsWith("ERROR")) return full
+        val header = full.lineSequence().first()
+        val now = lastLines
+        val added = now - before
+        val removed = before - now
+        val sb = StringBuilder(header)
+        sb.append("\ndiff: +${added.size} -${removed.size}")
+        added.forEach { sb.append("\n+ $it") }
+        removed.forEach { sb.append("\n- $it") }
+        return sb.toString()
+    }
+
+    /** Semantic selector: exact → partial → desc/id → fuzzy. */
+    fun tapText(query: String): String {
+        if (!bridgeOn()) return "ERROR bridge is OFF"
+        snapshot()
+        val q = query.lowercase()
+        val scored = lastNodes.map { nd ->
+            val t = nd.text.lowercase()
+            val score = when {
+                t == q -> 100
+                t.startsWith(q) -> 80
+                t.contains(q) -> 60
+                q.split(" ").all { t.contains(it) } -> 40
+                else -> 0
+            }
+            nd to score
+        }.filter { it.second > 0 }.sortedByDescending { it.second }
+        val best = scored.firstOrNull()?.first
+            ?: return "ERROR not found: $query"
+        var target: AccessibilityNodeInfo? = best.info
+        while (target != null && !target.isClickable) target = target.parent
+        val ok = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true ||
+            gesture(best.cx, best.cy, 60)
+        return if (ok) "OK tap_text ${best.index}|${best.text}\n" +
+            diffAfterSettle() else "ERROR tap_text failed"
     }
 
     private fun node(index: Int, snapshotId: String): Node? {
@@ -93,9 +146,10 @@ class UiTreeService : AccessibilityService() {
         val nd = node(index, snapshotId) ?: return "ERROR stale snapshot or bad index"
         val action = if (longPress) AccessibilityNodeInfo.ACTION_LONG_CLICK
                      else AccessibilityNodeInfo.ACTION_CLICK
-        if (nd.info.performAction(action)) return "OK ${if (longPress) "long" else "tap"} $index"
-        return if (gesture(nd.cx, nd.cy, if (longPress) 600 else 60)) "OK gesture $index"
-               else "ERROR tap failed"
+        val ok = nd.info.performAction(action) ||
+            gesture(nd.cx, nd.cy, if (longPress) 600 else 60)
+        return if (ok) "OK ${if (longPress) "long" else "tap"} $index\n" +
+            diffAfterSettle() else "ERROR tap failed"
     }
 
     fun setText(index: Int, snapshotId: String, text: String): String {
