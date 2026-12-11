@@ -384,6 +384,7 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == Auth.REQ_AUTH) {
             Auth.handleAuthResult(this, data)
+            drawerEmail?.text = Store.get(this, Store.K_EMAIL) ?: "Not signed in"
             if (!Store.isSetUp(this) && Store.isSignedIn(this)) {
                 startActivity(Intent(this, SetupActivity::class.java))
             }
@@ -438,7 +439,6 @@ class MainActivity : Activity() {
                 (if (email != null) " ($email)" else "")
         }
 
-        drawerEmail?.text = Store.get(this, Store.K_EMAIL) ?: "Not signed in"
         refreshMap()
         thread {
             val banner = SshCheck.banner()
@@ -598,6 +598,7 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         android.widget.Toast.makeText(
                             this, "Signed out", android.widget.Toast.LENGTH_SHORT).show()
+                        drawerEmail?.text = "Not signed in"
                         onResume()
                     }
                 }
