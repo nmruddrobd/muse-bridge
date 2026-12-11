@@ -199,7 +199,7 @@ class SetupActivity : Activity() {
                 "https://accounts.google.com/AccountChooser?Email=" +
                     Uri.encode(Store.get(this, Store.K_EMAIL) ?: "") +
                     "&continue=" + Uri.encode(
-                        "https://script.google.com/home/projects/$scriptId/edit")))
+                        "https://script.google.com/home/projects/$scriptId/edit"))))
         }
         Ui.ghostButton(card, "Test ping again") {
             val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
