@@ -34,6 +34,21 @@ class GuideActivity : Activity() {
             "Muse works there — so we wake it up once, give Muse " +
             "its key, and after that everything is automatic.")
         Ui.text(story, "Green tick = done. The app checks by itself.", 13.5f, p.success)
+        val power = PowerMode.shizukuGranted() ||
+            Store.get(this, Store.K_ADB_STATE) == "connected"
+        if (power) {
+            Ui.text(story, "⚡ Shizuku/ADB connected — auto setup is " +
+                "available, you do not need the manual steps below.",
+                14.5f, p.success)
+            Ui.primaryButton(story, "Auto setup (recommended)") {
+                autoSetup(story)
+            }
+        } else {
+            Ui.text(story, "💡 Tip: connect Shizuku or ADB first " +
+                "(Settings → Power) and your work becomes easy — " +
+                "the app can then set up Termux by itself.",
+                14f, p.accent)
+        }
 
         val steps = listOf(
             Step(termuxTitle(),
@@ -66,6 +81,32 @@ class GuideActivity : Activity() {
 
         Ui.animateIn(root)
         runTest()
+    }
+
+    private fun autoSetup(card: LinearLayout) {
+        val p = Ui.palette(this)
+        val status = Ui.text(card, "Working…", 14f, p.accent)
+        thread {
+            val cmds = listOf(
+                "am start -n ai.antigem/.app.TermuxActivity",
+                "input text 'pkg install openssh -y; sshd'",
+                "input keyevent 66"
+            )
+            var ok = true
+            for (c in cmds) {
+                val r = PowerMode.shizukuShell(this, c)
+                if (r.startsWith("ERROR")) { ok = false; break }
+                Thread.sleep(1200)
+            }
+            runOnUiThread {
+                status.text = if (ok)
+                    "Auto setup sent to Termux — give it a minute, " +
+                    "then tap Test again below."
+                else "Auto setup could not run — use the manual " +
+                    "steps below."
+                runTest()
+            }
+        }
     }
 
     private fun termuxTitle(): String {
