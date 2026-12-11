@@ -139,25 +139,31 @@ class MainActivity : Activity() {
             side.addView(v, lp)
         }
         divider()
-        fun item(label: String, selected: Boolean = false, action: () -> Unit) {
+        fun item(label: String, iconRes: Int, selected: Boolean = false,
+                 action: () -> Unit) {
             val tv = Ui.text(side, label, 17f,
                 if (selected) p.bgTop else p.text, bold = selected)
             tv.setPadding(Ui.dp(this, 16), Ui.dp(this, 14),
                 Ui.dp(this, 16), Ui.dp(this, 14))
             if (selected) tv.background = Ui.rounded(this, p.accent, 16)
+            val icon = getDrawable(iconRes)?.mutate()
+            icon?.setTint(if (selected) p.bgTop else p.accent)
+            icon?.setBounds(0, 0, Ui.dp(this, 24), Ui.dp(this, 24))
+            tv.setCompoundDrawables(icon, null, null, null)
+            tv.compoundDrawablePadding = Ui.dp(this, 14)
             tv.setOnClickListener {
                 drawerLayout.closeDrawers()
                 action()
             }
         }
-        item("⌂  Home", selected = true) { }
-        item("Tk  Tokens") {
+        item("Home", R.drawable.ic_home, selected = true) { }
+        item("Tokens", R.drawable.ic_key) {
             startActivity(Intent(this, TokensActivity::class.java)) }
-        item("Us  Usage") {
+        item("Usage", R.drawable.ic_chart) {
             startActivity(Intent(this, UsageActivity::class.java)) }
-        item("Se  Settings") {
+        item("Settings", R.drawable.ic_settings) {
             startActivity(Intent(this, WizardActivity::class.java)) }
-        item("Sh  Termux SSH guide") {
+        item("Termux SSH guide", R.drawable.ic_terminal) {
             startActivity(Intent(this, GuideActivity::class.java)) }
         divider()
         Ui.label(side, "Status")
