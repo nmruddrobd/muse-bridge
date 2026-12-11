@@ -422,6 +422,22 @@ class MainActivity : Activity() {
         if (Store.get(this, Store.K_BRIDGE_ON) == "1" && Store.isSetUp(this)) {
             BridgeService.start(this)
         }
+        // Fast lane exists locally but caller learns it from the
+        // sheet — re-sync fb_url there whenever sign-in works.
+        val fbLocal = Store.get(this, Store.K_FB_URL)
+        if (fbLocal != null && Store.isSetUp(this)) thread {
+            try {
+                val access = Auth.accessToken(this) ?: return@thread
+                val sheetId = Store.get(this, Store.K_SHEET_ID)
+                    ?: return@thread
+                val rows = GoogleApi.readRange(access, sheetId, "Info!A:B")
+                if (rows.none { it.firstOrNull() == "fb_url" }) {
+                    GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                        listOf("fb_url", fbLocal))
+                    BridgeLog.add(this, "fb_url synced to sheet")
+                }
+            } catch (e: Exception) { /* retry next resume */ }
+        }
         // Sheet deleted in Drive? Warn calmly; setup recreates it.
         if (Store.isSetUp(this)) thread {
             val access = Auth.accessToken(this) ?: return@thread
