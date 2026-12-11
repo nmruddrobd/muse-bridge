@@ -283,6 +283,55 @@ class SetupActivity : Activity() {
             copy("Muse Bridge pair", "URL: $url\nToken: $token")
         }
 
+        if (Store.get(this, Store.K_FB_URL) == null) {
+            val fb = Ui.card(body)
+            Ui.label(fb, "Fast lane — one approval may be needed")
+            Ui.text(fb, "The bridge works already. For the fast lane, " +
+                "Google may ask you to accept the Firebase Terms once " +
+                "in your account. Open the console, accept, come back " +
+                "and retry — everything else is automatic.")
+            Ui.primaryButton(fb, "Open Firebase console (accept terms)") {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
+                    "https://accounts.google.com/AccountChooser?Email=" +
+                        Uri.encode(Store.get(this, Store.K_EMAIL) ?: "") +
+                        "&continue=" + Uri.encode(
+                            "https://console.firebase.google.com/"))))
+            }
+            Ui.ghostButton(fb, "Retry fast lane setup") {
+                Toast.makeText(this, "Setting up fast lane…",
+                    Toast.LENGTH_SHORT).show()
+                thread {
+                    val ok = try {
+                        val access = Auth.accessToken(this)
+                        val sheetId = Store.get(this, Store.K_SHEET_ID) ?: ""
+                        if (access == null) false else {
+                            val res = FirebaseSetup.provision(access,
+                                GoogleApi.sha256Hex(token)) { }
+                            Store.put(this, Store.K_FB_PROJECT, res.projectId)
+                            Store.put(this, Store.K_FB_URL, res.databaseUrl)
+                            try {
+                                GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                                    listOf("fb_url", res.databaseUrl))
+                                GoogleApi.appendRow(access, sheetId, "Info!A:B",
+                                    listOf("fb_project", res.projectId))
+                            } catch (e: Exception) { /* best effort */ }
+                            true
+                        }
+                    } catch (e: Exception) {
+                        BridgeLog.add(this, "Fast lane retry failed: ${e.message}")
+                        false
+                    }
+                    runOnUiThread {
+                        Toast.makeText(this,
+                            if (ok) "Fast lane ready ✓"
+                            else "Still blocked — accept Firebase terms first",
+                            Toast.LENGTH_LONG).show()
+                        if (ok) showDone()
+                    }
+                }
+            }
+        }
+
         Ui.ghostButton(body, "Back to home") { finish() }
     }
 
