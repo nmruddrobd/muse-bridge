@@ -59,7 +59,7 @@ class TokensActivity : Activity() {
         Ui.primaryButton(pair, "Copy message for Muse") {
             copyText("Muse Bridge pair",
                 "Connect to my phone with Muse Bridge. First read the guide at " +
-                "https://github.com/nmruddrobd/muse-bridge/blob/main/CONNECT.md and follow it. " +
+                "https://gist.github.com/nmruddrobd/475e1c95d347bf0c5c25f55670e39aaf and follow it. " +
                 "My pair:\n" +
                 "URL: $url\nToken: $token")
         }
