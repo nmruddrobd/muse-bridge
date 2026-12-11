@@ -247,7 +247,11 @@ class MainActivity : Activity() {
                         "the last ping. The pair is ready whenever " +
                         "Muse wakes.", "Show my pair", { showToken() },
                         "OK", {})
-                done -> showToken()
+                done -> Ui.dialog(this, "Muse connected ✓",
+                    "Last session: " +
+                        (Store.get(this, "last_session") ?: "none yet") +
+                        "\nThe pair stays in Connect Muse, always.",
+                    "Show my pair", { showToken() }, "OK", {})
                 Store.isSignedIn(this) ->
                     startActivity(Intent(this, SetupActivity::class.java))
                 else -> Auth.startSignInNative(this)

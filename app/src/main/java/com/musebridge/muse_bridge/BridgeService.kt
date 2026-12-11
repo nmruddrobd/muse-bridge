@@ -479,7 +479,13 @@ class BridgeService : Service() {
     }
 
     private fun closeSession() {
-        if (sessionId != null) BridgeLog.add(this, "Session ended: $sessionLabel")
+        if (sessionId != null) {
+            BridgeLog.add(this, "Session ended: $sessionLabel")
+            Store.put(this, "last_session",
+                "$sessionLabel · ${java.text.SimpleDateFormat("HH:mm",
+                    java.util.Locale.US).format(java.util.Date())} · " +
+                    if (fastLane != null) "fast lane" else "sheet")
+        }
         // Firebase cleanup: delete this session's data so nothing piles up.
         fastLane?.let { base ->
             thread { httpJson("DELETE", "$base.json", null) }
