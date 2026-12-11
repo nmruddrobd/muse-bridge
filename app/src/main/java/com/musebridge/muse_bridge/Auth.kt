@@ -1,7 +1,12 @@
 package com.musebridge.muse_bridge
 
 import android.content.Context
+import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialException
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.RevokeAccessRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
@@ -43,16 +48,50 @@ object Auth {
     /** Opens the browser at Google's consent screen. */
     const val REQ_AUTH = 4242
 
-    private fun authRequest(): AuthorizationRequest =
-        AuthorizationRequest.builder()
+    private fun authRequest(account: android.accounts.Account? = null): AuthorizationRequest {
+        val b = AuthorizationRequest.builder()
             .setRequestedScopes(Config.SCOPES.map { Scope(it) })
-            .build()
+        if (account != null) b.setAccount(account)
+        return b.build()
+    }
 
     /** Native sign-in: account picker + consent in a system sheet.
      *  No browser, no 127.0.0.1 page ever reaches the screen. */
     fun startSignInNative(activity: android.app.Activity) {
+        // Account picker first (Credential Manager), so the user can
+        // CHANGE account after sign-out; then authorize that account.
+        thread {
+            val email = try {
+                val option = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(Config.CLIENT_ID)
+                    .build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(option).build()
+                val result = kotlinx.coroutines.runBlocking {
+                    CredentialManager.create(activity)
+                        .getCredential(activity, request)
+                }
+                GoogleIdTokenCredential.createFrom(result.credential.data).id
+            } catch (e: GetCredentialException) {
+                null
+            } catch (e: Exception) {
+                null
+            }
+            activity.runOnUiThread {
+                val account = email?.let {
+                    Store.put(activity, Store.K_EMAIL, it)
+                    android.accounts.Account(it, "com.google")
+                }
+                authorize(activity, account)
+            }
+        }
+    }
+
+    private fun authorize(activity: android.app.Activity,
+                          account: android.accounts.Account?) {
         Identity.getAuthorizationClient(activity)
-            .authorize(authRequest())
+            .authorize(authRequest(account))
             .addOnSuccessListener { result ->
                 if (result.hasResolution()) {
                     activity.startIntentSenderForResult(

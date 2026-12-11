@@ -11,8 +11,8 @@ android {
         applicationId = "com.musebridge.muse_bridge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 36
-        versionName = "0.7.3"
+        versionCode = 37
+        versionName = "0.7.4"
     }
 
     // ONE signature for every build, always (owner's rule, 2026-12-10):
@@ -61,4 +61,7 @@ dependencies {
     // + consent inside the app. No browser, no loopback server page
     // on the user's screen (owner's demand, 2026-12-11).
     implementation("com.google.android.gms:play-services-auth:22.0.0")
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 }
