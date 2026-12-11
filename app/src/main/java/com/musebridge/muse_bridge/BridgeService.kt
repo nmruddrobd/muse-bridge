@@ -89,7 +89,7 @@ class BridgeService : Service() {
             return START_NOT_STICKY
         }
         Store.put(this, Store.K_BRIDGE_ON, "1")
-        BridgeLog.add(this, "Bridge ON")
+        if (!running) BridgeLog.add(this, "Bridge ON")
         if (!running) {
             running = true
             worker = thread(name = "bridge-poll") { loop() }
