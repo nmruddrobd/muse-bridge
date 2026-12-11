@@ -21,6 +21,8 @@ class MainActivity : Activity() {
     private var sshAwake: Boolean? = null
     private var callerAlive: Boolean? = null
     private var laneOk: Boolean? = null
+    private var sheetOk: Boolean? = null
+    private var tokenOk: Boolean? = null
     private var permPopupShown = false
     private lateinit var primaryBtn: Button
     private lateinit var pasteBtn: Button
@@ -124,7 +126,12 @@ class MainActivity : Activity() {
         val adbOk = Store.get(this, Store.K_ADB_STATE) == "connected"
         mapView.states = mapOf(
             BridgeMapView.Node.PHONE to if (sshAwake == true) D else M,
-            BridgeMapView.Node.BRIDGE to if (Store.isSetUp(this)) D else M,
+            BridgeMapView.Node.BRIDGE to when {
+                !Store.isSetUp(this) -> M
+                sheetOk == false || tokenOk == false ->
+                    BridgeMapView.State.BROKEN
+                else -> D
+            },
             BridgeMapView.Node.CALLER to when {
                 Store.get(this, Store.K_MUSE_TOKEN) == null ||
                     !Store.isSetUp(this) -> BridgeMapView.State.BROKEN
@@ -169,6 +176,12 @@ class MainActivity : Activity() {
             !Store.isSignedIn(this) -> "Sign in and the map goes live"
             signInExpired ->
                 "● Sign-in expired — open the menu and tap Re-authorize"
+            sheetOk == false ->
+                "● Bridge sheet missing — tap the Google bridge box"
+            tokenOk == false ->
+                "● Token does not match — tap the Muse box"
+            !BridgeService.isOn(this) && Store.isSetUp(this) ->
+                "● Bridge is OFF — turn the switch on"
             laneOk == false ->
                 "● Fast lane blocked — tap the Fast lane box"
             Store.isSetUp(this) && Store.get(this, Store.K_FB_URL) == null ->
@@ -549,11 +562,25 @@ class MainActivity : Activity() {
             runOnUiThread { refreshMap() }
         }
         thread {
+            // Sheet + token truth, never silent green.
+            try {
+                val access = Auth.accessToken(this)
+                val sheetId = Store.get(this, Store.K_SHEET_ID)
+                if (access != null && sheetId != null)
+                    sheetOk = GoogleApi.sheetExists(access, sheetId)
+            } catch (e: Exception) { /* keep unknown */ }
+            runOnUiThread { refreshMap() }
+        }
+        thread {
             val url = Store.get(this, Store.K_SCRIPT_URL)
             val token = Store.get(this, Store.K_MUSE_TOKEN)
             val alive = if (url != null && token != null) try {
+                tokenOk = true
                 GoogleApi.bridgePing(url, token).optBoolean("ok")
-            } catch (e: Exception) { false } else false
+            } catch (e: Exception) {
+                if ((e.message ?: "").contains("403")) tokenOk = false
+                false
+            } else false
             runOnUiThread {
                 callerAlive = alive
                 refreshMap()
