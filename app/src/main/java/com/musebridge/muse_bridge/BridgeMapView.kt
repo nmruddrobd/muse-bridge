@@ -183,7 +183,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
             label(x, y + Ui.dp(context, 30),
                 if (states[node] == State.NOT_NEEDED) "$label · not needed" else label)
         }
-        box(Node.PHONE, "Phone")
+        box(Node.PHONE, "Termux")
         // Bridge centre circle
         run {
             val (x, y) = c[Node.BRIDGE]!!

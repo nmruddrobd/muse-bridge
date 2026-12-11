@@ -137,6 +137,8 @@ class MainActivity : Activity() {
         val missing = mapView.states.values.count { it == M || it == BridgeMapView.State.BROKEN }
         legendLine.text = when {
             !Store.isSignedIn(this) -> "Sign in and the map goes live"
+            sshAwake != true && Store.isSetUp(this) ->
+                "● Muse is ready — now wake up Termux (tap the Termux box)"
             missing == 0 -> "● All ready — tap a yellow node to open its setting"
             else -> "● $missing step(s) left — tap a yellow node"
         }
@@ -458,10 +460,22 @@ class MainActivity : Activity() {
                 refreshMap()
                 if (alive && Store.get(this, "celebrated") == null) {
                     Store.put(this, "celebrated", "1")
-                    Ui.dialog(this, "🎉 Muse is connected!",
-                        "Muse answered the bridge. From now on it can " +
-                        "reach this phone whenever you ask — watch the " +
-                        "map stay green.", "Great", {})
+                    if (sshAwake == true) {
+                        Ui.dialog(this, "🎉 Muse is connected!",
+                            "Muse answered the bridge and Termux is " +
+                            "awake. Everything is ready — watch the " +
+                            "map stay green.", "Great", {})
+                    } else {
+                        Ui.dialog(this, "🎉 Muse is connected!",
+                            "One last step: wake up Termux so Muse " +
+                            "can work on this phone. The guide walks " +
+                            "you through it — with Shizuku/ADB it is " +
+                            "one Auto setup button.",
+                            "Set up Termux", {
+                                startActivity(Intent(this,
+                                    GuideActivity::class.java))
+                            }, "Later", {})
+                    }
                 }
             }
         }
