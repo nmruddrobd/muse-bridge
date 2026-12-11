@@ -255,8 +255,15 @@ class BridgeService : Service() {
                     lastInfoWrite = System.currentTimeMillis()
                 }
                 if (sessionId == null) {
-                    pollRequests(access, sheetId)
-                    Thread.sleep(7000)
+                    // Fast session start: Firebase request lane first
+                    // (1s poll), Sheet poll stays as fallback.
+                    val fb = Store.get(this, Store.K_FB_URL)
+                    if (fb != null && pollFirebaseRequest(fb)) {
+                        // session opened
+                    } else {
+                        pollRequests(access, sheetId)
+                        Thread.sleep(if (fb != null) 1000 else 7000)
+                    }
                 } else {
                     if (System.currentTimeMillis() - lastActivityMs > 90000) {
                         setState("Session timed out — waiting")
@@ -308,6 +315,42 @@ class BridgeService : Service() {
                     listOf("last_seen", GoogleApi.nowIso()))
             } else GoogleApi.writeCell(access, sheetId, "Info!B$r", GoogleApi.nowIso())
         } catch (e: Exception) { /* status is best effort */ }
+    }
+
+    /** Caller writes {session, transport} to s/<lane>/request.json;
+     *  we answer by opening sshd and writing answered=true there. */
+    private fun pollFirebaseRequest(fb: String): Boolean {
+        return try {
+            val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return false
+            val lane = GoogleApi.sha256Hex(token)
+            val u = java.net.URL("$fb/s/$lane/request.json")
+            val c = u.openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 4000; c.readTimeout = 4000
+            if (c.responseCode !in 200..299) return false
+            val body = c.inputStream.bufferedReader().readText()
+            if (body == "null" || body.isBlank()) return false
+            val req = JSONObject(body)
+            val session = req.optString("session")
+            if (session.isEmpty() || req.optBoolean("answered")) return false
+            if (!openSshSocket()) {
+                httpJson("PUT", "$fb/s/$lane/request/answered.json",
+                    "\"ssh_asleep\"")
+                setState("SSH asleep — open Termux")
+                return true
+            }
+            sessionId = session
+            fastLane = "$fb/s/$lane/$session"
+            lastActivityMs = System.currentTimeMillis()
+            sessionLabel = req.optString("label", "Muse")
+            lastCallerSeq = 0
+            phoneSeq = 0
+            httpJson("PUT", "$fb/s/$lane/request/answered.json", "true")
+            httpJson("PUT", "$fb/s/$lane/request/transport.json",
+                "\"fast\"")
+            setState("Connected: $sessionLabel")
+            BridgeLog.add(this, "Session started: $sessionLabel (firebase)")
+            true
+        } catch (e: Exception) { false }
     }
 
     private fun pollRequests(access: String, sheetId: String) {

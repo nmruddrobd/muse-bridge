@@ -74,13 +74,26 @@ def main():
     fb = info["fb_url"].rstrip("/")
     lane = hashlib.sha256(CFG["token"].encode()).hexdigest()
     session = str(uuid.uuid4())
-    payload = json.dumps({"session": session, "transport": "fast"})
-    rid = call("request_connect", payload=payload)["request_id"]
-    while True:
-        st = call("get_request", request_id=rid)
-        if st["status"] == "answered": break
-        if st["status"] not in ("pending",): raise SystemExit(st)
-        time.sleep(1.5)
+    # Firebase-first start (~1s), Sheet request as fallback.
+    http("PUT", f"{fb}/s/{lane}/request.json",
+         {"session": session, "transport": "fast", "label": "Muse",
+          "answered": False})
+    answered = False
+    while time.time() - t0 < 15:
+        r = http("GET", f"{fb}/s/{lane}/request.json")
+        if r and r.get("answered") is True:
+            answered = True; break
+        if r and r.get("answered") == "ssh_asleep":
+            raise SystemExit("SSH asleep on phone")
+        time.sleep(0.5)
+    if not answered:
+        payload = json.dumps({"session": session, "transport": "fast"})
+        rid = call("request_connect", payload=payload)["request_id"]
+        while True:
+            st = call("get_request", request_id=rid)
+            if st["status"] == "answered": break
+            if st["status"] not in ("pending",): raise SystemExit(st)
+            time.sleep(1.5)
     print(f"[answered in {time.time()-t0:.1f}s]", file=sys.stderr)
     sock = FastSocket(f"{fb}/s/{lane}/{session}")
     client = paramiko.SSHClient()
