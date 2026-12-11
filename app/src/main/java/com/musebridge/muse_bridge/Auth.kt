@@ -64,6 +64,7 @@ object Auth {
             val email = try {
                 val option = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
+                    .setAutoSelectEnabled(false)
                     .setServerClientId(Config.CLIENT_ID)
                     .build()
                 val request = GetCredentialRequest.Builder()
@@ -350,6 +351,15 @@ object Auth {
      *  then wipe auth + setup state from this phone. The Sheet/Script
      *  stay in the Google account; signing in again runs setup afresh. */
     fun signOut(ctx: Context) {
+        thread {
+            try {
+                kotlinx.coroutines.runBlocking {
+                    androidx.credentials.CredentialManager.create(ctx)
+                        .clearCredentialState(
+                            androidx.credentials.ClearCredentialStateRequest())
+                }
+            } catch (e: Exception) { /* ignore */ }
+        }
         // Forget the default account so the next sign-in shows the
         // account picker again (account change must work).
         try {
