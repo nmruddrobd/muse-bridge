@@ -304,15 +304,20 @@ object Auth {
         // Forget the default account so the next sign-in shows the
         // account picker again (account change must work).
         try {
-            val cm = ctx.getSystemService(android.credentials.CredentialManager::class.java)
-            cm?.clearCredentialState(
-                android.credentials.ClearCredentialStateRequest(),
-                null,
-                java.util.concurrent.Executor { it.run() },
-                object : android.os.OutcomeReceiver<Void, android.credentials.ClearCredentialStateException> {
-                    override fun onResult(result: Void?) {}
-                    override fun onError(error: android.credentials.ClearCredentialStateException) {}
-                })
+            val cm = ctx.getSystemService("credential")
+            if (cm != null) {
+                val req = Class.forName("android.credentials.ClearCredentialStateRequest")
+                    .getDeclaredConstructor().newInstance()
+                val receiver = java.lang.reflect.Proxy.newProxyInstance(
+                    ctx.classLoader,
+                    arrayOf(Class.forName("android.os.OutcomeReceiver"))) { _, _, _ -> null }
+                cm.javaClass.getMethod("clearCredentialState",
+                    req.javaClass, android.os.CancellationSignal::class.java,
+                    java.util.concurrent.Executor::class.java,
+                    Class.forName("android.os.OutcomeReceiver"))
+                    .invoke(cm, req, null,
+                        java.util.concurrent.Executor { it.run() }, receiver)
+            }
         } catch (e: Exception) { /* older Android: skip */ }
         Store.get(ctx, Store.K_ACCESS)?.let { token ->
             try {
