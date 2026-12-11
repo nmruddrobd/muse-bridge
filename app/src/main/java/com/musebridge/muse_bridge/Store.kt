@@ -81,7 +81,8 @@ object Store {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(name).apply()
     }
 
-    fun isSignedIn(ctx: Context): Boolean = get(ctx, K_REFRESH) != null
+    fun isSignedIn(ctx: Context): Boolean =
+        get(ctx, K_REFRESH) != null || get(ctx, K_ACCESS) != null
     fun isSetUp(ctx: Context): Boolean =
         get(ctx, K_SHEET_ID) != null && get(ctx, K_SCRIPT_URL) != null
 }
