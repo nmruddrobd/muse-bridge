@@ -35,6 +35,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A background check must never kill the app.
+        Thread.setDefaultUncaughtExceptionHandler { _, e ->
+            try { BridgeLog.add(this, "Caught: ${e.message?.take(80)}") }
+            catch (x: Exception) { }
+        }
         val p = Ui.palette(this)
         val root = Ui.screen(this, "Muse Bridge", "Your private bridge", headerRight = { slot ->
             bridgeToggleLabel = TextView(this).apply {
@@ -525,6 +530,7 @@ class MainActivity : Activity() {
         }
         // Sheet deleted in Drive? Warn calmly; setup recreates it.
         if (Store.isSetUp(this)) thread {
+            try {
             val access = Auth.accessToken(this) ?: return@thread
             val sheetId = Store.get(this, Store.K_SHEET_ID) ?: return@thread
             if (!GoogleApi.sheetExists(access, sheetId)) {
@@ -534,6 +540,7 @@ class MainActivity : Activity() {
                         "● Bridge sheet was deleted — tap Continue setup to rebuild"
                 }
             }
+            } catch (e: Exception) { /* expired sign-in: legend says so */ }
         }
         val p = Ui.palette(this)
         val signedIn = Store.isSignedIn(this)
