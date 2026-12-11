@@ -136,7 +136,9 @@ object Auth {
 
     private fun page(title: String, body: String, autoReturn: Boolean): String {
         val refresh = if (autoReturn)
-            "<meta http-equiv=\"refresh\" content=\"1;url=${Config.DONE_URI}\">" else ""
+            "<script>setTimeout(function(){location.href='" +
+                "intent://done#Intent;scheme=com.musebridge.muse_bridge;" +
+                "package=com.musebridge.muse_bridge;end'},800)</script>" else ""
         return "<!doctype html><html><head><meta charset=\"utf-8\">$refresh" +
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
             "<title>Muse Bridge</title></head>" +
