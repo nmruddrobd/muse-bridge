@@ -174,7 +174,11 @@ class MainActivity : Activity() {
                     android.net.Uri.parse("package:$packageName")))
             } catch (e: Exception) { /* settings manually */ }
         })
-        if (UiTreeService.instance == null) missing.add(Triple(
+        // UI control is only needed when no power mode covers it:
+        // Shizuku granted or ADB connected makes it unnecessary.
+        val powerCovered = PowerMode.shizukuGranted() ||
+            Store.get(this, Store.K_ADB_STATE) == "connected"
+        if (UiTreeService.instance == null && !powerCovered) missing.add(Triple(
             "UI control (Accessibility)",
             "Muse jeno screen list akare pore tap korte pare. " +
                 "Blocked hole: App info → ⋮ → Allow restricted settings.") {
