@@ -190,6 +190,13 @@ class BridgeService : Service() {
     }
 
     private fun handleUiCommand(cmd: String): String {
+        val tool = cmd.substringBefore(" ")
+        val gated = mapOf("tap_node" to "tool_tap", "tap_text" to "tool_tap",
+            "long_press_node" to "tool_tap", "set_text" to "tool_type",
+            "gesture_swipe" to "tool_tap")
+        val key = gated[tool]
+        if (key != null && Store.get(this, key) == "0")
+            return "ERROR $tool tool is OFF — enable it in Settings → Control"
         val svc = UiTreeService.instance
         val parts = cmd.split(" ", limit = 4)
         return when (parts[0]) {
@@ -200,9 +207,24 @@ class BridgeService : Service() {
                     "\"screenshot\":${svc != null},\"shizuku\":\"$shizuku\"," +
                     "\"adb\":\"guided\",\"shell\":$shell}"
             }
-            "shell" -> if (PowerMode.shizukuGranted())
-                PowerMode.shizukuShell(this, cmd.removePrefix("shell ").trim())
-                else AdbClient.shell(this, cmd.removePrefix("shell ").trim())
+            "shell" -> {
+                val command = cmd.removePrefix("shell ").trim()
+                val blocked = listOf("rm -rf /", "mkfs", "dd if=",
+                    ":(){", "reboot", "shutdown", "pm clear",
+                    "settings put secure", "locksettings")
+                when {
+                    Store.get(this, "tool_shell") != "1" ->
+                        "ERROR shell tool is OFF — enable it in " +
+                            "Settings → Control"
+                    blocked.any { command.contains(it, true) } -> {
+                        BridgeLog.add(this, "Shell blocked: ${command.take(60)}")
+                        "ERROR blocked command"
+                    }
+                    PowerMode.shizukuGranted() ->
+                        PowerMode.shizukuShell(this, command)
+                    else -> AdbClient.shell(this, command)
+                }
+            }
             "adb_pair" -> {
                 val p2 = parts.getOrNull(1)?.split(",")
                 AdbClient.pair(this, p2?.getOrNull(0)?.toIntOrNull() ?: 0,
