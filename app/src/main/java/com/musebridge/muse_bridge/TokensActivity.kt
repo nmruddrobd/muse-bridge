@@ -23,7 +23,7 @@ class TokensActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = Ui.screen(this, "Keys", "Tokens")
+        val root = Ui.screen(this, "Connect", "Connect Muse")
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(body)
         Ui.animateIn(root)
@@ -89,8 +89,11 @@ class TokensActivity : Activity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     body.removeAllViews()
+                    showPair()
                     val card = Ui.card(body)
-                    Ui.text(card, "Could not load tokens: ${e.message}", 14.5f, p.error)
+                    Ui.text(card, "Could not load the token list: " +
+                        "${e.message}\nYour pair above still works — " +
+                        "copy the message and send it to Muse.", 14.5f, p.error)
                 }
             }
         }
