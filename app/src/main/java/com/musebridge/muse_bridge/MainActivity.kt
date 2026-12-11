@@ -413,9 +413,16 @@ class MainActivity : Activity() {
         fun next(i: Int) {
             if (i >= missing.size) return
             val (title, why, open) = missing[i]
-            Ui.dialog(this, title, why, "Open settings", {
-                open()
-            }, "Later", { next(i + 1) })
+            // First two are mandatory gates: no Later, the bridge
+            // cannot stay alive without them.
+            val mandatory = i < 2
+            Ui.dialog(this, title,
+                why + if (mandatory) "\n\nThis one is required — " +
+                    "without it the bridge stops later and you get stuck."
+                else "",
+                "Open settings", { open() },
+                if (mandatory) "I understand" else "Later",
+                { next(i + 1) })
         }
         next(0)
     }
