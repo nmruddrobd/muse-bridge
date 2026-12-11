@@ -32,6 +32,67 @@ object Auth {
     }
 
     /** Opens the browser at Google's consent screen. */
+    const val REQ_AUTH = 4242
+
+    private fun authRequest(): AuthorizationRequest =
+        AuthorizationRequest.builder()
+            .setRequestedScopes(Config.SCOPES.map { Scope(it) })
+            .build()
+
+    /** Native sign-in: account picker + consent in a system sheet.
+     *  No browser, no 127.0.0.1 page ever reaches the screen. */
+    fun startSignInNative(activity: android.app.Activity) {
+        Identity.getAuthorizationClient(activity)
+            .authorize(authRequest())
+            .addOnSuccessListener { result ->
+                if (result.hasResolution()) {
+                    activity.startIntentSenderForResult(
+                        result.pendingIntent!!.intentSender, REQ_AUTH,
+                        null, 0, 0, 0)
+                } else {
+                    saveResult(activity, result)
+                    activity.recreate()
+                }
+            }
+            .addOnFailureListener { e ->
+                Store.put(activity, Store.K_AUTH_ERROR,
+                    "Sign-in failed: ${e.message}")
+                android.widget.Toast.makeText(activity,
+                    "Sign-in failed: ${e.message}",
+                    android.widget.Toast.LENGTH_LONG).show()
+            }
+    }
+
+    fun handleAuthResult(activity: android.app.Activity, data: Intent?) {
+        try {
+            val result = Identity.getAuthorizationClient(activity)
+                .getAuthorizationResultFromIntent(data)
+            saveResult(activity, result)
+        } catch (e: Exception) {
+            Store.put(activity, Store.K_AUTH_ERROR,
+                "Sign-in cancelled or failed (${e.message})")
+        }
+    }
+
+    private fun saveResult(ctx: Context, result: AuthorizationResult) {
+        val token = result.accessToken ?: return
+        saveAccess(ctx, token, 3300)
+        Store.remove(ctx, Store.K_OAUTH_STATE)
+        Store.remove(ctx, Store.K_AUTH_ERROR)
+        thread { fetchEmail(ctx, token) }
+    }
+
+    /** Silent token refresh through Play services (background thread). */
+    private fun silentToken(ctx: Context): String? {
+        return try {
+            val result = Tasks.await(
+                Identity.getAuthorizationClient(ctx).authorize(authRequest()),
+                20, TimeUnit.SECONDS)
+            if (result.hasResolution()) null
+            else result.accessToken?.also { saveAccess(ctx, it, 3300) }
+        } catch (e: Exception) { null }
+    }
+
     fun startSignIn(ctx: Context) {
         val appCtx = ctx.applicationContext
         val verifier = randomToken(48)
@@ -215,7 +276,7 @@ object Auth {
         val exp = Store.get(ctx, Store.K_ACCESS_EXP)?.toLongOrNull() ?: 0
         val current = Store.get(ctx, Store.K_ACCESS)
         if (current != null && System.currentTimeMillis() / 1000 < exp) return current
-        val refresh = Store.get(ctx, Store.K_REFRESH) ?: return null
+        val refresh = Store.get(ctx, Store.K_REFRESH) ?: return silentToken(ctx)
         val json = postForm("https://oauth2.googleapis.com/token", mapOf(
             "client_id" to Config.CLIENT_ID,
             "client_secret" to Config.CLIENT_SECRET,

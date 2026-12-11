@@ -86,7 +86,7 @@ class MainActivity : Activity() {
                         requestPermissions(
                             arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
                     }
-                    Auth.startSignIn(this)
+                    Auth.startSignInNative(this)
                 }
                 !Store.isSetUp(this) ->
                     startActivity(Intent(this, SetupActivity::class.java))
@@ -101,7 +101,7 @@ class MainActivity : Activity() {
             setupFastLane()
         }
         reauthBtn = Ui.ghostButton(root, "Re-authorize (new permissions)") {
-            Auth.startSignIn(this)
+            Auth.startSignInNative(this)
         }
         signOutBtn = Ui.ghostButton(root, "Sign out") { confirmSignOut() }
 
@@ -120,6 +120,16 @@ class MainActivity : Activity() {
         }
 
         Ui.animateIn(root)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == Auth.REQ_AUTH) {
+            Auth.handleAuthResult(this, data)
+            if (!Store.isSetUp(this) && Store.isSignedIn(this)) {
+                startActivity(Intent(this, SetupActivity::class.java))
+            }
+        }
     }
 
     override fun onResume() {

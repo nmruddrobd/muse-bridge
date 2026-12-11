@@ -11,8 +11,8 @@ android {
         applicationId = "com.musebridge.muse_bridge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
-        versionName = "0.6.5"
+        versionCode = 33
+        versionName = "0.7.0"
     }
 
     // ONE signature for every build, always (owner's rule, 2026-12-10):
@@ -57,7 +57,8 @@ android {
 }
 
 dependencies {
-    // Deliberately no AndroidX / no third-party libraries yet:
-    // the framework already in the phone does the work, and the APK
-    // stays small. Libraries are added only when a step truly needs one.
+    // Google Play services AuthorizationClient: native account picker
+    // + consent inside the app. No browser, no loopback server page
+    // on the user's screen (owner's demand, 2026-12-11).
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
 }
