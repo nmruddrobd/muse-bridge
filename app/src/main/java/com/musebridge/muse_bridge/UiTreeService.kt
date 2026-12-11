@@ -77,6 +77,15 @@ class UiTreeService : AccessibilityService() {
             for (i in 0 until n.childCount) walk(n.getChild(i))
         }
         walk(root)
+        // All windows: dialogs, popups, keyboards live in other
+        // windows — walk them too so nothing hides.
+        try {
+            for (w in windows) {
+                val wr = w.root ?: continue
+                if (wr == root) continue
+                walk(wr)
+            }
+        } catch (e: Exception) { /* active window only */ }
         // Cap 120, clickable first if over.
         val nodes = if (out.size > 120)
             (out.filter { it.flags.contains("tap") } + out.filter { !it.flags.contains("tap") })
