@@ -130,7 +130,11 @@ class MainActivity : Activity() {
         val shizukuOk = PowerMode.shizukuGranted()
         val adbOk = Store.get(this, Store.K_ADB_STATE) == "connected"
         mapView.states = mapOf(
-            BridgeMapView.Node.PHONE to if (sshAwake == true) D else M,
+            BridgeMapView.Node.PHONE to when {
+                sshAwake == true -> D
+                Store.isSetUp(this) -> BridgeMapView.State.BROKEN
+                else -> M
+            },
             BridgeMapView.Node.BRIDGE to when {
                 !Store.isSetUp(this) -> M
                 sheetOk == false || tokenOk == false ->
@@ -224,10 +228,33 @@ class MainActivity : Activity() {
         val done = mapView.states[node] == BridgeMapView.State.DONE
         when (node) {
             BridgeMapView.Node.PHONE -> if (done)
-                Ui.dialog(this, "Phone — SSH awake ✓",
+                Ui.dialog(this, "Termux — SSH awake ✓",
                     "Termux sshd is running. Muse can run commands " +
                     "on this phone.", "OK", {})
-            else startActivity(Intent(this, GuideActivity::class.java))
+            else Ui.dialog(this, "Termux SSH is off",
+                "SSH stopped, so Muse cannot work on this phone. " +
+                "Fix it in 3 steps:\n\n" +
+                "1. Tap Copy command below\n" +
+                "2. Open Termux, paste, press Enter\n" +
+                "3. Come back — this box turns green by itself\n\n" +
+                "Command: pkg install openssh -y; sshd",
+                "Copy command", {
+                    val cm = getSystemService(
+                        android.content.ClipboardManager::class.java)
+                    cm.setPrimaryClip(android.content.ClipData
+                        .newPlainText("sshd", "pkg install openssh -y; sshd"))
+                    android.widget.Toast.makeText(this,
+                        "Copied — paste it in Termux",
+                        android.widget.Toast.LENGTH_LONG).show()
+                    try {
+                        startActivity(packageManager
+                            .getLaunchIntentForPackage("ai.antigem")
+                            ?: packageManager
+                                .getLaunchIntentForPackage("com.termux"))
+                    } catch (e: Exception) { }
+                }, "Open guide", {
+                    startActivity(Intent(this, GuideActivity::class.java))
+                })
             BridgeMapView.Node.BRIDGE -> if (done)
                 Ui.dialog(this, "Google bridge live ✓",
                     "Sheet + Script live in your account. " +

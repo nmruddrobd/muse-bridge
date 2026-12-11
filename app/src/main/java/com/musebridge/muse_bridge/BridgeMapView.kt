@@ -167,6 +167,20 @@ class BridgeMapView(ctx: Context) : View(ctx) {
             paint.style = Paint.Style.FILL
             canvas.drawCircle(x, y + r * 0.55f, Ui.dp(context, 4).toFloat(), paint)
             label(x, y + r + Ui.dp(context, 18), label)
+            if (states[node] == State.BROKEN) {
+                val wave = (kotlin.math.sin(
+                    System.currentTimeMillis() / 280.0) * 0.5 + 0.5).toFloat()
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = Ui.dp(context, 3).toFloat()
+                paint.color = 0xFFF87171.toInt()
+                paint.alpha = (90 + wave * 165).toInt()
+                val wr = r + Ui.dp(context, 6) + wave * Ui.dp(context, 10)
+                canvas.drawRoundRect(RectF(x - wr, y - wr, x + wr, y + wr),
+                    Ui.dp(context, 18).toFloat(),
+                    Ui.dp(context, 18).toFloat(), paint)
+                paint.alpha = 255
+                label(x, y - r - Ui.dp(context, 14), "👆 Tap here")
+            }
             if (scale > 1.6f) notes[node]?.let {
                 label(x, y + r + Ui.dp(context, 36), it)
             }
