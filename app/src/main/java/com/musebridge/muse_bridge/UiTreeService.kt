@@ -52,6 +52,12 @@ class UiTreeService : AccessibilityService() {
             var text = (n.text?.toString() ?: n.contentDescription?.toString() ?: "")
                 .replace("\n", " ").trim()
             if (n.isPassword && text.isNotEmpty()) text = "•••"
+            // Privacy masking: emails, long numbers, OTP-like codes.
+            text = text.replace(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+"),
+                "•••@•••")
+            text = text.replace(Regex("\\b\\d{6,}\\b"), "•••")
+            text = text.replace(Regex("\\b\\d{4}[ -]\\d{4}[ -]\\d{4}.*"),
+                "••• card")
             if (text.length > 80) text = text.substring(0, 80)
             val clickable = n.isClickable || n.isLongClickable
             if (visible && (text.isNotEmpty() || clickable || n.isEditable || n.isScrollable)) {
