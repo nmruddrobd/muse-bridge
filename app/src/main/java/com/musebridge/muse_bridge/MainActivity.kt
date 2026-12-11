@@ -171,6 +171,8 @@ class MainActivity : Activity() {
                 "● Sign-in expired — open the menu and tap Re-authorize"
             laneOk == false ->
                 "● Fast lane blocked — tap the Fast lane box"
+            Store.isSetUp(this) && Store.get(this, Store.K_FB_URL) == null ->
+                "● Fast lane pending — open the menu, tap Set up fast lane"
             callerAlive != true && Store.isSetUp(this) ->
                 "● Muse is sleeping — send the pair from Connect Muse"
             sshAwake != true && Store.isSetUp(this) ->

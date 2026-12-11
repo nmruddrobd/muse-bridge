@@ -284,7 +284,19 @@ class SetupActivity : Activity() {
         val p = Ui.palette(this)
         val card = Ui.card(body)
         Ui.label(card, "Setup stopped")
-        Ui.text(card, message, 14.5f, p.error)
+        val scopeMissing = message.contains("insufficient", true) ||
+            message.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", true)
+        if (scopeMissing) {
+            Ui.text(card, "Some Google permissions were not ticked. " +
+                "Sign in again and tick Select all on the consent " +
+                "screen — the bridge needs every box.", 14.5f, p.error)
+            Ui.primaryButton(card, "Sign in again") {
+                Auth.signOut(this)
+                finish()
+            }
+        } else {
+            Ui.text(card, message, 14.5f, p.error)
+        }
         if (needsToggle) {
             Ui.text(card, "One switch is needed in your Google account: " +
                 "“Google Apps Script API” must be ON. The link opens in " +
