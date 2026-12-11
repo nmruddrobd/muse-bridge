@@ -156,8 +156,14 @@ class MainActivity : Activity() {
         mapView.fastLane = Store.get(this, Store.K_FB_URL) != null
         mapView.invalidate()
         val missing = mapView.states.values.count { it == M || it == BridgeMapView.State.BROKEN }
+        // Sign-in expiry must be visible, never silent green.
+        val exp = Store.get(this, Store.K_ACCESS_EXP)?.toLongOrNull() ?: 0
+        val signInExpired = Store.isSignedIn(this) &&
+            System.currentTimeMillis() / 1000 >= exp
         legendLine.text = when {
             !Store.isSignedIn(this) -> "Sign in and the map goes live"
+            signInExpired ->
+                "● Sign-in expired — open the menu and tap Re-authorize"
             callerAlive != true && Store.isSetUp(this) ->
                 "● Muse is sleeping — send the pair from Connect Muse"
             sshAwake != true && Store.isSetUp(this) ->
