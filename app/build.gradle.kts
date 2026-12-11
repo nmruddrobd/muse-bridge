@@ -13,6 +13,7 @@ android {
         targetSdk = 35
         versionCode = 39
         versionName = "0.8.1"
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     // ONE signature for every build, always (owner's rule, 2026-12-10):
@@ -66,4 +67,7 @@ dependencies {
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    // Own ADB client (wireless debugging pairing), Apache-2.0 option.
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
 }
