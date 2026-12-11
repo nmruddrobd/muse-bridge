@@ -53,8 +53,13 @@ class TokensActivity : Activity() {
         Ui.text(pair, "Muse token", 13f, p.text, bold = true)
         Ui.text(pair, token, 13f)
         Ui.ghostButton(pair, "Copy token") { copyText("Muse token", token) }
-        Ui.primaryButton(pair, "Copy both (URL + token)") {
-            copyText("Muse Bridge pair", "URL: $url\nToken: $token")
+        Ui.text(pair, "Connect Muse in 3 steps: ① Copy the message " +
+            "below  ② Paste it in your Muse  ③ Muse connects " +
+            "by itself.", 14f, p.text)
+        Ui.primaryButton(pair, "Copy message for Muse") {
+            copyText("Muse Bridge pair",
+                "Here is my Muse Bridge pair — connect to my phone:\n" +
+                "URL: $url\nToken: $token")
         }
     }
 

@@ -261,7 +261,7 @@ class MainActivity : Activity() {
             }
         }
         item("Home", R.drawable.ic_home, selected = true) { }
-        item("Tokens", R.drawable.ic_key) {
+        item("Connect Muse", R.drawable.ic_key) {
             startActivity(Intent(this, TokensActivity::class.java)) }
         item("Usage", R.drawable.ic_chart) {
             startActivity(Intent(this, UsageActivity::class.java)) }
@@ -453,6 +453,13 @@ class MainActivity : Activity() {
             runOnUiThread {
                 callerAlive = alive
                 refreshMap()
+                if (alive && Store.get(this, "celebrated") == null) {
+                    Store.put(this, "celebrated", "1")
+                    Ui.dialog(this, "🎉 Muse is connected!",
+                        "Muse answered the bridge. From now on it can " +
+                        "reach this phone whenever you ask — watch the " +
+                        "map stay green.", "Great", {})
+                }
             }
         }
     }

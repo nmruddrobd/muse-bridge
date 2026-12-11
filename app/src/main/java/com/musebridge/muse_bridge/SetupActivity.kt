@@ -293,8 +293,11 @@ class SetupActivity : Activity() {
         Ui.label(card, "Muse token")
         Ui.text(card, token, 13f, p.text)
         Ui.ghostButton(card, "Copy token") { copy("Muse token", token) }
-        Ui.primaryButton(card, "Copy both (URL + token)") {
-            copy("Muse Bridge pair", "URL: $url\nToken: $token")
+        Ui.text(card, "Connect Muse in 3 steps: ① Copy the message " +
+            "below  ② Paste it in your Muse  ③ Muse connects " +
+            "by itself.", 14f, p.text)
+        Ui.primaryButton(card, "Copy message for Muse") {
+            copy("Muse Bridge pair", "Here is my Muse Bridge pair — connect to my phone:\nURL: $url\nToken: $token")
         }
         if (Store.get(this, Store.K_FB_URL) == null) {
             Ui.text(card, "Fast lane pending — accept the Firebase terms, then " +
@@ -336,8 +339,11 @@ class SetupActivity : Activity() {
         Ui.label(pair, "Muse token")
         Ui.text(pair, token, 13f, p.text)
         Ui.ghostButton(pair, "Copy token") { copy("Muse token", token) }
-        Ui.primaryButton(pair, "Copy both (URL + token)") {
-            copy("Muse Bridge pair", "URL: $url\nToken: $token")
+        Ui.text(pair, "Connect Muse in 3 steps: ① Copy the message " +
+            "below  ② Paste it in your Muse  ③ Muse connects " +
+            "by itself.", 14f, p.text)
+        Ui.primaryButton(pair, "Copy message for Muse") {
+            copy("Muse Bridge pair", "Here is my Muse Bridge pair — connect to my phone:\nURL: $url\nToken: $token")
         }
 
         if (Store.get(this, Store.K_FB_URL) == null) {

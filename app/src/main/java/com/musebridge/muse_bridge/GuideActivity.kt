@@ -26,19 +26,25 @@ class GuideActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val p = Ui.palette(this)
-        val root = Ui.screen(this, "Guide", "Termux SSH guide")
+        val root = Ui.screen(this, "Guide", "How it works")
+        val story = Ui.card(root)
+        Ui.label(story, "The story in 10 seconds")
+        Ui.text(story, "📱 Your phone  →  ☁️ your Google bridge  →  🤖 Muse", 16f, p.text, bold = true)
+        Ui.text(story, "Termux is a small computer inside your phone. " +
+            "Muse works there — so we wake it up once, give Muse " +
+            "its key, and after that everything is automatic.")
+        Ui.text(story, "Green tick = done. The app checks by itself.", 13.5f, p.success)
 
         val steps = listOf(
-            Step("Install Termux",
+            Step(termuxTitle(),
                 "Install Termux from a trusted source (F-Droid or the official GitHub releases)."),
             Step("Install OpenSSH",
                 "In Termux, install the SSH server package:", "pkg install openssh"),
-            Step("Add the public key",
-                "The caller gives you their public key (Muse will hand you " +
-                    "its own). Paste it in Tokens → Add a caller's public key; " +
-                    "the app prepares a Termux command that installs it into " +
-                    "~/.ssh/authorized_keys. Only holders of the matching " +
-                    "private key can ever log in."),
+            Step("Give Muse its key",
+                "Muse gives you a public key. Paste it in " +
+                    "Connect Muse → Add a caller's public key; the app " +
+                    "prepares one Termux command — copy it, paste in " +
+                    "Termux, press Enter. Only Muse can log in after that."),
             Step("Start the SSH server",
                 "Start sshd. It listens on port 8022:", "sshd"),
         )
@@ -60,6 +66,16 @@ class GuideActivity : Activity() {
 
         Ui.animateIn(root)
         runTest()
+    }
+
+    private fun termuxTitle(): String {
+        val installed = try {
+            packageManager.getPackageInfo("com.termux", 0); true
+        } catch (e: Exception) {
+            try { packageManager.getPackageInfo("ai.antigem", 0); true }
+            catch (e2: Exception) { false }
+        }
+        return if (installed) "Termux ✓ installed" else "Install Termux"
     }
 
     private fun numberBadge(n: Int): TextView {
