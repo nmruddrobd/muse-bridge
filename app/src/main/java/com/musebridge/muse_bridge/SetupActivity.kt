@@ -274,6 +274,17 @@ class SetupActivity : Activity() {
         val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
 
+        val summary = Ui.card(body)
+        Ui.label(summary, "Setup steps — 7 auto · 1 manual")
+        val fbDone = Store.get(this, Store.K_FB_URL) != null
+        for ((i, pairLabel) in stepLabels.withIndex()) {
+            val (label, how) = pairLabel
+            val done = i < 7 || fbDone
+            Ui.text(summary,
+                (if (done) "●  " else "○  ") + label + "  [$how]" +
+                    (if (!done) " — baki, niche theke retry koro" else ""),
+                14.5f, if (done) p.success else p.accent)
+        }
         val card = Ui.card(body)
         card.addView(BridgeArtView(this), LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 110)))
