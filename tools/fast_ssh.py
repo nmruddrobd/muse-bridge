@@ -34,7 +34,7 @@ class FastSocket:
     def __init__(self, base):
         self.base = base; self.seq = 0; self.pseq = 0
         self.buf = bytearray(); self.lock = threading.Lock()
-        self.alive = True; self.timeout = None
+        self.alive = True; self.timeout = None; self._closed = False
         threading.Thread(target=self._poll, daemon=True).start()
     def _poll(self):
         while self.alive:
@@ -64,7 +64,7 @@ class FastSocket:
         raise socket.timeout("fast lane recv timeout")
     def settimeout(self, t): self.timeout = t
     def close(self):
-        self.alive = False
+        self.alive = False; self._closed = True
         try: http("PUT", f"{self.base}/c/closed.json", "1")
         except Exception: pass
 

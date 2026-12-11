@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     private lateinit var legendLine: TextView
     private var sshAwake: Boolean? = null
     private var callerAlive: Boolean? = null
+    private var laneOk: Boolean? = null
     private var permPopupShown = false
     private lateinit var primaryBtn: Button
     private lateinit var pasteBtn: Button
@@ -130,8 +131,12 @@ class MainActivity : Activity() {
                 callerAlive == true -> D
                 else -> BridgeMapView.State.SLEEPING
             },
-            BridgeMapView.Node.FASTLANE to
-                if (Store.get(this, Store.K_FB_URL) != null) D else O,
+            BridgeMapView.Node.FASTLANE to when {
+                Store.get(this, Store.K_FB_URL) == null -> O
+                laneOk == true -> D
+                laneOk == false -> BridgeMapView.State.BROKEN
+                else -> M
+            },
             BridgeMapView.Node.NOTIF to if (notifOn) D else M,
             BridgeMapView.Node.BATTERY to if (batteryOk) D else M,
             BridgeMapView.Node.AUTOSTART to
@@ -164,6 +169,8 @@ class MainActivity : Activity() {
             !Store.isSignedIn(this) -> "Sign in and the map goes live"
             signInExpired ->
                 "● Sign-in expired — open the menu and tap Re-authorize"
+            laneOk == false ->
+                "● Fast lane blocked — tap the Fast lane box"
             callerAlive != true && Store.isSetUp(this) ->
                 "● Muse is sleeping — send the pair from Connect Muse"
             sshAwake != true && Store.isSetUp(this) ->
@@ -513,6 +520,24 @@ class MainActivity : Activity() {
                 sshAwake = banner != null
                 refreshMap()
             }
+        }
+        thread {
+            // Fast lane truth: write+read own lane, never trust config.
+            val fb = Store.get(this, Store.K_FB_URL)
+            val tok = Store.get(this, Store.K_MUSE_TOKEN)
+            laneOk = if (fb != null && tok != null) try {
+                val lane = GoogleApi.sha256Hex(tok)
+                val u = java.net.URL("$fb/s/$lane/selftest.json")
+                val c = u.openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "PUT"; c.doOutput = true
+                c.outputStream.use { it.write("\"ok\"".toByteArray()) }
+                val ok = c.responseCode in 200..299
+                val d = java.net.URL("$fb/s/$lane/selftest.json")
+                    .openConnection() as java.net.HttpURLConnection
+                d.requestMethod = "DELETE"; d.responseCode
+                ok
+            } catch (e: Exception) { false } else null
+            runOnUiThread { refreshMap() }
         }
         thread {
             val url = Store.get(this, Store.K_SCRIPT_URL)
