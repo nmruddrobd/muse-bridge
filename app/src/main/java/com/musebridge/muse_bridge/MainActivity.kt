@@ -158,6 +158,8 @@ class MainActivity : Activity() {
         val missing = mapView.states.values.count { it == M || it == BridgeMapView.State.BROKEN }
         legendLine.text = when {
             !Store.isSignedIn(this) -> "Sign in and the map goes live"
+            callerAlive != true && Store.isSetUp(this) ->
+                "● Muse is sleeping — send the pair from Connect Muse"
             sshAwake != true && Store.isSetUp(this) ->
                 "● Muse is ready — now wake up Termux (tap the Termux box)"
             missing == 0 -> "● All ready — tap a yellow node to open its setting"
