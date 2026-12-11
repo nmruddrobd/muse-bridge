@@ -136,8 +136,7 @@ class UiTreeService : AccessibilityService() {
             ?: return "ERROR not found: $query"
         if (guarded(best.text)) {
             BridgeLog.add(this, "Approval guard blocked tap_text: ${best.text}")
-            return "NEEDS_APPROVAL ${best.text} — ask the user, then " +
-                "approve_tap ${best.text}"
+            return requestApproval(best.text)
         }
         var target: AccessibilityNodeInfo? = best.info
         while (target != null && !target.isClickable) target = target.parent
@@ -157,6 +156,28 @@ class UiTreeService : AccessibilityService() {
         "pay", "send", "delete", "install", "buy", "confirm payment",
         "পাঠাও", "মুছ", "ডিলিট", "ইনস্টল", "কিন", "পেমেন্ট")
     @Volatile var guardApprovedFor: String = ""
+    @Volatile var guardCode: String = ""
+
+    /** Number-match: a 2-digit code is shown to the USER in a
+     *  notification; the caller must ask the user for it. The model
+     *  cannot approve itself — it never sees the code. */
+    fun requestApproval(text: String): String {
+        guardCode = (10..99).random().toString()
+        StepNotify.show(this, "Approve this tap?",
+            "\"$text\" — tell Muse this code: $guardCode")
+        BridgeLog.add(this, "Approval code shown for: $text")
+        return "NEEDS_APPROVAL $text — ask the user for the " +
+            "2-digit code in the notification, then " +
+            "approve_tap <code> $text"
+    }
+
+    fun approveWithCode(code: String, text: String): Boolean {
+        if (code != guardCode || guardCode.isEmpty()) return false
+        guardCode = ""
+        guardApprovedFor = text
+        StepNotify.clear(this)
+        return true
+    }
 
     private fun guarded(text: String): Boolean {
         val t = text.lowercase()
@@ -169,8 +190,7 @@ class UiTreeService : AccessibilityService() {
         val nd = node(index, snapshotId) ?: return "ERROR stale snapshot or bad index"
         if (guarded(nd.text)) {
             BridgeLog.add(this, "Approval guard blocked tap: ${nd.text}")
-            return "NEEDS_APPROVAL ${nd.text} — ask the user, then " +
-                "approve_tap ${nd.text}"
+            return requestApproval(nd.text)
         }
         val action = if (longPress) AccessibilityNodeInfo.ACTION_LONG_CLICK
                      else AccessibilityNodeInfo.ACTION_CLICK

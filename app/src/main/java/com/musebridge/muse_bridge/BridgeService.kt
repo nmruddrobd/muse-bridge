@@ -246,8 +246,12 @@ class BridgeService : Service() {
             "adb_connect" -> AdbClient.connect(this,
                 parts.getOrNull(1)?.toIntOrNull() ?: 0)
             "approve_tap" -> {
-                svc?.guardApprovedFor = cmd.removePrefix("approve_tap ").trim()
-                "OK approved next tap"
+                val rest = cmd.removePrefix("approve_tap ").trim()
+                val code = rest.substringBefore(" ")
+                val label = rest.substringAfter(" ", "")
+                if (svc?.approveWithCode(code, label) == true)
+                    "OK approved next tap"
+                else "ERROR wrong code — ask the user again"
             }
             "batch" -> {
                 // batch tap_text Settings ;; wait 800 ;; assert_text Wi-Fi
