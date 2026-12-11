@@ -130,9 +130,9 @@ class MainActivity : Activity() {
         mapView.invalidate()
         val missing = mapView.states.values.count { it == M }
         legendLine.text = when {
-            !Store.isSignedIn(this) -> "Sign in korlei map live hoye jabe"
-            missing == 0 -> "● Sob ready — holud node e tap korle setting e niye jabe"
-            else -> "● $missing ta kaj baki — holud node e tap koro"
+            !Store.isSignedIn(this) -> "Sign in and the map goes live"
+            missing == 0 -> "● All ready — tap a yellow node to open its setting"
+            else -> "● $missing step(s) left — tap a yellow node"
         }
     }
 
@@ -141,12 +141,12 @@ class MainActivity : Activity() {
         when (node) {
             BridgeMapView.Node.PHONE -> if (done)
                 Ui.dialog(this, "Phone — SSH awake ✓",
-                    "Termux sshd cholche. Muse ei phone-e command " +
-                    "chalate parbe.", "OK", {})
+                    "Termux sshd is running. Muse can run commands " +
+                    "on this phone.", "OK", {})
             else startActivity(Intent(this, GuideActivity::class.java))
             BridgeMapView.Node.BRIDGE -> if (done)
                 Ui.dialog(this, "Google bridge live ✓",
-                    "Sheet + Script tomar account-e ache. " +
+                    "Sheet + Script live in your account. " +
                     (Store.get(this, Store.K_EMAIL) ?: ""), "OK", {})
             else if (Store.isSignedIn(this))
                 startActivity(Intent(this, SetupActivity::class.java))
@@ -157,17 +157,17 @@ class MainActivity : Activity() {
             else Auth.startSignInNative(this)
             BridgeMapView.Node.FASTLANE -> if (done)
                 Ui.dialog(this, "Fast lane ready ✓",
-                    "Tomar nijer Firebase diye data jay — druto.", "OK", {})
+                    "Data travels through your own Firebase — fast.", "OK", {})
             else setupFastLane()
             BridgeMapView.Node.NOTIF -> if (done)
                 Ui.dialog(this, "Notifications on ✓",
-                    "Bridge-er ON/OFF ar state notification-e thake.", "OK", {})
+                    "Bridge ON/OFF and live state live in the notification.", "OK", {})
             else if (android.os.Build.VERSION.SDK_INT >= 33)
                 requestPermissions(arrayOf(
                     android.Manifest.permission.POST_NOTIFICATIONS), 11)
             BridgeMapView.Node.BATTERY -> if (done)
                 Ui.dialog(this, "Battery: No restrictions ✓",
-                    "MIUI bridge-ke ghum parabe na.", "OK", {})
+                    "MIUI will not put the bridge to sleep.", "OK", {})
             else try {
                 startActivity(Intent(
                     android.provider.Settings
@@ -178,7 +178,7 @@ class MainActivity : Activity() {
                 startActivity(Intent(this, WizardActivity::class.java))
             BridgeMapView.Node.UICONTROL -> if (done)
                 Ui.dialog(this, "UI control ready ✓",
-                    "Muse screen list akare pore tap korte pare.", "OK", {})
+                    "Muse can read the screen as a list and tap.", "OK", {})
             else try {
                 startActivity(Intent(
                     android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -260,7 +260,7 @@ class MainActivity : Activity() {
         Ui.label(side, "Status")
         val fb = Store.get(this, Store.K_FB_URL) != null
         Ui.text(side, (if (Store.isSetUp(this)) "● Bridge live" else "○ Bridge not set up") +
-            (if (fb) " · Fast lane ready" else " · Fast lane baki"), 14.5f,
+            (if (fb) " · Fast lane ready" else " · Fast lane pending"), 14.5f,
             if (Store.isSetUp(this)) p.success else p.textDim)
         Ui.text(side, (if (UiTreeService.instance != null) "●" else "○") +
             " UI control   " +

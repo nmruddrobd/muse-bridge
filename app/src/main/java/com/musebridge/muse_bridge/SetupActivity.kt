@@ -201,7 +201,7 @@ class SetupActivity : Activity() {
         card.addView(guide, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT))
-        Ui.text(card, "Editor khulle upore ▶ Run button-e click koro, " +
+        Ui.text(card, "When the editor opens, click the ▶ Run button at the top, " +
             "tarpor Review permissions → account beche Allow dao. " +
             "Fire eshe Test ping again chap dao.", 14.5f, p.text, bold = true)
         Ui.primaryButton(card, "Approve bridge in browser") {
@@ -297,8 +297,8 @@ class SetupActivity : Activity() {
             copy("Muse Bridge pair", "URL: $url\nToken: $token")
         }
         if (Store.get(this, Store.K_FB_URL) == null) {
-            Ui.text(card, "Fast lane baki — Firebase terms accept kore " +
-                "Tokens/Home theke retry koro.", 14f, p.accent)
+            Ui.text(card, "Fast lane pending — accept the Firebase terms, then " +
+                "retry from Home.", 14f, p.accent)
         }
         Ui.ghostButton(body, "Back to home") { finish() }
     }
@@ -317,7 +317,7 @@ class SetupActivity : Activity() {
             val done = i < 7 || fbDone
             Ui.text(summary,
                 (if (done) "●  " else "○  ") + label + "  [$how]" +
-                    (if (!done) " — baki, niche theke retry koro" else ""),
+                    (if (!done) " — pending, retry below" else ""),
                 14.5f, if (done) p.success else p.accent)
         }
         val card = Ui.card(body)

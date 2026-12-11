@@ -179,7 +179,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
                 canvas.drawLine(x - r, y + r, x + r, y - r, paint)
             }
             label(x, y + Ui.dp(context, 30),
-                if (states[node] == State.NOT_NEEDED) "$label · lagbe na" else label)
+                if (states[node] == State.NOT_NEEDED) "$label · not needed" else label)
         }
         box(Node.PHONE, "Phone")
         // Bridge centre circle

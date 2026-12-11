@@ -42,7 +42,7 @@ object AdbPairing {
             .setSmallIcon(R.drawable.ic_bridge_notif)
             .setContentTitle("ADB pairing — code dao")
             .setContentText("Wireless debugging → Pair device with pairing " +
-                "code khule 6-digit code-ta ekhane bosao")
+                "open it and enter the 6-digit code here")
             .setOngoing(true)
             .addAction(action)
             .build()
@@ -81,15 +81,15 @@ object AdbPairing {
             update("Pairing port khujchi…")
             val pairEp = discover(ctx, AdbMdns.SERVICE_TYPE_TLS_PAIRING)
             if (pairEp == null) {
-                update("Pairing port pawa gelo na — Wireless debugging " +
-                    "pairing dialog khola ache to?")
+                update("Pairing port not found — is the Wireless debugging " +
+                    "pairing dialog open?")
                 return@thread
             }
             val paired = try {
                 AdbClient.get(ctx).pair(pairEp.first, pairEp.second, code)
             } catch (e: Exception) { false }
             if (!paired) {
-                update("Pairing hoyni — code/port abar check kore try koro")
+                update("Pairing failed — check the code/port and try again")
                 return@thread
             }
             Store.put(ctx, Store.K_ADB_STATE, "paired")
@@ -103,8 +103,8 @@ object AdbPairing {
                 BridgeLog.add(ctx, "ADB paired+connected via notification")
                 update("ADB connected ✓ shell ready")
             } else {
-                update("Paired ✓ kintu connect hoyni — Wireless debugging " +
-                    "on rekhe abar try koro")
+                update("Paired ✓ but connect failed — keep Wireless debugging " +
+                    "on and try again")
             }
         }
     }
