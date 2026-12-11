@@ -86,6 +86,27 @@ class MainActivity : Activity() {
 
 
 
+    /** With Shizuku/ADB power, turn our own Accessibility service
+     *  on by itself (preserving other services) — no manual step. */
+    private fun autoEnableUiControl() {
+        if (UiTreeService.instance != null) return
+        if (!PowerMode.shizukuGranted() &&
+            Store.get(this, Store.K_ADB_STATE) != "connected") return
+        thread {
+            val current = PowerMode.shizukuShell(this,
+                "settings get secure enabled_accessibility_services").trim()
+            val mine = "com.musebridge.muse_bridge/.UiTreeService"
+            if (!current.contains(mine)) {
+                val next = if (current.isEmpty() || current == "null") mine
+                    else "$current:$mine"
+                PowerMode.shizukuShell(this,
+                    "settings put secure enabled_accessibility_services '$next'")
+                BridgeLog.add(this, "UI control auto-enabled via Shizuku")
+            }
+            runOnUiThread { refreshMap() }
+        }
+    }
+
     private fun refreshMap() {
         val notifOn = android.os.Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
@@ -442,6 +463,7 @@ class MainActivity : Activity() {
         }
 
         refreshMap()
+        autoEnableUiControl()
         thread {
             val banner = SshCheck.banner()
             runOnUiThread {
