@@ -112,7 +112,7 @@ class MainActivity : Activity() {
         Ui.navRow(root, "Us", "Usage", "Who used the bridge, and when") {
             startActivity(Intent(this, UsageActivity::class.java))
         }
-        Ui.navRow(root, "Aw", "Always-on switches", "Notifications, battery, autostart — keep it awake") {
+        Ui.navRow(root, "Se", "Settings", "Always-on, UI control, Shizuku / ADB power modes") {
             startActivity(Intent(this, WizardActivity::class.java))
         }
         Ui.navRow(root, "Sh", "Termux SSH guide", "Five steps, with a live sshd test") {

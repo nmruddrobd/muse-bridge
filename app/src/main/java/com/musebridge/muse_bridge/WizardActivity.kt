@@ -18,15 +18,28 @@ import android.widget.TextView
 class WizardActivity : Activity() {
 
     private lateinit var body: LinearLayout
+    private lateinit var section: LinearLayout
+    private val sections = mutableListOf<LinearLayout>()
+    private val tabViews = mutableListOf<android.widget.TextView>()
     private val stateViews = mutableListOf<Pair<TextView, () -> Boolean>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        body = Ui.screen(this, "Always on", "Keep the bridge awake")
-        Ui.text(body, "Android and MIUI both try to put background apps to sleep. " +
-            "These four switches are the strongest legal combination to keep " +
-            "your bridge reachable. Tap each row, turn it on, come back — " +
-            "the row turns green when it is done.", 14.5f)
+        body = Ui.screen(this, "Settings", "Bridge settings")
+        // Category tabs: Always-on / Control / Power
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        body.addView(tabBar)
+        val names = listOf("Always-on", "Control", "Power")
+        for ((i, name) in names.withIndex()) {
+            val tab = Ui.text(tabBar, name, 15f, bold = true)
+            tab.setPadding(Ui.dp(this, 18), Ui.dp(this, 10),
+                Ui.dp(this, 18), Ui.dp(this, 10))
+            tab.setOnClickListener { showSection(i) }
+            tabViews.add(tab)
+        }
+        section = newSection()
 
         row("1 · Notifications",
             "The bridge's face and remote control: ON/OFF and live state.",
@@ -73,6 +86,7 @@ class WizardActivity : Activity() {
             refreshStates()
         }
 
+        section = newSection()
         row("5 · UI control (Accessibility)",
             "Lets Muse read the screen as a list and tap for you. " +
                 "If blocked: App info → ⋮ → Allow restricted settings, then here.",
@@ -84,17 +98,20 @@ class WizardActivity : Activity() {
             }
         }
 
+        section = newSection()
         row("6 · Power mode: Shizuku (optional)",
             "Shell-level help if you use Shizuku. State: " +
                 PowerMode.shizukuState(this) +
                 ". Tap to connect — Allow puts Muse Bridge in Shizuku's list.",
             { PowerMode.shizukuGranted() },
-            { "Shizuku: " + when (PowerMode.shizukuState(this)) {
+            { if (PowerMode.shizukuGranted()) "Shizuku: ● Connected (shell ready)"
+              else "Shizuku: " + when (PowerMode.shizukuState(this)) {
                 "granted" -> "● Connected (shell ready)"
                 "running" -> "○ Running, not connected — tap to Allow"
                 "installed-not-running" -> "○ Installed, not running — tap to open"
                 else -> "○ Not installed — tap to get it" } }) {
             when {
+                PowerMode.shizukuGranted() -> { /* done: not clickable */ }
                 !PowerMode.shizukuInstalled(this) -> {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW,
@@ -169,6 +186,30 @@ class WizardActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        showSection(0)
+        refreshStates()
+    }
+
+    private fun newSection(): LinearLayout {
+        val sec = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        body.addView(sec)
+        sections.add(sec)
+        return sec
+    }
+
+    private fun showSection(index: Int) {
+        val p = Ui.palette(this)
+        for ((i, sec) in sections.withIndex()) {
+            sec.visibility = if (i == index)
+                android.view.View.VISIBLE else android.view.View.GONE
+        }
+        for ((i, tab) in tabViews.withIndex()) {
+            tab.setTextColor(if (i == index) p.accent else p.textDim)
+            tab.background = if (i == index)
+                Ui.rounded(this, p.surface, 14, p.accent) else null
+        }
         refreshStates()
     }
 
@@ -176,7 +217,7 @@ class WizardActivity : Activity() {
 
     private fun row(title: String, sub: String, done: () -> Boolean,
                     status: (() -> String)? = null, onTap: () -> Unit) {
-        val card = Ui.card(body)
+        val card = Ui.card(section)
         Ui.text(card, title, 16f, Ui.palette(this).text, bold = true)
         Ui.text(card, sub, 13.5f)
         if (status != null) {
