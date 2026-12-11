@@ -15,12 +15,10 @@ import kotlin.concurrent.thread
  *  then the way into each room. */
 class MainActivity : Activity() {
 
-    private lateinit var statusCard: LinearLayout
+    private lateinit var mapView: BridgeMapView
+    private lateinit var legendLine: TextView
+    private var sshAwake: Boolean? = null
     private var permPopupShown = false
-    private lateinit var statusDotHolder: LinearLayout
-    private lateinit var statusWord: TextView
-    private lateinit var statusDetail: TextView
-    private lateinit var serverLine: TextView
     private lateinit var primaryBtn: Button
     private lateinit var pasteBtn: Button
     private lateinit var signOutBtn: Button
@@ -52,34 +50,16 @@ class MainActivity : Activity() {
 
         // — Hero —
         val hero = Ui.card(root)
-        hero.addView(BridgeArtView(this), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 150)))
+        mapView = BridgeMapView(this)
+        mapView.onNodeTap = { node -> onMapNode(node) }
+        hero.addView(mapView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 300)))
         Ui.text(hero, "Your phone. Your server.", 19f, p.text, bold = true).apply {
             gravity = Gravity.CENTER
         }
         Ui.text(hero, "No one else in between — no relay, no VPS. " +
             "Just this phone and the callers you name.", 14f).apply { gravity = Gravity.CENTER }
-
-        // — Live status —
-        val status = Ui.card(root)
-        statusCard = status
-        Ui.label(status, "Bridge status")
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        statusDotHolder = LinearLayout(this)
-        row.addView(statusDotHolder)
-        val texts = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(this@MainActivity, 10), 0, 0, 0)
-        }
-        statusWord = Ui.text(texts, "Checking Termux SSH…", 16f, p.text, bold = true)
-        statusDetail = Ui.text(texts, "One moment — asking sshd on this phone.", 13.5f)
-        row.addView(texts)
-        status.addView(row)
-        serverLine = Ui.text(status, "", 13.5f)
-        setDot(p.textDim)
+        legendLine = Ui.text(hero, "", 13f).apply { gravity = Gravity.CENTER }
 
         // — Primary action (follows sign-in / setup state) —
         primaryBtn = Ui.primaryButton(root, "Sign in with Google") {
@@ -102,6 +82,107 @@ class MainActivity : Activity() {
         Ui.animateIn(root)
     }
 
+
+
+    private fun refreshMap() {
+        val notifOn = android.os.Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        val batteryOk = pm.isIgnoringBatteryOptimizations(packageName)
+        val powerCovered = PowerMode.shizukuGranted() ||
+            Store.get(this, Store.K_ADB_STATE) == "connected"
+        val D = BridgeMapView.State.DONE
+        val M = BridgeMapView.State.MISSING
+        val O = BridgeMapView.State.OPTIONAL
+        mapView.states = mapOf(
+            BridgeMapView.Node.PHONE to if (sshAwake == true) D else M,
+            BridgeMapView.Node.BRIDGE to if (Store.isSetUp(this)) D else M,
+            BridgeMapView.Node.CALLER to
+                if (Store.get(this, Store.K_MUSE_TOKEN) != null) D else M,
+            BridgeMapView.Node.FASTLANE to
+                if (Store.get(this, Store.K_FB_URL) != null) D else O,
+            BridgeMapView.Node.NOTIF to if (notifOn) D else M,
+            BridgeMapView.Node.BATTERY to if (batteryOk) D else M,
+            BridgeMapView.Node.AUTOSTART to
+                if (Store.get(this, Store.K_AUTOSTART_SEEN) == "1") D else O,
+            BridgeMapView.Node.UICONTROL to when {
+                UiTreeService.instance != null || powerCovered -> D
+                else -> M
+            },
+            BridgeMapView.Node.SHIZUKU to
+                if (PowerMode.shizukuGranted()) D else O,
+            BridgeMapView.Node.ADB to
+                if (Store.get(this, Store.K_ADB_STATE) == "connected") D else O
+        )
+        mapView.bridgeOn = BridgeService.isOn(this)
+        mapView.fastLane = Store.get(this, Store.K_FB_URL) != null
+        mapView.invalidate()
+        val missing = mapView.states.values.count { it == M }
+        legendLine.text = when {
+            !Store.isSignedIn(this) -> "Sign in korlei map live hoye jabe"
+            missing == 0 -> "● Sob ready — holud node e tap korle setting e niye jabe"
+            else -> "● $missing ta kaj baki — holud node e tap koro"
+        }
+    }
+
+    private fun onMapNode(node: BridgeMapView.Node) {
+        val done = mapView.states[node] == BridgeMapView.State.DONE
+        when (node) {
+            BridgeMapView.Node.PHONE -> if (done)
+                Ui.dialog(this, "Phone — SSH awake ✓",
+                    "Termux sshd cholche. Muse ei phone-e command " +
+                    "chalate parbe.", "OK", {})
+            else startActivity(Intent(this, GuideActivity::class.java))
+            BridgeMapView.Node.BRIDGE -> if (done)
+                Ui.dialog(this, "Google bridge live ✓",
+                    "Sheet + Script tomar account-e ache. " +
+                    (Store.get(this, Store.K_EMAIL) ?: ""), "OK", {})
+            else if (Store.isSignedIn(this))
+                startActivity(Intent(this, SetupActivity::class.java))
+            else Auth.startSignInNative(this)
+            BridgeMapView.Node.CALLER -> if (done) showToken()
+            else if (Store.isSignedIn(this))
+                startActivity(Intent(this, SetupActivity::class.java))
+            else Auth.startSignInNative(this)
+            BridgeMapView.Node.FASTLANE -> if (done)
+                Ui.dialog(this, "Fast lane ready ✓",
+                    "Tomar nijer Firebase diye data jay — druto.", "OK", {})
+            else setupFastLane()
+            BridgeMapView.Node.NOTIF -> if (done)
+                Ui.dialog(this, "Notifications on ✓",
+                    "Bridge-er ON/OFF ar state notification-e thake.", "OK", {})
+            else if (android.os.Build.VERSION.SDK_INT >= 33)
+                requestPermissions(arrayOf(
+                    android.Manifest.permission.POST_NOTIFICATIONS), 11)
+            BridgeMapView.Node.BATTERY -> if (done)
+                Ui.dialog(this, "Battery: No restrictions ✓",
+                    "MIUI bridge-ke ghum parabe na.", "OK", {})
+            else try {
+                startActivity(Intent(
+                    android.provider.Settings
+                        .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:$packageName")))
+            } catch (e: Exception) { }
+            BridgeMapView.Node.AUTOSTART ->
+                startActivity(Intent(this, WizardActivity::class.java))
+            BridgeMapView.Node.UICONTROL -> if (done)
+                Ui.dialog(this, "UI control ready ✓",
+                    "Muse screen list akare pore tap korte pare.", "OK", {})
+            else try {
+                startActivity(Intent(
+                    android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (e: Exception) { }
+            BridgeMapView.Node.SHIZUKU -> if (done)
+                Ui.dialog(this, "Shizuku connected ✓",
+                    "Shell power ready.", "OK", {})
+            else startActivity(Intent(this, WizardActivity::class.java))
+            BridgeMapView.Node.ADB -> if (done)
+                Ui.dialog(this, "ADB connected ✓",
+                    "Shell power ready.", "OK", {})
+            else startActivity(Intent(this, WizardActivity::class.java))
+        }
+    }
 
     private fun buildDrawer(side: LinearLayout,
                             drawerLayout: androidx.drawerlayout.widget.DrawerLayout) {
@@ -246,14 +327,6 @@ class MainActivity : Activity() {
             !setUp -> "Continue setup"
             else -> "Show my Muse token"
         }
-        serverLine.text = when {
-            !signedIn -> "Google bridge: not signed in yet."
-            !setUp -> "Google bridge: signed in" +
-                (if (email != null) " as $email" else "") + " — setup not finished."
-            else -> "Google bridge: live in your account" +
-                (if (email != null) " ($email)" else "") + "."
-        }
-        serverLine.setTextColor(if (setUp) p.success else p.textDim)
         // A sign-in is pending: revive the loopback listener in case
         // it died while the browser was in front, so reloading the
         // browser tab can still land the redirect.
@@ -278,8 +351,6 @@ class MainActivity : Activity() {
         fastBtn.text = if (Store.get(this, Store.K_FB_URL) != null)
             "Fast lane ready ✓ (tap to redo)" else
             "Set up fast lane (your Firebase)"
-        statusCard.visibility =
-            if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
         refreshToggle(setUp)
         if (!permPopupShown) {
             permPopupShown = true
@@ -293,21 +364,12 @@ class MainActivity : Activity() {
                 (if (email != null) " ($email)" else "")
         }
 
+        refreshMap()
         thread {
             val banner = SshCheck.banner()
             runOnUiThread {
-                if (banner != null) {
-                    setDot(p.success)
-                    statusWord.text = "SSH is awake on this phone"
-                    statusWord.setTextColor(p.text)
-                    statusDetail.text = banner
-                    statusDetail.setTextColor(p.success)
-                } else {
-                    setDot(p.error)
-                    statusWord.text = "SSH is asleep"
-                    statusDetail.text = "Open Termux and run  sshd  — the guide walks you through it."
-                    statusDetail.setTextColor(p.textDim)
-                }
+                sshAwake = banner != null
+                refreshMap()
             }
         }
     }
@@ -474,11 +536,6 @@ class MainActivity : Activity() {
             }, "Cancel", null, input)
     }
 
-    private fun setDot(color: Int) {
-        statusDotHolder.removeAllViews()
-        statusDotHolder.addView(PulseDotView(this, color),
-            LinearLayout.LayoutParams(Ui.dp(this, 26), Ui.dp(this, 26)))
-    }
 }
 
 /** Pill toggle switch for the bridge: glowing accent track + white
