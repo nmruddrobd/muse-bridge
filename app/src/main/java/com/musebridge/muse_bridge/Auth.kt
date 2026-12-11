@@ -324,16 +324,7 @@ object Auth {
     fun accessToken(ctx: Context): String? {
         val exp = Store.get(ctx, Store.K_ACCESS_EXP)?.toLongOrNull() ?: 0
         val current = Store.get(ctx, Store.K_ACCESS)
-        if (current != null && System.currentTimeMillis() / 1000 < exp) return current
-        Store.get(ctx, Store.K_EMAIL)?.let { email ->
-            try {
-                Tasks.await(Identity.getAuthorizationClient(ctx).revokeAccess(
-                    RevokeAccessRequest.builder()
-                        .setAccount(android.accounts.Account(email, "com.google"))
-                        .setScopes(Config.SCOPES.map { Scope(it) })
-                        .build()), 15, TimeUnit.SECONDS)
-            } catch (e: Exception) { /* best effort */ }
-        }
+        if (current != null && System.currentTimeMillis() / 1000 < exp - 300) return current
         val refresh = Store.get(ctx, Store.K_REFRESH) ?: return silentToken(ctx)
         val json = postForm("https://oauth2.googleapis.com/token", mapOf(
             "client_id" to Config.CLIENT_ID,

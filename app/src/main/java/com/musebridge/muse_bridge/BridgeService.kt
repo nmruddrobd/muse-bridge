@@ -480,6 +480,10 @@ class BridgeService : Service() {
 
     private fun closeSession() {
         if (sessionId != null) BridgeLog.add(this, "Session ended: $sessionLabel")
+        // Firebase cleanup: delete this session's data so nothing piles up.
+        fastLane?.let { base ->
+            thread { httpJson("DELETE", "$base.json", null) }
+        }
         socketAlive = false
         try { socket?.close() } catch (e: Exception) { }
         socket = null
