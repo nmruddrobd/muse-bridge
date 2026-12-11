@@ -33,7 +33,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val p = Ui.palette(this)
-        val root = Ui.screen(this, "Muse Bridge", "Your private bridge") { slot ->
+        val root = Ui.screen(this, "Muse Bridge", "Your private bridge", headerRight = { slot ->
             bridgeToggleLabel = TextView(this).apply {
                 text = "OFF"
                 textSize = 13f
