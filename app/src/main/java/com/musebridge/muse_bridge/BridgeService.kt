@@ -397,6 +397,7 @@ class BridgeService : Service() {
             s.tcpNoDelay = true
             socket = s
             socketAlive = true
+            synchronized(outBuffer) { outBuffer.reset() }
             thread(name = "bridge-sshd-reader") {
                 val buf = ByteArray(16384)
                 try {
@@ -492,6 +493,9 @@ class BridgeService : Service() {
             if (seq != lastCallerSeq + 1) break
             lastActivityMs = System.currentTimeMillis()
             val bytes = Base64.decode(obj.optString(seq.toString()), Base64.DEFAULT)
+            if (seq <= 3) BridgeLog.add(this,
+                "fast c$seq ${bytes.size}B: " +
+                    String(bytes.take(24).toByteArray()).replace("\n", " "))
             socket?.getOutputStream()?.apply { write(bytes); flush() }
             lastCallerSeq = seq
         }
@@ -515,6 +519,10 @@ class BridgeService : Service() {
             phoneSeq++
             val b64 = Base64.encodeToString(
                 bytes.copyOfRange(off, end), Base64.NO_WRAP)
+            if (phoneSeq <= 3) BridgeLog.add(this,
+                "fast p$phoneSeq ${end - off}B: " +
+                    String(bytes.copyOfRange(off, minOf(off + 24, end)))
+                        .replace("\n", " "))
             httpJson("PUT", "$base/p/$phoneSeq.json",
                 JSONObject.quote(b64))
             off = end
