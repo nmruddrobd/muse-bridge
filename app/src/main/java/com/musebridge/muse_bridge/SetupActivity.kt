@@ -20,14 +20,16 @@ class SetupActivity : Activity() {
 
     private lateinit var body: LinearLayout
 
+    // (label, how) — how = AUTO (app does it) or MANUAL (user tap)
     private val stepLabels = listOf(
-        "Create the Muse Bridge sheet in your Drive",
-        "Write tabs, headers and the Muse token hash",
-        "Create the Apps Script bridge project",
-        "Upload the bridge code",
-        "Deploy it as a web app",
-        "Ping the bridge with the Muse token",
-        "Set up the fast lane (your own Firebase)"
+        "Create the Muse Bridge sheet in your Drive" to "AUTO",
+        "Write tabs, headers and the Muse token hash" to "AUTO",
+        "Create the Apps Script bridge project" to "AUTO",
+        "Upload the bridge code" to "AUTO",
+        "Deploy it as a web app" to "AUTO",
+        "Ping the bridge with the Muse token" to "AUTO",
+        "Approve the script once in the browser" to "MANUAL · 1 tap",
+        "Set up the fast lane (your own Firebase)" to "AUTO"
     )
     private val stepViews = mutableListOf<TextView>()
 
@@ -62,16 +64,17 @@ class SetupActivity : Activity() {
     private fun showSteps() {
         clearBody()
         val card = Ui.card(body)
-        Ui.label(card, "Setting up")
-        for (label in stepLabels) {
-            stepViews.add(Ui.text(card, "○  $label", 15f))
+        Ui.label(card, "Setting up — 7 auto · 1 manual")
+        for ((label, how) in stepLabels) {
+            stepViews.add(Ui.text(card, "○  $label  [$how]", 15f))
         }
     }
 
     private fun setStep(index: Int, mark: String, color: Int) {
         runOnUiThread {
             if (index in stepViews.indices) {
-                stepViews[index].text = "$mark  ${stepLabels[index]}"
+                val (label, how) = stepLabels[index]
+                stepViews[index].text = "$mark  $label  [$how]"
                 stepViews[index].setTextColor(color)
             }
         }
@@ -124,6 +127,9 @@ class SetupActivity : Activity() {
                     runOnUiThread { showPingHelp(pingError) }
                     return@thread
                 }
+                setStep(step++, "●", p.success)
+                // Manual approve step: ping already answered, so it
+                // was either done or not needed.
                 setStep(step++, "●", p.success)
                 // Fast lane in the same flow: user's own Firebase.
                 setStep(step, "◐", p.accent)
