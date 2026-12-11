@@ -199,7 +199,7 @@ class MainActivity : Activity() {
             sheetOk == false ->
                 "● Bridge sheet missing — tap the Google bridge box"
             tokenOk == false ->
-                "● Token does not match — tap the Muse box"
+                "● Script approval pending — tap the Google bridge box"
             !BridgeService.isOn(this) && Store.isSetUp(this) ->
                 "● Bridge is OFF — turn the switch on"
             laneOk == false ->
@@ -232,10 +232,18 @@ class MainActivity : Activity() {
                     if (sheetOk == false)
                         "The bridge sheet is missing from Drive. " +
                         "Run setup again to rebuild it."
-                    else "The token does not match the sheet. " +
-                        "Run setup again to issue a fresh pair.",
-                    "Fix it", {
-                        startActivity(Intent(this, SetupActivity::class.java))
+                    else "Google wants you to approve the script once " +
+                        "(Run → Review → Allow). The link opens in " +
+                        "your signed-in account.",
+                    "Approve now", {
+                        val sid = Store.get(this, Store.K_SCRIPT_ID) ?: ""
+                        startActivity(Intent(Intent.ACTION_VIEW,
+                            android.net.Uri.parse(
+                                "https://accounts.google.com/AccountChooser?Email=" +
+                                    android.net.Uri.encode(
+                                        Store.get(this, Store.K_EMAIL) ?: "") +
+                                    "&continue=" + android.net.Uri.encode(
+                                        "https://script.google.com/home/projects/$sid/edit"))))
                     }, "Later", {})
             else if (Store.isSignedIn(this))
                 startActivity(Intent(this, SetupActivity::class.java))
