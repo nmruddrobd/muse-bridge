@@ -36,7 +36,11 @@ object PowerMode {
     fun shizukuShell(ctx: Context, command: String): String {
         if (!shizukuGranted()) return "ERROR shizuku not granted"
         return try {
-            val process = Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
+            val m = Shizuku::class.java.getDeclaredMethod("newProcess",
+                Array<String>::class.java, Array<String>::class.java, String::class.java)
+            m.isAccessible = true
+            val process = m.invoke(null, arrayOf("sh", "-c", command), null, null)
+                as Process
             val out = process.inputStream.bufferedReader().readText()
             val err = process.errorStream.bufferedReader().readText()
             process.waitFor()
