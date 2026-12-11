@@ -34,6 +34,30 @@ class TokensActivity : Activity() {
         load()
     }
 
+    private fun copyText(label: String, value: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showPair() {
+        val p = Ui.palette(this)
+        // The Muse pair, always available here (not just at setup).
+        val pair = Ui.card(body)
+        Ui.label(pair, "Your Muse pair — always here")
+        val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
+        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+        Ui.text(pair, "Bridge URL", 13f, p.text, bold = true)
+        Ui.text(pair, url, 13f)
+        Ui.ghostButton(pair, "Copy URL") { copyText("Bridge URL", url) }
+        Ui.text(pair, "Muse token", 13f, p.text, bold = true)
+        Ui.text(pair, token, 13f)
+        Ui.ghostButton(pair, "Copy token") { copyText("Muse token", token) }
+        Ui.primaryButton(pair, "Copy both (URL + token)") {
+            copyText("Muse Bridge pair", "URL: $url\nToken: $token")
+        }
+    }
+
     private fun load() {
         body.removeAllViews()
         val p = Ui.palette(this)
@@ -67,6 +91,7 @@ class TokensActivity : Activity() {
 
     private fun showRows(rows: List<List<String>>) {
         body.removeAllViews()
+        showPair()
         val p = Ui.palette(this)
         if (rows.isEmpty()) {
             val card = Ui.card(body)
