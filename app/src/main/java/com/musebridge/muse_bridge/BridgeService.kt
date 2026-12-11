@@ -200,6 +200,19 @@ class BridgeService : Service() {
         val svc = UiTreeService.instance
         val parts = cmd.split(" ", limit = 4)
         return when (parts[0]) {
+            "doctor" -> {
+                val sb = StringBuilder()
+                sb.append("bridge_on=").append(isOn(this)).append("\n")
+                sb.append("signed_in=").append(Store.isSignedIn(this)).append("\n")
+                sb.append("set_up=").append(Store.isSetUp(this)).append("\n")
+                sb.append("ui_control=").append(svc != null).append("\n")
+                sb.append("shizuku=").append(PowerMode.shizukuState(this)).append("\n")
+                sb.append("adb=").append(Store.get(this, Store.K_ADB_STATE) ?: "off").append("\n")
+                sb.append("fast_lane=").append(Store.get(this, Store.K_FB_URL) != null).append("\n")
+                sb.append("shell_tool=").append(Store.get(this, "tool_shell") == "1").append("\n")
+                sb.append("last_session=").append(Store.get(this, "last_session") ?: "none")
+                sb.toString()
+            }
             "capabilities" -> {
                 val shizuku = PowerMode.shizukuState(this)
                 val shell = PowerMode.shizukuGranted()
