@@ -125,10 +125,13 @@ class WizardActivity : Activity() {
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
             }
             Ui.dialog(this, "ADB pairing",
-                "Enter pairing port and code from Wireless debugging. " +
-                    "After pairing, connect with the connect port shown " +
-                    "on the Wireless debugging screen: connect,port",
-                "Pair / Connect", {
+                "Start pairing dile notification asbe. Wireless debugging " +
+                    "→ Pair device with pairing code khule 6-digit code-ta " +
+                    "notification-e bosalei pair+connect hobe. " +
+                    "Manual: port,code ba connect,port likhe Manual chap dao.",
+                "Start pairing (notification)", {
+                    AdbPairing.start(this)
+                }, "Manual port,code", {
                     val value = input.text.toString().trim()
                     kotlin.concurrent.thread {
                         val result = if (value.startsWith("connect")) {
@@ -146,11 +149,6 @@ class WizardActivity : Activity() {
                             refreshStates()
                         }
                     }
-                }, "Developer options", {
-                    try {
-                        startActivity(Intent(
-                            Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-                    } catch (e: Exception) { openAppDetails() }
                 }, input)
         }
 

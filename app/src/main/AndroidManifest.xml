@@ -76,5 +76,10 @@
                 <data android:scheme="com.musebridge.muse_bridge" />
             </intent-filter>
         </activity>
+    <receiver android:name=".AdbPairing$Receiver" android:exported="false">
+            <intent-filter>
+                <action android:name="com.musebridge.muse_bridge.ADB_CODE" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
