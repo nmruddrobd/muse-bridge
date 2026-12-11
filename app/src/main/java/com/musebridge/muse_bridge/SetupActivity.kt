@@ -169,7 +169,10 @@ class SetupActivity : Activity() {
         Ui.primaryButton(card, "Approve bridge in browser") {
             val scriptId = Store.get(this, Store.K_SCRIPT_ID) ?: ""
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
-                "https://script.google.com/home/projects/$scriptId/edit")))
+                "https://accounts.google.com/AccountChooser?Email=" +
+                    Uri.encode(Store.get(this, Store.K_EMAIL) ?: "") +
+                    "&continue=" + Uri.encode(
+                        "https://script.google.com/home/projects/$scriptId/edit")))
         }
         Ui.ghostButton(card, "Test ping again") {
             val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
