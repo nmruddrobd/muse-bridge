@@ -193,6 +193,17 @@ class SetupActivity : Activity() {
             "you to approve the script once before it answers callers " +
             "($error). Tap below, choose the same account, approve, " +
             "come back and test again.", 14.5f)
+        val guide = android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.approve_guide)
+            adjustViewBounds = true
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        }
+        card.addView(guide, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
+        Ui.text(card, "Editor khulle upore ▶ Run button-e click koro, " +
+            "tarpor Review permissions → account beche Allow dao. " +
+            "Fire eshe Test ping again chap dao.", 14.5f, p.text, bold = true)
         Ui.primaryButton(card, "Approve bridge in browser") {
             val scriptId = Store.get(this, Store.K_SCRIPT_ID) ?: ""
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
