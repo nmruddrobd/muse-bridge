@@ -164,6 +164,26 @@ class MainActivity : Activity() {
                 else -> O
             }
         )
+        mapView.notes = mapOf(
+            BridgeMapView.Node.BRIDGE to when {
+                sheetOk == false -> "sheet missing"
+                tokenOk == false -> "token mismatch"
+                else -> "sheet + script ok"
+            },
+            BridgeMapView.Node.FASTLANE to when {
+                Store.get(this, Store.K_FB_URL) == null -> "terms pending"
+                laneOk == false -> "lane blocked"
+                laneOk == true -> "lane ok"
+                else -> "checking"
+            },
+            BridgeMapView.Node.CALLER to when {
+                callerAlive == true -> "ping answered"
+                Store.isSetUp(this) -> "sleeping"
+                else -> "not set up"
+            },
+            BridgeMapView.Node.PHONE to
+                if (sshAwake == true) "sshd awake" else "sshd asleep"
+        )
         mapView.bridgeOn = BridgeService.isOn(this)
         mapView.fastLane = Store.get(this, Store.K_FB_URL) != null
         mapView.invalidate()

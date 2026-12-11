@@ -166,6 +166,9 @@ class BridgeMapView(ctx: Context) : View(ctx) {
             paint.style = Paint.Style.FILL
             canvas.drawCircle(x, y + r * 0.55f, Ui.dp(context, 4).toFloat(), paint)
             label(x, y + r + Ui.dp(context, 18), label)
+            if (scale > 1.6f) notes[node]?.let {
+                label(x, y + r + Ui.dp(context, 36), it)
+            }
         }
         fun dot(node: Node, label: String) {
             val (x, y) = c[node]!!
@@ -185,6 +188,9 @@ class BridgeMapView(ctx: Context) : View(ctx) {
             }
             label(x, y + Ui.dp(context, 30),
                 if (states[node] == State.NOT_NEEDED) "$label · not needed" else label)
+            if (scale > 1.6f) notes[node]?.let {
+                label(x, y + Ui.dp(context, 48), it)
+            }
         }
         box(Node.PHONE, "Termux")
         // Bridge centre circle
