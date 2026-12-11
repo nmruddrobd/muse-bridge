@@ -164,9 +164,9 @@ class MainActivity : Activity() {
                         "Muse wakes.", "Show my pair", { showToken() },
                         "OK", {})
                 done -> showToken()
-                else if (Store.isSignedIn(this))
+                Store.isSignedIn(this) ->
                     startActivity(Intent(this, SetupActivity::class.java))
-                else Auth.startSignInNative(this)
+                else -> Auth.startSignInNative(this)
             }
             BridgeMapView.Node.FASTLANE -> if (done)
                 Ui.dialog(this, "Fast lane ready ✓",
