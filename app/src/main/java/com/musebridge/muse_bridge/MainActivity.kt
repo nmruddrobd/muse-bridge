@@ -106,8 +106,39 @@ class MainActivity : Activity() {
     private fun buildDrawer(side: LinearLayout,
                             drawerLayout: androidx.drawerlayout.widget.DrawerLayout) {
         val p = Ui.palette(this)
-        Ui.text(side, "Muse Bridge", 22f, p.text, bold = true)
-        Ui.text(side, Store.get(this, Store.K_EMAIL) ?: "Not signed in", 13.5f)
+        // Header: avatar + name + account
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val avatar = TextView(this).apply {
+            text = "M"
+            textSize = 22f
+            setTextColor(p.bgTop)
+            gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium", android.graphics.Typeface.BOLD)
+            background = Ui.rounded(this@MainActivity, p.accent, 28)
+        }
+        head.addView(avatar, LinearLayout.LayoutParams(
+            Ui.dp(this, 56), Ui.dp(this, 56)))
+        val headTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@MainActivity, 14), 0, 0, 0)
+        }
+        Ui.text(headTexts, "Muse Bridge", 20f, p.text, bold = true)
+        Ui.text(headTexts, Store.get(this, Store.K_EMAIL) ?: "Not signed in", 13f)
+        head.addView(headTexts)
+        side.addView(head)
+        fun divider() {
+            val v = android.view.View(this)
+            v.setBackgroundColor(p.surfaceStroke)
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 1))
+            lp.setMargins(0, Ui.dp(this, 18), 0, Ui.dp(this, 18))
+            side.addView(v, lp)
+        }
+        divider()
         fun item(label: String, selected: Boolean = false, action: () -> Unit) {
             val tv = Ui.text(side, label, 17f,
                 if (selected) p.bgTop else p.text, bold = selected)
@@ -128,6 +159,46 @@ class MainActivity : Activity() {
             startActivity(Intent(this, WizardActivity::class.java)) }
         item("Sh  Termux SSH guide") {
             startActivity(Intent(this, GuideActivity::class.java)) }
+        divider()
+        Ui.label(side, "Status")
+        val fb = Store.get(this, Store.K_FB_URL) != null
+        Ui.text(side, (if (Store.isSetUp(this)) "● Bridge live" else "○ Bridge not set up") +
+            (if (fb) " · Fast lane ready" else " · Fast lane baki"), 14.5f,
+            if (Store.isSetUp(this)) p.success else p.textDim)
+        Ui.text(side, (if (UiTreeService.instance != null) "●" else "○") +
+            " UI control   " +
+            (if (PowerMode.shizukuGranted()) "●" else "○") + " Shizuku   " +
+            (if (Store.get(this, Store.K_ADB_STATE) == "connected") "●" else "○") +
+            " ADB", 14.5f)
+        // Bridge toggle row
+        val toggleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, Ui.dp(this@MainActivity, 14), 0, 0)
+        }
+        Ui.text(toggleRow, "Bridge", 16f, p.text, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val drawerToggleLabel = TextView(this).apply {
+            text = if (BridgeService.isOn(this@MainActivity)) "ON" else "OFF"
+            textSize = 13f
+            setTextColor(if (BridgeService.isOn(this@MainActivity))
+                p.success else p.textDim)
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium", android.graphics.Typeface.BOLD)
+            setPadding(0, 0, Ui.dp(this@MainActivity, 8), 0)
+        }
+        toggleRow.addView(drawerToggleLabel)
+        val drawerToggle = BridgeToggleView(this)
+        drawerToggle.setOn(BridgeService.isOn(this), animate = false)
+        toggleRow.addView(drawerToggle, LinearLayout.LayoutParams(
+            Ui.dp(this, 58), Ui.dp(this, 34)))
+        val tapToggle = android.view.View.OnClickListener { toggleBridge() }
+        drawerToggle.setOnClickListener(tapToggle)
+        drawerToggleLabel.setOnClickListener(tapToggle)
+        side.addView(toggleRow)
+        divider()
         Ui.label(side, "Bridge tools")
         updateBtn = Ui.ghostButton(side, "Update bridge script") {
             drawerLayout.closeDrawers(); updateBridge() }
@@ -146,55 +217,6 @@ class MainActivity : Activity() {
             drawerLayout.closeDrawers(); confirmSignOut() }
         side.addView(signOutRow)
         Ui.text(side, "Muse Bridge v" + Config.APP_VERSION, 12.5f)
-    }
-
-    /** One popup per missing permission, in order. Granted ones
-     *  never show; if a permission is later taken away, its popup
-     *  returns on next open. */
-    private fun showMissingPermissions() {
-        val missing = mutableListOf<Triple<String, String, () -> Unit>>()
-        val notifOn = android.os.Build.VERSION.SDK_INT < 33 ||
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (!notifOn) missing.add(Triple(
-            "Notifications permission",
-            "Bridge-er mukh ar remote control: ON/OFF ar live state " +
-                "notification-ei thake.") {
-            if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(
-                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 11)
-        })
-        val pm = getSystemService(android.os.PowerManager::class.java)
-        if (!pm.isIgnoringBatteryOptimizations(packageName)) missing.add(Triple(
-            "Battery: No restrictions",
-            "MIUI jeno battery bachate bridge-ke ghum pariye na dey.") {
-            try {
-                startActivity(Intent(
-                    android.provider.Settings
-                        .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    android.net.Uri.parse("package:$packageName")))
-            } catch (e: Exception) { /* settings manually */ }
-        })
-        // UI control is only needed when no power mode covers it:
-        // Shizuku granted or ADB connected makes it unnecessary.
-        val powerCovered = PowerMode.shizukuGranted() ||
-            Store.get(this, Store.K_ADB_STATE) == "connected"
-        if (UiTreeService.instance == null && !powerCovered) missing.add(Triple(
-            "UI control (Accessibility)",
-            "Muse jeno screen list akare pore tap korte pare. " +
-                "Blocked hole: App info → ⋮ → Allow restricted settings.") {
-            try {
-                startActivity(Intent(
-                    android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            } catch (e: Exception) { /* settings manually */ }
-        })
-        fun next(i: Int) {
-            if (i >= missing.size) return
-            val (title, why, open) = missing[i]
-            Ui.dialog(this, title, why, "Settings kholo", {
-                open()
-            }, "Pore", { next(i + 1) })
-        }
-        next(0)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
