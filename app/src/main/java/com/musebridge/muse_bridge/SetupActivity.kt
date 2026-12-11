@@ -215,10 +215,22 @@ class SetupActivity : Activity() {
         Ui.ghostButton(card, "Test ping again") {
             val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
             val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-            Toast.makeText(this, "Pinging your bridge…", Toast.LENGTH_SHORT).show()
+            // Same page: steps stay, marks update live, copy pair
+            // appears below when done — no separate copy page.
+            showSteps()
+            for (i in 0..4) setStep(i, "●", p.success)
+            setStep(5, "◐", p.accent)
             thread {
                 val err = pingWithRetries(url, token)
-                if (err == null && Store.get(this, Store.K_FB_URL) == null) {
+                if (err != null) {
+                    setStep(5, "✕", p.error)
+                    runOnUiThread { showPingHelp(err) }
+                    return@thread
+                }
+                setStep(5, "●", p.success)
+                setStep(6, "●", p.success)
+                if (Store.get(this, Store.K_FB_URL) == null) {
+                    setStep(7, "◐", p.accent)
                     try {
                         val access = Auth.accessToken(this)
                         val sheetId = Store.get(this, Store.K_SHEET_ID) ?: ""
@@ -233,18 +245,15 @@ class SetupActivity : Activity() {
                                 GoogleApi.appendRow(access, sheetId, "Info!A:B",
                                     listOf("fb_project", res.projectId))
                             } catch (e: Exception) { /* best effort */ }
-                        }
+                            setStep(7, "●", p.success)
+                        } else setStep(7, "○", p.accent)
                     } catch (e: Exception) {
+                        setStep(7, "○", p.accent)
                         BridgeLog.add(this,
                             "Fast lane after approval failed: ${e.message}")
                     }
-                }
-                runOnUiThread {
-                    if (err == null) showDone()
-                    else Toast.makeText(this,
-                        "Still not answering ($err). Approve in the browser first.",
-                        Toast.LENGTH_LONG).show()
-                }
+                } else setStep(7, "●", p.success)
+                runOnUiThread { appendPairAndFinish() }
             }
         }
         Ui.ghostButton(body, "Back to home") { finish() }
@@ -266,6 +275,32 @@ class SetupActivity : Activity() {
             }
         }
         Ui.primaryButton(body, "Retry setup") { runSetup() }
+    }
+
+    private fun appendPairAndFinish() {
+        val p = Ui.palette(this)
+        val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
+        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+        val card = Ui.card(body)
+        Ui.text(card, "Your bridge is live", 19f, p.text, bold = true)
+            .apply { gravity = Gravity.CENTER }
+        Ui.text(card, "Hand this pair to Muse — it is the only key to " +
+            "your bridge. It also stays in Tokens, always.", 14f)
+            .apply { gravity = Gravity.CENTER }
+        Ui.label(card, "Bridge URL")
+        Ui.text(card, url, 13f, p.text)
+        Ui.ghostButton(card, "Copy URL") { copy("Bridge URL", url) }
+        Ui.label(card, "Muse token")
+        Ui.text(card, token, 13f, p.text)
+        Ui.ghostButton(card, "Copy token") { copy("Muse token", token) }
+        Ui.primaryButton(card, "Copy both (URL + token)") {
+            copy("Muse Bridge pair", "URL: $url\nToken: $token")
+        }
+        if (Store.get(this, Store.K_FB_URL) == null) {
+            Ui.text(card, "Fast lane baki — Firebase terms accept kore " +
+                "Tokens/Home theke retry koro.", 14f, p.accent)
+        }
+        Ui.ghostButton(body, "Back to home") { finish() }
     }
 
     private fun showDone() {
