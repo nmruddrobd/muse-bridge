@@ -18,7 +18,7 @@ class MainActivity : Activity() {
     private var drawerEmail: TextView? = null
     private var drawerStatus: TextView? = null
     private lateinit var mapView: BridgeMapView
-    private lateinit var legendLine: TextView
+    private lateinit var legendBox: LinearLayout
     private var sshAwake: Boolean? = null
     private var callerAlive: Boolean? = null
     private var firebaseOk: Boolean? = null
@@ -73,7 +73,9 @@ class MainActivity : Activity() {
         }
         Ui.text(hero, "No one else in between — no relay, no VPS. " +
             "Just this phone and the callers you name.", 14f).apply { gravity = Gravity.CENTER }
-        legendLine = Ui.text(hero, "", 13f).apply { gravity = Gravity.CENTER }
+        legendBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL }
+        hero.addView(legendBox)
 
         // — Primary action (follows sign-in / setup state) —
         primaryBtn = Ui.primaryButton(root, "Pick my Gmail") {
@@ -220,159 +222,176 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Map + legend read the ONE HealthCheck list (plan step
+     *  1/6): every broken/stale item is listed, each line taps
+     *  straight to its fix. No surface invents its own truth. */
     private fun refreshMap() {
-        val notifOn = android.os.Build.VERSION.SDK_INT < 33 ||
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        val pm = getSystemService(android.os.PowerManager::class.java)
-        val batteryOk = pm.isIgnoringBatteryOptimizations(packageName)
-        val powerCovered = PowerMode.shizukuGranted() ||
-            Store.get(this, Store.K_ADB_STATE) == "connected"
+        val items = HealthCheck.evaluate(this)
+        fun h(id: String) = items.first { it.id == id }
+        fun stateOf(item: HealthCheck.Item) = when (item.status) {
+            HealthCheck.Status.OK -> BridgeMapView.State.DONE
+            HealthCheck.Status.BROKEN -> BridgeMapView.State.BROKEN
+            HealthCheck.Status.STALE -> BridgeMapView.State.MISSING
+            HealthCheck.Status.NOT_NEEDED ->
+                BridgeMapView.State.NOT_NEEDED
+            HealthCheck.Status.UNKNOWN -> BridgeMapView.State.OPTIONAL
+        }
         val D = BridgeMapView.State.DONE
         val M = BridgeMapView.State.MISSING
-        val O = BridgeMapView.State.OPTIONAL
-        val N = BridgeMapView.State.NOT_NEEDED
-        val shizukuOk = PowerMode.shizukuGranted()
-        val adbOk = Store.get(this, Store.K_ADB_STATE) == "connected"
         mapView.states = mapOf(
             BridgeMapView.Node.PHONE to when {
-                sshAwake == true -> D
+                h(HealthCheck.TERMUX).status ==
+                    HealthCheck.Status.OK -> D
                 Store.isSetUp(this) -> BridgeMapView.State.BROKEN
                 else -> M
             },
             BridgeMapView.Node.BRIDGE to when {
-                Store.get(this, Store.K_API_OFF) == "1" ->
+                h(HealthCheck.API).broken ->
                     BridgeMapView.State.BROKEN
                 !Store.isSetUp(this) -> M
-                sheetOk == false || tokenOk == false ->
-                    BridgeMapView.State.BROKEN
-                else -> D
+                else -> stateOf(h(HealthCheck.SCRIPT)).let {
+                    if (it == BridgeMapView.State.OPTIONAL) M else it }
             },
             BridgeMapView.Node.CALLER to when {
-                BridgeClient.tokenExpired(this) ->
+                h(HealthCheck.TOKEN).broken ->
                     BridgeMapView.State.BROKEN
-                Store.get(this, Store.K_MUSE_TOKEN) == null ||
-                    !Store.isSetUp(this) -> BridgeMapView.State.BROKEN
-                // Muse is never green before Firebase is ready:
-                // a script ping alone is not a working bridge
-                // (owner's question). Yellow = setup incomplete.
+                !Store.isSetUp(this) -> BridgeMapView.State.BROKEN
                 !SetupState.firebaseReady(this) -> M
-                !BridgeService.isOn(this) ->
+                h(HealthCheck.FIREBASE).broken ->
+                    BridgeMapView.State.BROKEN
+                !BridgeService.isRunning() ->
                     BridgeMapView.State.SLEEPING
                 callerAlive == true -> D
                 else -> BridgeMapView.State.SLEEPING
             },
-            BridgeMapView.Node.FIREBASE to when {
-                Store.get(this, Store.K_FB_URL) == null ->
-                    if (Store.isSetUp(this))
-                        BridgeMapView.State.BROKEN else O
-                firebaseOk == true -> D
-                firebaseOk == false -> BridgeMapView.State.BROKEN
-                Store.get(this, Store.K_FB_ERROR) != null ->
-                    BridgeMapView.State.BROKEN
-                else -> M
-            },
-            BridgeMapView.Node.NOTIF to if (notifOn) D else M,
-            BridgeMapView.Node.BATTERY to if (batteryOk) D else M,
-            // Autostart state is read from the MIUI settings
-            // screen by the accessibility service when the user
-            // opens it; unseen stays grey, never a false green.
-            BridgeMapView.Node.AUTOSTART to when (
-                Store.get(this, Store.K_AUTOSTART_SEEN)) {
-                "on" -> D
-                "off" -> M
-                else -> O
-            },
-            BridgeMapView.Node.UICONTROL to when {
-                UiTreeService.instance != null -> D
-                powerCovered -> N
-                else -> M
-            },
-            BridgeMapView.Node.SHIZUKU to when {
-                shizukuOk -> D
-                adbOk -> N
-                else -> O
-            },
-            BridgeMapView.Node.ADB to when {
-                adbOk -> D
-                shizukuOk -> N
-                else -> O
-            }
+            BridgeMapView.Node.FIREBASE to
+                stateOf(h(HealthCheck.FIREBASE)).let {
+                    if (it == BridgeMapView.State.OPTIONAL) M else it },
+            BridgeMapView.Node.NOTIF to stateOf(h(HealthCheck.NOTIF)),
+            BridgeMapView.Node.BATTERY to
+                stateOf(h(HealthCheck.BATTERY)),
+            BridgeMapView.Node.AUTOSTART to
+                stateOf(h(HealthCheck.AUTOSTART)),
+            BridgeMapView.Node.UICONTROL to
+                stateOf(h(HealthCheck.ACCESSIBILITY)).let {
+                    if (it == BridgeMapView.State.BROKEN &&
+                        (h(HealthCheck.SHIZUKU).status ==
+                            HealthCheck.Status.OK ||
+                         h(HealthCheck.ADB).status ==
+                            HealthCheck.Status.OK))
+                        BridgeMapView.State.NOT_NEEDED else it },
+            BridgeMapView.Node.SHIZUKU to
+                stateOf(h(HealthCheck.SHIZUKU)),
+            BridgeMapView.Node.ADB to stateOf(h(HealthCheck.ADB))
         )
         mapView.notes = mapOf(
             BridgeMapView.Node.BRIDGE to when {
-                Store.get(this, Store.K_API_OFF) == "1" ->
-                    "Apps Script API OFF — redo step 2"
-                sheetOk == false -> "not answering"
-                tokenOk == false -> "token mismatch"
-                else -> "sheet + script ok"
+                h(HealthCheck.API).broken -> h(HealthCheck.API).reason
+                else -> h(HealthCheck.SCRIPT).reason
             },
-            BridgeMapView.Node.FIREBASE to when {
-                Store.get(this, Store.K_FB_URL) == null ->
-                    "not set up — step 6"
-                firebaseOk == false -> "problem — tap for reason"
-                Store.get(this, Store.K_FB_ERROR) != null ->
-                    "problem — tap for reason"
-                firebaseOk == true -> "database ok"
-                else -> "checking"
-            },
+            BridgeMapView.Node.FIREBASE to
+                h(HealthCheck.FIREBASE).reason,
             BridgeMapView.Node.CALLER to when {
-                BridgeClient.tokenExpired(this) ->
-                    "token expired — New token"
-                BridgeClient.tokenExpiringSoon(this) ->
-                    "token expires in " +
-                        "${BridgeClient.tokenDaysLeft(this)}d"
+                h(HealthCheck.TOKEN).needsAttention ->
+                    h(HealthCheck.TOKEN).reason
                 !SetupState.firebaseReady(this) &&
                     Store.isSetUp(this) ->
                     "setup incomplete — step 6"
-                !BridgeService.isOn(this) &&
-                    Store.isSetUp(this) -> "bridge OFF"
+                h(HealthCheck.SERVICE).broken &&
+                    Store.isSetUp(this) ->
+                    h(HealthCheck.SERVICE).reason
                 callerAlive == true -> "ping answered"
                 Store.isSetUp(this) -> "sleeping"
                 else -> "not set up"
             },
-            BridgeMapView.Node.AUTOSTART to when (
-                Store.get(this, Store.K_AUTOSTART_SEEN)) {
-                "on" -> "autostart ON — verified"
-                "off" -> "autostart OFF — tap to fix"
-                else -> "tap to verify in MIUI settings"
-            },
-            BridgeMapView.Node.PHONE to
-                if (sshAwake == true) "sshd awake" else "sshd asleep"
+            BridgeMapView.Node.AUTOSTART to
+                h(HealthCheck.AUTOSTART).reason,
+            BridgeMapView.Node.PHONE to h(HealthCheck.TERMUX).reason
         )
-        mapView.bridgeOn = BridgeService.isOn(this)
-        mapView.firebase = SetupState.firebaseReady(this)
+        mapView.bridgeOn = BridgeService.isRunning()
+        mapView.firebase = SetupState.firebaseReady(this) &&
+            !h(HealthCheck.FIREBASE).broken
         mapView.invalidate()
-        val missing = mapView.states.values.count { it == M || it == BridgeMapView.State.BROKEN }
-        legendLine.text = when {
-            BridgeClient.tokenExpired(this) ->
-                "● Token expired — open Connect Muse, tap New token"
-            Store.get(this, Store.K_API_OFF) == "1" ->
-                "⚠ Apps Script API is OFF — open Setup, redo step 2"
-            !Store.hasEmail(this) -> "Pick your Gmail and the map goes live"
-            sheetOk == false ->
-                "● Bridge not answering — tap the Google bridge box"
-            tokenOk == false ->
-                "● Script approval pending — tap the Google bridge box"
-            !BridgeService.isOn(this) && Store.isSetUp(this) ->
-                "● Bridge is OFF — turn the switch on"
-            Store.isSetUp(this) && !SetupState.firebaseReady(this) ->
-                "● Setup incomplete — Firebase not ready, finish step 6"
-            firebaseOk == false || Store.get(this, Store.K_FB_ERROR) != null ->
-                "● Firebase problem: " +
-                    (Store.get(this, Store.K_FB_ERROR)
-                        ?: "database refused the test")
-            BridgeClient.tokenExpiringSoon(this) ->
-                "⚠ Token expires in ${BridgeClient.tokenDaysLeft(this)} " +
-                    "day(s) if unused — using the bridge extends it"
-            callerAlive != true && Store.isSetUp(this) ->
-                "● Muse is sleeping — send the pair from Connect Muse"
-            sshAwake != true && Store.isSetUp(this) ->
-                "● Muse is ready — now wake up Termux (tap the Termux box)"
-            missing == 0 -> "● All ready — tap a yellow node to open its setting"
-            else -> "● $missing step(s) left — tap a yellow node"
+        // Legend: ALL problems, not just the first (plan step 6).
+        legendBox.removeAllViews()
+        val p = Ui.palette(this)
+        val problems = items.filter {
+            it.needsAttention && it.id != HealthCheck.RECENTS &&
+                // During first setup, unfinished is not an error
+                // list — the wizard teaches it. Once set up, every
+                // breakage is named.
+                (Store.isSetUp(this) || it.id in listOf(
+                    HealthCheck.INTERNET, HealthCheck.ACCESSIBILITY,
+                    HealthCheck.NOTIF, HealthCheck.BATTERY,
+                    HealthCheck.API))
+        }
+        if (!Store.hasEmail(this)) {
+            Ui.text(legendBox,
+                "Pick your Gmail and the map goes live", 13f)
+                .apply { gravity = Gravity.CENTER }
+        } else if (problems.isEmpty()) {
+            Ui.text(legendBox, when {
+                !Store.isSetUp(this) ->
+                    "● Setup in progress — continue setup below"
+                callerAlive != true ->
+                    "● Muse is sleeping — send the pair from Connect Muse"
+                else -> "● All ready"
+            }, 13f).apply { gravity = Gravity.CENTER }
+        } else {
+            for (item in problems) {
+                val line = Ui.text(legendBox,
+                    (if (item.broken) "● " else "◐ ") +
+                        "${item.title}: ${item.reason}" +
+                        if (item.fix != HealthCheck.Fix.NONE)
+                            "  — tap to fix" else "",
+                    13f, if (item.broken) p.error else p.text)
+                line.gravity = Gravity.CENTER
+                line.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3))
+                if (item.fix != HealthCheck.Fix.NONE)
+                    line.setOnClickListener { openFix(item) }
+            }
         }
         updateDrawerStatus()
+    }
+
+    /** Tap-to-fix: straight to the exact step/screen. */
+    private fun openFix(item: HealthCheck.Item) {
+        when (item.fix) {
+            HealthCheck.Fix.GATE -> showControlGatePopup()
+            HealthCheck.Fix.POWER_ADB -> startActivity(
+                Intent(this, WizardActivity::class.java)
+                    .putExtra("section", 2).putExtra("power", 1))
+            HealthCheck.Fix.POWER_SHIZUKU -> startActivity(
+                Intent(this, WizardActivity::class.java)
+                    .putExtra("section", 2).putExtra("power", 0))
+            HealthCheck.Fix.NOTIF ->
+                if (android.os.Build.VERSION.SDK_INT >= 33)
+                    requestPermissions(arrayOf(
+                        android.Manifest.permission.POST_NOTIFICATIONS), 11)
+            HealthCheck.Fix.BATTERY -> try {
+                startActivity(Intent(
+                    android.provider.Settings
+                        .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:$packageName")))
+            } catch (e: Exception) { }
+            HealthCheck.Fix.AUTOSTART -> startActivity(
+                Intent(this, WizardActivity::class.java))
+            HealthCheck.Fix.EMAIL -> EmailPicker.pick(this)
+            HealthCheck.Fix.SETUP_STEP2 -> startActivity(
+                Intent(this, SetupActivity::class.java)
+                    .putExtra("goto_step", 1))
+            HealthCheck.Fix.SETUP -> startActivity(
+                Intent(this, SetupActivity::class.java))
+            HealthCheck.Fix.SETUP_STEP6 -> startActivity(
+                Intent(this, SetupActivity::class.java)
+                    .putExtra("goto_step", 5))
+            HealthCheck.Fix.BRIDGE_SWITCH -> toggleBridge()
+            HealthCheck.Fix.TERMUX ->
+                onMapNode(BridgeMapView.Node.PHONE)
+            HealthCheck.Fix.CONNECT -> startActivity(
+                Intent(this, TokensActivity::class.java))
+            HealthCheck.Fix.NONE -> {}
+        }
     }
 
     private fun onMapNode(node: BridgeMapView.Node) {
@@ -497,25 +516,17 @@ class MainActivity : Activity() {
     private fun updateDrawerStatus() {
         val tv = drawerStatus ?: return
         val p = Ui.palette(this)
-        val fb = SetupState.firebaseReady(this)
-        val line = when {
+        val items = HealthCheck.evaluate(this)
+        fun h(id: String) = items.first { it.id == id }
+        val broken = items.count { it.broken }
+        tv.text = when {
             !Store.isSetUp(this) -> "○ Bridge not set up"
-            sheetOk == false -> "● Bridge not answering"
-            tokenOk == false -> "● Script approval pending"
-            sheetOk == true -> "● Bridge live"
-            else -> "◐ Bridge checking…"
-        }
-        tv.text = line + when {
-            fb && Store.get(this, Store.K_FB_ERROR) == null ->
-                " · Firebase ready"
-            Store.get(this, Store.K_FB_ERROR) != null ->
-                " · Firebase problem"
-            else -> " · Firebase not ready — step 6"
-        }
+            broken > 0 -> "● $broken problem(s) — see the map"
+            else -> "● Bridge live · Firebase ready"
+        } + " · " + h(HealthCheck.FIREBASE).reason
         tv.setTextColor(when {
-            sheetOk == true && tokenOk != false && fb &&
-                Store.get(this, Store.K_FB_ERROR) == null -> p.success
-            sheetOk == false || tokenOk == false -> p.error
+            Store.isSetUp(this) && broken == 0 -> p.success
+            broken > 0 && Store.isSetUp(this) -> p.error
             else -> p.textDim
         })
     }
@@ -843,6 +854,9 @@ class MainActivity : Activity() {
         }
         thread {
             val banner = SshCheck.banner()
+            HealthCheck.recordProbe(this, HealthCheck.TERMUX,
+                banner != null,
+                if (banner != null) "sshd awake" else "sshd asleep")
             runOnUiThread {
                 sshAwake = banner != null
                 refreshMap()
@@ -864,6 +878,17 @@ class MainActivity : Activity() {
                 d.requestMethod = "DELETE"; d.responseCode
                 ok
             } catch (e: Exception) { false } else null
+            if (fb != null && tok != null) {
+                if (!HealthCheck.internetOn(this))
+                    HealthCheck.recordProbe(this,
+                        HealthCheck.FIREBASE, null, "no internet")
+                else HealthCheck.recordProbe(this,
+                    HealthCheck.FIREBASE, firebaseOk == true,
+                    if (firebaseOk == true) "database ok"
+                    else "database refused the test — check rules (step 6.5)")
+                if (firebaseOk == true)
+                    Store.remove(this, Store.K_FB_ERROR)
+            }
             runOnUiThread { refreshMap() }
         }
         thread {
@@ -876,6 +901,17 @@ class MainActivity : Activity() {
                 if ((e.message ?: "").contains("403")) tokenOk = false
                 false
             } else false
+            if (url != null && token != null) {
+                if (!HealthCheck.internetOn(this))
+                    HealthCheck.recordProbe(this,
+                        HealthCheck.SCRIPT, null, "no internet")
+                else HealthCheck.recordProbe(this,
+                    HealthCheck.SCRIPT, alive, when {
+                        alive -> "sheet + script ok"
+                        tokenOk == false -> "token mismatch / approval pending"
+                        else -> "not answering"
+                    })
+            }
             runOnUiThread {
                 callerAlive = alive
                 if (Store.isSetUp(this)) sheetOk = alive

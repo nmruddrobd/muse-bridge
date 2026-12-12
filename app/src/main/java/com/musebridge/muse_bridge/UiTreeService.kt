@@ -148,7 +148,7 @@ class UiTreeService : AccessibilityService() {
                 "OK — Apps Script API is ON. Back to setup, " +
                     "step 3 is ready.",
                 SetupActivity::class.java, autoCancel = true,
-                fullScreen = true)
+                fullScreen = true, gotoStep = 2)
             startActivity(
                 android.content.Intent(this, SetupActivity::class.java)
                     .putExtra("goto_step", 2)

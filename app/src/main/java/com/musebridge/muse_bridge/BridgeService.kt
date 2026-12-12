@@ -46,6 +46,9 @@ class BridgeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
+        Store.put(this, "last_boot_return",
+            System.currentTimeMillis().toString())
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Muse Bridge", NotificationManager.IMPORTANCE_LOW)
@@ -82,6 +85,7 @@ class BridgeService : Service() {
     }
 
     override fun onDestroy() {
+        if (instance == this) instance = null
         running = false
         closeSession()
         super.onDestroy()
@@ -597,5 +601,10 @@ class BridgeService : Service() {
         }
 
         fun isOn(ctx: Context): Boolean = Store.get(ctx, Store.K_BRIDGE_ON) == "1"
+
+        @Volatile var instance: BridgeService? = null
+
+        /** Actual running state, not the stored ON flag. */
+        fun isRunning(): Boolean = instance != null
     }
 }
