@@ -28,8 +28,36 @@ class UiTreeService : AccessibilityService() {
         val info: AccessibilityNodeInfo
     )
 
-    override fun onServiceConnected() { instance = this }
-    override fun onDestroy() { if (instance == this) instance = null; super.onDestroy() }
+    override fun onServiceConnected() {
+        instance = this
+        apiHandler.post(apiPoll)
+    }
+    override fun onDestroy() {
+        apiHandler.removeCallbacks(apiPoll)
+        if (instance == this) instance = null
+        super.onDestroy()
+    }
+
+    // Events alone can miss the On page: the scan may run while
+    // it still loads, then no further event fires (live,
+    // 2026-12-13). Poll every 3s, but only while step 2 is
+    // actually pending — Gmail picked and API not yet ON.
+    private val apiHandler =
+        android.os.Handler(android.os.Looper.getMainLooper())
+    private val apiPoll = object : Runnable {
+        override fun run() {
+            try {
+                if (EmailPicker.current(this@UiTreeService) != null &&
+                    (!SetupState.load(this@UiTreeService)
+                        .done(SetupState.STEP_SCRIPT_API) ||
+                        Store.get(this@UiTreeService,
+                            Store.K_API_OFF) == "1"))
+                    detectApiOn(rootInActiveWindow
+                        ?.packageName?.toString())
+            } catch (e: Exception) { /* keep polling */ }
+            apiHandler.postDelayed(this, 3000)
+        }
+    }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         lastEventAt = System.currentTimeMillis()
         detectAutostart(event?.packageName?.toString())

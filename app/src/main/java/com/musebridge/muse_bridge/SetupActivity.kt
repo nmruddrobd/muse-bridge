@@ -348,6 +348,11 @@ class SetupActivity : Activity() {
                 "Database link captured", "Database rules published",
                 "Firebase tested and ready")
             var advanced = false
+            // A step un-ticked elsewhere (service saw API OFF)
+            // must re-arm: when it completes again that is a
+            // fresh advance with OK + auto-return, not silence.
+            for (i in 0..5) if (!done[i]) known[i] = false
+            for (i in 0..5) if (!subDone[i]) knownSub[i] = false
             for (i in 0..4) {
                 if (done[i] && !known[i]) {
                     known[i] = true
