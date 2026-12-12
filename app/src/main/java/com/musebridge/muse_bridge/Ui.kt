@@ -318,6 +318,18 @@ object Ui {
         return b
     }
 
+    /** Completed style, same everywhere (owner's design): a
+     *  finished thing looks finished — success colour, dimmed,
+     *  disabled, not tappable. */
+    fun doneStyle(b: Button) {
+        val p = palette(b.context)
+        b.isEnabled = false
+        b.alpha = 0.75f
+        b.setTextColor(p.success)
+        b.background = rounded(b.context, p.surface, 14, p.success)
+        b.elevation = 0f
+    }
+
     /** Navigation row: gradient monogram tile + title/subtitle + chevron. */
     fun navRow(parent: LinearLayout, mono: String, title: String, subtitle: String,
                onClick: () -> Unit) {

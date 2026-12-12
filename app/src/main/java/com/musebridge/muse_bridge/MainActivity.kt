@@ -498,7 +498,8 @@ class MainActivity : Activity() {
         side.addView(toggleRow)
         divider()
         Ui.label(side, "Bridge tools")
-        updateBtn = Ui.ghostButton(side, "Update bridge script") {
+        updateBtn = Ui.ghostButton(side,
+            "Update bridge script (only if app asks)") {
             drawerLayout.closeDrawers(); updateBridge() }
         fastBtn = Ui.ghostButton(side, "Set up Firebase") {
             drawerLayout.closeDrawers(); setupFirebase() }
@@ -624,9 +625,14 @@ class MainActivity : Activity() {
             if (setUp) android.view.View.VISIBLE else android.view.View.GONE
         reauthBtn.visibility =
             if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
-        fastBtn.text = if (SetupState.firebaseReady(this))
-            "Firebase ready ✓" else
-            "Set up Firebase (step 6)"
+        if (SetupState.firebaseReady(this)) {
+            fastBtn.text = "Firebase ready ✓ — done"
+            Ui.doneStyle(fastBtn)
+        } else {
+            fastBtn.text = "Set up Firebase (step 6)"
+            fastBtn.isEnabled = true
+            fastBtn.alpha = 1f
+        }
         drawerEmail?.text = email ?: "No Gmail picked"
         refreshToggle(setUp)
         if (!permPopupShown) {
@@ -780,12 +786,20 @@ class MainActivity : Activity() {
      *  deployments -> Edit -> New version. Same URL, same token. */
     private fun updateBridge() {
         Ui.dialog(this, "Update bridge script",
-            "1. Tap Copy code below.\n" +
-                "2. Open your Sheet -> Extensions -> Apps Script.\n" +
-                "3. Select all, paste, save.\n" +
+            "What is this? Rarely, a new app version needs newer " +
+                "bridge code in your Google account. The app " +
+                "tells you when — if it has not asked, do " +
+                "nothing here.\n\n" +
+                "When the app asks:\n" +
+                "1. Tap Copy code below.\n" +
+                "2. Open Apps Script and open your existing " +
+                "\"Muse Bridge\" project (never a new one).\n" +
+                "3. Select all, paste, save. Do not tap inside " +
+                "the code text (it zooms big).\n" +
                 "4. Deploy -> Manage deployments -> Edit (pencil) -> " +
                 "Version: New version -> Deploy.\n\n" +
-                "Same URL, same token — nothing is recreated.",
+                "Same URL, same token — nothing is recreated, " +
+                "no duplicate.",
             "Copy code", {
                 val cm = getSystemService(
                     android.content.ClipboardManager::class.java)
@@ -793,7 +807,7 @@ class MainActivity : Activity() {
                     .newPlainText("Muse Bridge script", ScriptSource.CODE_GS))
                 android.widget.Toast.makeText(this, "Code copied",
                     android.widget.Toast.LENGTH_SHORT).show()
-                EmailPicker.open(this, "https://drive.google.com/drive/my-drive")
+                EmailPicker.open(this, "https://script.google.com/home")
             }, "Cancel", null)
     }
 
