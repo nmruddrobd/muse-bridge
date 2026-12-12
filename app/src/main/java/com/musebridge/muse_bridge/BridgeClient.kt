@@ -109,6 +109,54 @@ object BridgeClient {
         return if (FB_URL.matches(s)) s else null
     }
 
+    /* Firebase console deep links (owner's observation,
+     * 2026-12-12: a link that lands on the console home makes a
+     * new user hunt for the edit option — every setup button
+     * must open the exact screen where its job is done).
+     * Project ID and database instance are read out of the
+     * database URL itself: muse-bridge-x1-default-rtdb is the
+     * instance, muse-bridge-x1 is the project. */
+
+    const val FB_CONSOLE_HOME = "https://console.firebase.google.com/"
+    const val FB_CREATE_PROJECT =
+        "https://console.firebase.google.com/projectcreate"
+
+    /** Database instance name from a database URL, or null. */
+    fun fbInstance(fbUrl: String?): String? =
+        fbUrl?.let { cleanFbUrl(it) }
+            ?.removePrefix("https://")?.substringBefore(".")
+
+    /** Project ID from a database URL, or null. */
+    fun fbProjectId(fbUrl: String?): String? =
+        fbInstance(fbUrl)?.removeSuffix("-default-rtdb")
+
+    /** Project overview; "_" lets the console ask which project. */
+    fun fbProjectLink(projectId: String?): String =
+        "https://console.firebase.google.com/project/" +
+            (projectId?.ifEmpty { null } ?: "_") + "/overview"
+
+    /** Realtime Database page of the project — the Create
+     *  database screen before one exists, the data page with
+     *  the URL at the top after. */
+    fun fbDatabaseLink(projectId: String?): String =
+        "https://console.firebase.google.com/project/" +
+            (projectId?.ifEmpty { null } ?: "_") + "/database"
+
+    /** The database's Data tab, link shown at the top. */
+    fun fbDataLink(fbUrl: String?): String {
+        val pid = fbProjectId(fbUrl) ?: return fbDatabaseLink(null)
+        return "https://console.firebase.google.com/project/$pid" +
+            "/database/${fbInstance(fbUrl)}/data"
+    }
+
+    /** Straight to the Rules tab editor — no hunting for the
+     *  edit option (step 6.5). */
+    fun fbRulesLink(fbUrl: String?): String {
+        val pid = fbProjectId(fbUrl) ?: return fbDatabaseLink(null)
+        return "https://console.firebase.google.com/project/$pid" +
+            "/database/${fbInstance(fbUrl)}/rules"
+    }
+
     /** Rules the user pastes into their Firebase console: only the
      *  space named by their token hash is readable/writable. */
     fun fbRules(tokenHash: String): String =

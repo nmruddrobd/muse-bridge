@@ -151,7 +151,21 @@ class SetupActivity : Activity() {
             screen.contains("rules have been published", true) ||
             screen.contains("Your rules have been updated", true)
 
+        // Remember the project ID the moment it is visible — in
+        // the console address bar or inside the database URL —
+        // so later buttons deep-link to this project's exact
+        // screens instead of the console home.
+        val screenProjectId = Regex(
+            """console\.firebase\.google\.com/(?:u/\d+/)?project/([a-z][a-z0-9-]*)""")
+            .find(screen)?.groupValues?.get(1)
+            ?.takeIf { it != "_" }
+        val seenProjectId = screenProjectId
+            ?: BridgeClient.fbProjectId(anyFbUrl)
+
         var changed = false
+        if (seenProjectId != null && st.fbProject != seenProjectId) {
+            st.fbProject = seenProjectId; changed = true
+        }
         fun mark(step: String) {
             if (!st.done(step)) { st.mark(step); changed = true }
         }
@@ -989,9 +1003,13 @@ class SetupActivity : Activity() {
             Ui.text(card, "6.${current + 1} · $title", 16f, p.text,
                 bold = true)
         }
-        fun openConsole() {
-            EmailPicker.open(this, "https://console.firebase.google.com/")
+        // Every button opens the exact screen its job is done
+        // on (owner's observation, 2026-12-12) — never the
+        // console home with "now find it yourself".
+        fun openConsole(url: String = BridgeClient.FB_CONSOLE_HOME) {
+            EmailPicker.open(this, url)
         }
+        val fbPid = st.fbProject ?: BridgeClient.fbProjectId(st.fbUrl)
 
         if (allDone) {
             Ui.text(card, "Firebase ready ✓", 16f, p.success, bold = true)
@@ -1008,9 +1026,10 @@ class SetupActivity : Activity() {
         when (current) {
             0 -> {
                 subHead("Open the Firebase console")
-                Ui.text(card, "One small job: open the console under " +
-                    "your picked Gmail. Accept the Firebase terms " +
-                    "if Google asks (one time only).")
+                Ui.text(card, "One small job: tap the button — it " +
+                    "opens the console under your picked Gmail. " +
+                    "Accept the Firebase terms if Google asks " +
+                    "(one time only), then come back here.")
                 guideImage(card, R.drawable.guide_fb_console,
                     "The Firebase console home. If it is already " +
                     "open, the app notices by itself and moves on.")
@@ -1036,11 +1055,22 @@ class SetupActivity : Activity() {
                     "Create project → wait for “Your project is " +
                     "ready” → Continue.")
                 guideImage(card, R.drawable.guide_fb_project,
-                    "No project yet? Tap this box. If the muse-bridge " +
-                    "card is already here, open it instead — the app " +
-                    "notices and moves on by itself.")
-                Ui.primaryButton(card, "Open Firebase console") {
-                    openConsole()
+                    "The button below opens your project list. If " +
+                    "the muse-bridge card is there, tap it — the " +
+                    "app notices and moves on by itself.")
+                if (fbPid != null) {
+                    Ui.primaryButton(card,
+                        "Open your ${Config.FIREBASE_PROJECT_NAME} project") {
+                        openConsole(BridgeClient.fbProjectLink(fbPid))
+                    }
+                } else {
+                    Ui.primaryButton(card, "Open your project list") {
+                        openConsole()
+                    }
+                    Ui.ghostButton(card,
+                        "No project card? Create a new project") {
+                        openConsole(BridgeClient.FB_CREATE_PROJECT)
+                    }
                 }
                 waitingRow(card, "watching for your project")
                 Ui.ghostButton(card, "Project is open ✓") {
@@ -1049,18 +1079,20 @@ class SetupActivity : Activity() {
             }
             2 -> {
                 subHead("Create the Realtime Database")
-                Ui.text(card, "In your ${Config.FIREBASE_PROJECT_NAME} " +
-                    "project: left menu Build → Realtime Database → " +
-                    "Create database → choose the location Google " +
+                Ui.text(card, "Tap the button — it opens the " +
+                    "Realtime Database page of your " +
+                    "${Config.FIREBASE_PROJECT_NAME} project " +
+                    "directly, no menu hunting. There: Create " +
+                    "database → choose the location Google " +
                     "suggests → Next → Start in locked mode → Enable.")
                 Ui.text(card, "Already see a database page with a URL " +
                     "at the top? Then this job is already done — " +
                     "tap the button below.")
                 guideImage(card, R.drawable.guide_fb_database,
-                    "Build → Realtime Database, then this button. " +
+                    "This button, on the page the link opens. " +
                     "Locked mode, then Enable.")
-                Ui.primaryButton(card, "Open Firebase console") {
-                    openConsole()
+                Ui.primaryButton(card, "Open Realtime Database page") {
+                    openConsole(BridgeClient.fbDatabaseLink(fbPid))
                 }
                 waitingRow(card, "watching for the database page")
                 Ui.ghostButton(card, "Database is created ✓") {
@@ -1079,6 +1111,12 @@ class SetupActivity : Activity() {
                 guideImage(card, R.drawable.guide_fb_url,
                     "Copy this link at the top of the database page. " +
                     "The app catches it by itself.")
+                Ui.primaryButton(card,
+                    "Open database page — link is at the top") {
+                    openConsole(if (st.fbUrl != null)
+                        BridgeClient.fbDataLink(st.fbUrl)
+                    else BridgeClient.fbDatabaseLink(fbPid))
+                }
                 if (BridgeClient.cleanFbUrl(clipboardText()) != null) {
                     Ui.text(card, "✓ Database link copied — captured " +
                         "automatically.", 14.5f, p.success, bold = true)
@@ -1108,6 +1146,7 @@ class SetupActivity : Activity() {
                     }
                     val s2 = SetupState.load(this)
                     s2.fbUrl = fb
+                    s2.fbProject = BridgeClient.fbProjectId(fb)
                     SetupState.save(this, s2)
                     markAndShow(SetupState.STEP_FB_URL)
                 }
@@ -1119,20 +1158,25 @@ class SetupActivity : Activity() {
             4 -> {
                 subHead("Paste the database rules")
                 Ui.text(card, "Your database link is saved ✓. One " +
-                    "more job: tap “Copy database rules” below, go " +
-                    "back to the console Rules tab, delete what is " +
-                    "there, paste, and tap Publish. Without this " +
-                    "the database refuses everyone, including you. " +
+                    "tap below does both jobs: it copies the rules " +
+                    "and opens your database's Rules edit page " +
+                    "directly — nothing to hunt for. On that page: " +
+                    "tap inside the rules box, select all, delete, " +
+                    "paste, then tap Publish. Without this the " +
+                    "database refuses everyone, including you. " +
                     "The app tests again by itself after this.")
                 guideImage(card, R.drawable.guide_fb_rules,
-                    "Paste in the Rules tab, then tap Publish.")
-                Ui.primaryButton(card, "Copy database rules") {
+                    "The link opens this exact page. Paste in the " +
+                    "box, then tap Publish — the red-circled button.")
+                Ui.primaryButton(card,
+                    "Copy rules + open Rules edit page") {
                     val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
                     copy("Firebase rules",
                         BridgeClient.fbRules(BridgeClient.sha256Hex(token)))
+                    openConsole(BridgeClient.fbRulesLink(st.fbUrl))
                 }
-                Ui.ghostButton(card, "Open Firebase console") {
-                    openConsole()
+                Ui.ghostButton(card, "Open Rules edit page only") {
+                    openConsole(BridgeClient.fbRulesLink(st.fbUrl))
                 }
                 waitingRow(card, "watching for the rules to publish")
                 Ui.ghostButton(card, "Rules are published ✓") {
@@ -1202,6 +1246,7 @@ class SetupActivity : Activity() {
                         lastFbError = null
                         val s2 = SetupState.load(this)
                         s2.fbUrl = fb
+                        s2.fbProject = BridgeClient.fbProjectId(fb)
                         // A passing test proves every sub-step.
                         s2.mark(SetupState.STEP_FB_CONSOLE)
                         s2.mark(SetupState.STEP_FB_PROJECT)
