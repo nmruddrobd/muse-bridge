@@ -554,7 +554,10 @@ class BridgeService : Service() {
         for (seq in seqs) {
             if (seq != lastCallerSeq + 1) break
             lastActivityMs = System.currentTimeMillis()
-            val bytes = Base64.decode(obj.optString(seq.toString()), Base64.DEFAULT)
+            val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+            val bytes = try {
+                BridgeCrypto.decrypt(token, obj.optString(seq.toString()))
+            } catch (e: Exception) { ByteArray(0) }
             if (seq <= 3) BridgeLog.add(this,
                 "firebase c$seq ${bytes.size}B: " +
                     String(bytes.take(24).toByteArray()).replace("\n", " "))
@@ -579,8 +582,9 @@ class BridgeService : Service() {
         while (off < bytes.size) {
             val end = minOf(off + 60000, bytes.size)
             phoneSeq++
-            val b64 = Base64.encodeToString(
-                bytes.copyOfRange(off, end), Base64.NO_WRAP)
+            val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+            val b64 = BridgeCrypto.encrypt(token,
+                bytes.copyOfRange(off, end))
             if (phoneSeq <= 3) BridgeLog.add(this,
                 "firebase p$phoneSeq ${end - off}B: " +
                     String(bytes.copyOfRange(off, minOf(off + 24, end)))

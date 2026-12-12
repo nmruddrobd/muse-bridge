@@ -86,3 +86,13 @@ verify — full detail in `TERMUX-SETUP.md`):
 - In the Apps Script editor, never tap inside the code area
   (boundary rule in `SKILL.md`).
 - Stop immediately if the owner takes the phone or says wait.
+
+## Encryption (all transports)
+
+Session bytes are end-to-end encrypted on every server — own
+Firebase or a borrowed public MQTT broker, the server only sees
+ciphertext. Envelope: `enc1:` + Base64(iv || AES-256-GCM
+ciphertext), key = SHA-256("muse-bridge-enc-v1:" + token).
+Encrypt caller→phone chunks the same way; decrypt phone→caller
+chunks before feeding SSH. Plain Base64 from an older caller is
+still accepted by the phone, but new callers must encrypt.

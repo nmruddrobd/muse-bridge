@@ -948,7 +948,7 @@ class SetupActivity : Activity() {
             "The link stays the same. The steps below are only " +
             "for the very first deployment.", 15f, p.error, bold = true)
         val steps = listOf(
-            "Open your existing bridge script project (step 3, under your Gmail) — never a second project.",
+            "Open your existing bridge script project (step 3, under your Gmail) — never a second project. Its name may still say “Untitled project” if it was never renamed: that IS your project, open that one. (A template copy arrives already named “Muse Bridge”.)",
             "First time only: Tap Deploy → New deployment.",
             "“Select type” gear icon → choose “Web app”.",
             "Configuration opens: Execute as: Me.  Who has access: Anyone.",
@@ -962,7 +962,9 @@ class SetupActivity : Activity() {
             Ui.text(card, "${i + 1}.  $s", 14.5f, p.text)
         }
         guideImage(card, R.drawable.guide_project,
-            "① Open your Muse Bridge project — the editor opens.")
+            "① Open your project row — it may say “Muse Bridge” " +
+            "or still “Untitled project”; either way that row is " +
+            "yours, tap it and the editor opens.")
         guideImage(card, R.drawable.guide_deploy,
             "② Tap the blue “Deploy” button (top right). " +
             "A menu opens — choose “New deployment” next.")
