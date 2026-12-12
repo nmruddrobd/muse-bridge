@@ -60,7 +60,7 @@ User journey in one line: **pick email → copy Sheet → deploy → paste URL �
 - Token rotation: regenerate in app, update Sheet Tokens tab via the
   bridge itself, old token dies.
 
-### 5. Fast lane (Firebase, guided manual)
+### 5. Firebase (Firebase, guided manual)
 - Optional, after the bridge is live. Console link opens under the
   picked email; user creates a Firebase project + Realtime Database,
   pastes the database URL into the app, copies the rules text the app
@@ -123,7 +123,7 @@ User journey in one line: **pick email → copy Sheet → deploy → paste URL �
 ## Implementation status — v0.11.0 (2026-12-12)
 Implemented: email picker + authuser links, guided setup (template
 copy step, deploy guide, paste URL with claim+ping truthful states,
-token rotate), guided fast lane, script phone_* actions + one-time
+token rotate), guided Firebase, script phone_* actions + one-time
 claim, OAuth/auto-provisioning code and Config secret removed.
 Pending: annotated deploy screenshots, fresh-account test.
 
@@ -209,7 +209,7 @@ Pending: annotated deploy screenshots, fresh-account test.
   needed (deployed URL, or a shared Sheet/Firebase both sides can write).
 - Trigger limits if used as the engine: minimum interval 1 minute,
   consumer quota ~90 min trigger runtime/day; latency would be up to
-  ~1 min per hop vs seconds for the deployed URL + Firebase fast lane.
+  ~1 min per hop vs seconds for the deployed URL + Firebase Firebase.
 - Verdict: deploy step stays; it is one guided step with pictures.
   Run-only would trade that one step for ~minute-scale latency and
   still needs an inbound channel. Decision remains the owner's.

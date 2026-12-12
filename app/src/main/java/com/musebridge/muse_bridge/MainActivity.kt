@@ -21,7 +21,7 @@ class MainActivity : Activity() {
     private lateinit var legendLine: TextView
     private var sshAwake: Boolean? = null
     private var callerAlive: Boolean? = null
-    private var laneOk: Boolean? = null
+    private var firebaseOk: Boolean? = null
     private var sheetOk: Boolean? = null
     private var tokenOk: Boolean? = null
     private var permPopupShown = false
@@ -148,10 +148,10 @@ class MainActivity : Activity() {
                 callerAlive == true -> D
                 else -> BridgeMapView.State.SLEEPING
             },
-            BridgeMapView.Node.FASTLANE to when {
+            BridgeMapView.Node.FIREBASE to when {
                 Store.get(this, Store.K_FB_URL) == null -> O
-                laneOk == true -> D
-                laneOk == false -> BridgeMapView.State.BROKEN
+                firebaseOk == true -> D
+                firebaseOk == false -> BridgeMapView.State.BROKEN
                 else -> M
             },
             BridgeMapView.Node.NOTIF to if (notifOn) D else M,
@@ -180,10 +180,10 @@ class MainActivity : Activity() {
                 tokenOk == false -> "token mismatch"
                 else -> "sheet + script ok"
             },
-            BridgeMapView.Node.FASTLANE to when {
-                Store.get(this, Store.K_FB_URL) == null -> "optional"
-                laneOk == false -> "lane blocked"
-                laneOk == true -> "lane ok"
+            BridgeMapView.Node.FIREBASE to when {
+                Store.get(this, Store.K_FB_URL) == null -> "not set up"
+                firebaseOk == false -> "database blocked"
+                firebaseOk == true -> "database ok"
                 else -> "checking"
             },
             BridgeMapView.Node.CALLER to when {
@@ -195,7 +195,7 @@ class MainActivity : Activity() {
                 if (sshAwake == true) "sshd awake" else "sshd asleep"
         )
         mapView.bridgeOn = BridgeService.isOn(this)
-        mapView.fastLane = Store.get(this, Store.K_FB_URL) != null
+        mapView.firebase = Store.get(this, Store.K_FB_URL) != null
         mapView.invalidate()
         val missing = mapView.states.values.count { it == M || it == BridgeMapView.State.BROKEN }
         legendLine.text = when {
@@ -206,10 +206,10 @@ class MainActivity : Activity() {
                 "● Script approval pending — tap the Google bridge box"
             !BridgeService.isOn(this) && Store.isSetUp(this) ->
                 "● Bridge is OFF — turn the switch on"
-            laneOk == false ->
-                "● Fast lane blocked — tap the Fast lane box"
+            firebaseOk == false ->
+                "● Firebase blocked — tap the Firebase box"
             Store.isSetUp(this) && Store.get(this, Store.K_FB_URL) == null ->
-                "● Fast lane optional — open the menu, tap Set up fast lane"
+                "● Firebase is next — open the menu, tap Set up Firebase"
             callerAlive != true && Store.isSetUp(this) ->
                 "● Muse is sleeping — send the pair from Connect Muse"
             sshAwake != true && Store.isSetUp(this) ->
@@ -283,16 +283,16 @@ class MainActivity : Activity() {
                     startActivity(Intent(this, SetupActivity::class.java))
                 else -> EmailPicker.pick(this)
             }
-            BridgeMapView.Node.FASTLANE -> if (done)
-                Ui.dialog(this, "Fast lane ready ✓",
-                    "Data travels through your own Firebase — fast.", "OK", {})
-            else if (laneOk == false)
-                Ui.dialog(this, "Fast lane blocked",
-                    "Your Firebase lane refused the app's own test. " +
-                        "Open setup step 5 — copy the rules again, " +
+            BridgeMapView.Node.FIREBASE -> if (done)
+                Ui.dialog(this, "Firebase ready ✓",
+                    "Data travels through your own Firebase.", "OK", {})
+            else if (firebaseOk == false)
+                Ui.dialog(this, "Firebase blocked",
+                    "Your Firebase database refused the app's own test. " +
+                        "Open setup step 6.5 — copy the rules again, " +
                         "Publish in the console, then test.",
-                    "Open setup", { setupFastLane() }, "Later", {})
-            else setupFastLane()
+                    "Open setup", { setupFirebase() }, "Later", {})
+            else setupFirebase()
             BridgeMapView.Node.NOTIF -> if (done)
                 Ui.dialog(this, "Notifications on ✓",
                     "Bridge ON/OFF and live state live in the notification.", "OK", {})
@@ -339,7 +339,7 @@ class MainActivity : Activity() {
             sheetOk == true -> "● Bridge live"
             else -> "◐ Bridge checking…"
         }
-        tv.text = line + (if (fb) " · Fast lane ready" else " · Fast lane pending")
+        tv.text = line + (if (fb) " · Firebase ready" else " · Firebase pending")
         tv.setTextColor(when {
             sheetOk == true && tokenOk != false -> p.success
             sheetOk == false || tokenOk == false -> p.error
@@ -452,8 +452,8 @@ class MainActivity : Activity() {
         Ui.label(side, "Bridge tools")
         updateBtn = Ui.ghostButton(side, "Update bridge script") {
             drawerLayout.closeDrawers(); updateBridge() }
-        fastBtn = Ui.ghostButton(side, "Set up fast lane (your Firebase)") {
-            drawerLayout.closeDrawers(); setupFastLane() }
+        fastBtn = Ui.ghostButton(side, "Set up Firebase") {
+            drawerLayout.closeDrawers(); setupFirebase() }
         reauthBtn = Ui.ghostButton(side, "Change Gmail") {
             drawerLayout.closeDrawers(); EmailPicker.pick(this) }
         val spacer = android.view.View(this)
@@ -542,7 +542,7 @@ class MainActivity : Activity() {
         if (Store.get(this, Store.K_BRIDGE_ON) == "1" && Store.isSetUp(this)) {
             BridgeService.start(this)
         }
-        // Fast lane exists locally but Muse learns it from the
+        // Firebase exists locally but Muse learns it from the
         // bridge — re-sync fb_url there through the script.
         val fbLocal = Store.get(this, Store.K_FB_URL)
         if (fbLocal != null && Store.isSetUp(this)) thread {
@@ -575,8 +575,8 @@ class MainActivity : Activity() {
         reauthBtn.visibility =
             if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
         fastBtn.text = if (Store.get(this, Store.K_FB_URL) != null)
-            "Fast lane ready ✓" else
-            "Set up fast lane (your Firebase)"
+            "Firebase ready ✓" else
+            "Set up Firebase"
         drawerEmail?.text = email ?: "No Gmail picked"
         refreshToggle(setUp)
         if (!permPopupShown) {
@@ -594,23 +594,23 @@ class MainActivity : Activity() {
         refreshMap()
         autoEnableUiControl()
         thread {
-            // Sweep old fast-lane session folders (>1 day marker file).
+            // Sweep old fast-space session folders (>1 day marker file).
             try {
                 val fb = Store.get(this, Store.K_FB_URL)
                 val tok = Store.get(this, Store.K_MUSE_TOKEN)
                 if (fb != null && tok != null) {
-                    val lane = BridgeClient.sha256Hex(tok)
+                    val space = BridgeClient.sha256Hex(tok)
                     val day = System.currentTimeMillis() / 86400000
                     val last = Store.get(this, "fb_sweep_day")?.toLongOrNull() ?: 0
                     if (day > last) {
-                        val u = java.net.URL("$fb/s/$lane.json?shallow=true")
+                        val u = java.net.URL("$fb/s/$space.json?shallow=true")
                         val c = u.openConnection() as java.net.HttpURLConnection
                         val body = c.inputStream.bufferedReader().readText()
                         val keys = org.json.JSONObject(body).keys()
                         while (keys.hasNext()) {
                             val k = keys.next()
                             if (k != "selftest") {
-                                val d = java.net.URL("$fb/s/$lane/$k.json")
+                                val d = java.net.URL("$fb/s/$space/$k.json")
                                     .openConnection() as java.net.HttpURLConnection
                                 d.requestMethod = "DELETE"; d.responseCode
                             }
@@ -628,17 +628,17 @@ class MainActivity : Activity() {
             }
         }
         thread {
-            // Fast lane truth: write+read own lane, never trust config.
+            // Firebase truth: write+read own database, never trust config.
             val fb = Store.get(this, Store.K_FB_URL)
             val tok = Store.get(this, Store.K_MUSE_TOKEN)
-            laneOk = if (fb != null && tok != null) try {
-                val lane = BridgeClient.sha256Hex(tok)
-                val u = java.net.URL("$fb/s/$lane/selftest.json")
+            firebaseOk = if (fb != null && tok != null) try {
+                val space = BridgeClient.sha256Hex(tok)
+                val u = java.net.URL("$fb/s/$space/selftest.json")
                 val c = u.openConnection() as java.net.HttpURLConnection
                 c.requestMethod = "PUT"; c.doOutput = true
                 c.outputStream.use { it.write("\"ok\"".toByteArray()) }
                 val ok = c.responseCode in 200..299
-                val d = java.net.URL("$fb/s/$lane/selftest.json")
+                val d = java.net.URL("$fb/s/$space/selftest.json")
                     .openConnection() as java.net.HttpURLConnection
                 d.requestMethod = "DELETE"; d.responseCode
                 ok
@@ -718,9 +718,9 @@ class MainActivity : Activity() {
         bridgeToggleLabel.setTextColor(if (on) p.success else p.textDim)
     }
 
-    /** Fast lane is guided manual now (plan step 5): setup step 5
+    /** Firebase is guided manual: wizard step 6, sub-steps 6.1-6.6
      *  walks the console, saves per email, never creates twice. */
-    private fun setupFastLane() {
+    private fun setupFirebase() {
         startActivity(Intent(this, SetupActivity::class.java))
     }
 

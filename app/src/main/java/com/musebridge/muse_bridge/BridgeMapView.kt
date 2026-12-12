@@ -16,13 +16,13 @@ import kotlin.math.hypot
  *  Pinch/drag/double-tap zoom; single tap reports the node. */
 class BridgeMapView(ctx: Context) : View(ctx) {
 
-    enum class Node { PHONE, BRIDGE, CALLER, FASTLANE, NOTIF, BATTERY,
+    enum class Node { PHONE, BRIDGE, CALLER, FIREBASE, NOTIF, BATTERY,
         AUTOSTART, UICONTROL, SHIZUKU, ADB }
     enum class State { DONE, MISSING, OPTIONAL, NOT_NEEDED, BROKEN, SLEEPING }
 
     var states: Map<Node, State> = emptyMap()
     var bridgeOn: Boolean = false
-    var fastLane: Boolean = false
+    var firebase: Boolean = false
     var notes: Map<Node, String> = emptyMap()
     var onNodeTap: ((Node) -> Unit)? = null
 
@@ -74,7 +74,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
             Node.PHONE to (w * 0.16f to h * 0.62f),
             Node.BRIDGE to (w * 0.50f to h * 0.62f),
             Node.CALLER to (w * 0.84f to h * 0.62f),
-            Node.FASTLANE to (w * 0.50f to h * 0.18f),
+            Node.FIREBASE to (w * 0.50f to h * 0.18f),
             Node.NOTIF to (w * 0.10f to h * 0.24f),
             Node.BATTERY to (w * 0.26f to h * 0.12f),
             Node.AUTOSTART to (w * 0.74f to h * 0.12f),
@@ -110,7 +110,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val p = Ui.palette(context)
-        phase += if (!bridgeOn) 0f else if (fastLane) 0.02f else 0.006f
+        phase += if (!bridgeOn) 0f else if (firebase) 0.02f else 0.006f
         if (phase > 1f) phase -= 1f
         canvas.save()
         canvas.translate(tx, ty)
@@ -131,12 +131,12 @@ class BridgeMapView(ctx: Context) : View(ctx) {
             paint.color = p.accent
             paint.alpha = when {
                 !bridgeOn -> 60
-                fastLane -> 255
+                firebase -> 255
                 i == 0 -> 200
                 else -> 70
             }
             canvas.drawPath(path, paint)
-            if (bridgeOn && (fastLane || i == 0)) {
+            if (bridgeOn && (firebase || i == 0)) {
                 val pm = android.graphics.PathMeasure(path, false)
                 val pos = FloatArray(2)
                 pm.getPosTan(pm.length * (1f - (phase + i * 0.33f) % 1f), pos, null)
@@ -221,7 +221,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
             label(x, y + Ui.dp(context, 44), "Google bridge")
         }
         box(Node.CALLER, "Muse")
-        dot(Node.FASTLANE, "Fast lane")
+        dot(Node.FIREBASE, "Firebase")
         dot(Node.NOTIF, "Notif")
         dot(Node.BATTERY, "Battery")
         dot(Node.AUTOSTART, "Autostart")

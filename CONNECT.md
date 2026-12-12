@@ -6,9 +6,9 @@ You received a pair: a bridge URL and a token. Follow this guide.
 POST JSON to the URL: {"token":"<token>","action":"ping"}
 Expect {"ok":true,"label":"Muse","version":"..."}.
 Then {"token":"<token>","action":"info"} returns the Info tab,
-including fb_url (the user's own Firebase fast lane) if ready.
+including fb_url (the user's own Firebase Firebase) if ready.
 
-## 2. Connect (fast lane first)
+## 2. Connect (Firebase first)
 POST {"token":"<token>","action":"request_connect",
 "payload":"{\"session\":\"<uuid>\",\"transport\":\"fast\"}"}
 Poll {"action":"get_request","id":"<id>"} until status is answered.
@@ -16,7 +16,7 @@ SSH bytes then travel as base64 chunks in the user's Firebase:
 {fb_url}/s/{sha256(token)}/{session}/c/{seq}.json  (caller → phone)
 {fb_url}/s/{sha256(token)}/{session}/p/{seq}.json  (phone → caller)
 Close by writing "1" to .../c/closed.json. Delete the session path
-when done. If fast lane is unavailable, fall back to sheet-stream
+when done. If Firebase is unavailable, fall back to sheet-stream
 (actions send_chunk / get_chunks / close_session).
 
 ## 3. Phone control (UI tree)

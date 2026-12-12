@@ -23,7 +23,14 @@ object SetupState {
     const val STEP_UPLOADED = "uploaded"
     const val STEP_DEPLOYED = "deployed"
     const val STEP_PING = "ping"
-    const val STEP_FAST_LANE = "fast_lane"
+    // Firebase is taught one job per wizard step (6-11), never as
+    // one crowded step. STEP_FIREBASE is the final tested state.
+    const val STEP_FB_CONSOLE = "fb_console"
+    const val STEP_FB_PROJECT = "fb_project_ready"
+    const val STEP_FB_DATABASE = "fb_database"
+    const val STEP_FB_URL = "fb_url_copied"
+    const val STEP_FB_RULES = "fb_rules"
+    const val STEP_FIREBASE = "firebase"
 
     data class State(
         var email: String = "",
@@ -76,7 +83,18 @@ object SetupState {
         val email = Store.get(ctx, Store.K_EMAIL) ?: ""
         val map = loadMap(ctx)
         val saved = map.optJSONObject(email.lowercase())
-        if (saved != null) return fromJson(email, saved)
+        if (saved != null) {
+            val st = fromJson(email, saved)
+            // Older records only knew the final Firebase tick. If a
+            // database URL was already saved, every new Firebase
+            // sub-step is already done — ticks never go backwards.
+            if (st.fbUrl != null && !st.done(STEP_FB_URL)) {
+                st.mark(STEP_FB_CONSOLE); st.mark(STEP_FB_PROJECT)
+                st.mark(STEP_FB_DATABASE); st.mark(STEP_FB_URL)
+                st.mark(STEP_FB_RULES); st.mark(STEP_FIREBASE)
+            }
+            return st
+        }
         val st = State(
             email = email,
             sheetId = Store.get(ctx, Store.K_SHEET_ID),
@@ -91,7 +109,11 @@ object SetupState {
         if (st.sheetId != null && st.museToken != null) st.mark(STEP_SEEDED)
         if (st.scriptId != null) st.mark(STEP_SCRIPT)
         if (st.scriptUrl != null) { st.mark(STEP_UPLOADED); st.mark(STEP_DEPLOYED) }
-        if (st.fbUrl != null) st.mark(STEP_FAST_LANE)
+        if (st.fbUrl != null) {
+            st.mark(STEP_FB_CONSOLE); st.mark(STEP_FB_PROJECT)
+            st.mark(STEP_FB_DATABASE); st.mark(STEP_FB_URL)
+            st.mark(STEP_FB_RULES); st.mark(STEP_FIREBASE)
+        }
         if (email.isNotEmpty() && (st.sheetId != null || st.fbProject != null)) save(ctx, st)
         return st
     }

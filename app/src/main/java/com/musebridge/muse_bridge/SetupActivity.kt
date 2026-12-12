@@ -32,14 +32,15 @@ class SetupActivity : Activity() {
     private var currentStep = -1 // -1 = first unfinished step
 
     // 3-second auto-check (owner's design): while the wizard is
-    // alive the app itself watches every step 1-6 — direct state,
-    // clipboard, bridge ping, fast-lane test, and on-screen markers
+    // alive the app itself watches every step 1-6 and Firebase sub-step 6.1-6.6 — direct state,
+    // clipboard, bridge ping, fast-Firebase test, and on-screen markers
     // via the accessibility tree — and the moment a step truly
     // completes it posts an "OK" notification and auto-advances.
     // Never a false OK: a step is only marked on real evidence;
     // the manual "done ✓" buttons stay as the fallback.
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var knownDone: BooleanArray? = null
+    private var knownSubDone: BooleanArray? = null
     @Volatile private var netBusy = false
     private var lastNetAt = 0L
     // Step 5 (owner's design): a copied deployment link is captured
@@ -52,6 +53,8 @@ class SetupActivity : Activity() {
     private var waitStartedAt: Long = 0L
     private var lastCheckText: String = "not checked yet"
     private var dupWarning: String? = null
+    @Volatile private var lastFbError: String? = null
+    @Volatile private var lastFbTestUrl: String? = null
     private val autoCheck = object : Runnable {
         override fun run() {
             try { checkSteps() } catch (e: Exception) { /* keep watching */ }
@@ -116,6 +119,24 @@ class SetupActivity : Activity() {
         val deploySeen = clipScriptUrl != null ||
             Regex("""script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
                 .containsMatchIn(screen)
+        // Firebase markers, one job per step 6-11. Screen text is
+        // only trusted for the exact job it proves; manual confirm
+        // buttons remain the fallback on every card.
+        val fbConsoleSeen = screen.contains("Firebase console") ||
+            screen.contains("Get started by setting up a Firebase project") ||
+            screen.contains("Create a project")
+        val fbProjectSeen = screen.contains("Project overview") ||
+            (screen.contains(Config.FIREBASE_PROJECT_NAME) &&
+                (screen.contains("Realtime Database") ||
+                    screen.contains("Build") ||
+                    screen.contains("Project shortcuts")))
+        val fbDatabaseSeen = clipFbUrl != null ||
+            Regex("""[A-Za-z0-9_-]+-default-rtdb\.firebaseio\.com""")
+                .containsMatchIn(screen) ||
+            (screen.contains("Realtime Database") &&
+                screen.contains("Rules") && screen.contains("Data"))
+        val fbRulesSeen = screen.contains("Rules published") ||
+            screen.contains("rules have been published", true)
 
         var changed = false
         fun mark(step: String) {
@@ -128,35 +149,81 @@ class SetupActivity : Activity() {
             mark(SetupState.STEP_SCRIPT)
             mark(SetupState.STEP_DEPLOYED)
         }
+        if (live && fbConsoleSeen) mark(SetupState.STEP_FB_CONSOLE)
+        if (live && fbProjectSeen) {
+            mark(SetupState.STEP_FB_CONSOLE)
+            mark(SetupState.STEP_FB_PROJECT)
+        }
+        if (live && fbDatabaseSeen) {
+            mark(SetupState.STEP_FB_CONSOLE)
+            mark(SetupState.STEP_FB_PROJECT)
+            mark(SetupState.STEP_FB_DATABASE)
+        }
+        if (live && clipFbUrl != null &&
+            st.done(SetupState.STEP_FB_DATABASE)) {
+            // Capture the copied database link immediately (record
+            // first, test later at step 11) so it is never lost and
+            // never re-created. This alone is not the final tick.
+            if (st.fbUrl != clipFbUrl) { st.fbUrl = clipFbUrl; changed = true }
+            mark(SetupState.STEP_FB_URL)
+        }
+        if (live && fbRulesSeen && st.done(SetupState.STEP_FB_URL))
+            mark(SetupState.STEP_FB_RULES)
         if (changed) SetupState.save(this, st)
 
+        // Main wizard stays 1-6. Firebase jobs are sub-steps
+        // 6.1-6.6 inside step 6, one screen at a time.
+        val subDone = booleanArrayOf(
+            live && st.done(SetupState.STEP_FB_CONSOLE),
+            live && st.done(SetupState.STEP_FB_PROJECT),
+            live && st.done(SetupState.STEP_FB_DATABASE),
+            live && st.done(SetupState.STEP_FB_URL),
+            live && st.done(SetupState.STEP_FB_RULES),
+            live && st.done(SetupState.STEP_FIREBASE))
         val done = booleanArrayOf(
             email != null,
             st.done(SetupState.STEP_SCRIPT_API) || live,
             st.done(SetupState.STEP_SCRIPT) || live,
             st.done(SetupState.STEP_DEPLOYED) || live,
             live,
-            st.fbUrl != null)
+            subDone[5])
 
         val known = knownDone
-        if (known == null) {
+        val knownSub = knownSubDone
+        if (known == null || knownSub == null) {
             knownDone = done.copyOf() // baseline: no OK for old ticks
+            knownSubDone = subDone.copyOf()
         } else {
             val names = listOf("Gmail picked", "Apps Script API ON",
                 "Bridge script ready", "Bridge deployed",
-                "Bridge live", "Fast lane ready")
+                "Bridge live", "Firebase ready")
+            val subNames = listOf("Firebase console open",
+                "Firebase project ready", "Realtime Database ready",
+                "Database link captured", "Database rules published",
+                "Firebase tested and ready")
             var advanced = false
-            for (i in 0..5) {
+            for (i in 0..4) {
                 if (done[i] && !known[i]) {
                     known[i] = true
                     StepNotify.show(this, "OK ✓ Step ${i + 1} done",
-                        "OK — ${names[i]}. Tap OK to return to setup" +
-                            if (i < 5) ", step ${i + 2} is ready."
+                        "OK — ${names[i]}. Tap OK to return to setup, " +
+                            "step ${i + 2} is ready.",
+                        SetupActivity::class.java, autoCancel = true)
+                    advanced = true
+                }
+            }
+            for (i in 0..5) {
+                if (subDone[i] && !knownSub[i]) {
+                    knownSub[i] = true
+                    StepNotify.show(this, "OK ✓ Step 6.${i + 1} done",
+                        "OK — ${subNames[i]}. Tap OK to return to setup" +
+                            if (i < 5) ", step 6.${i + 2} is ready."
                             else ", all steps are done.",
                         SetupActivity::class.java, autoCancel = true)
                     advanced = true
                 }
             }
+            if (done[5]) known[5] = true
             if (advanced) {
                 val firstOpen = done.indexOfFirst { !it }
                 if (firstOpen >= 0 && currentStep <= firstOpen)
@@ -166,7 +233,7 @@ class SetupActivity : Activity() {
             }
         }
 
-        // Network probes (ping / lane test) ride the same 3s loop
+        // Network probes (ping / Firebase test) ride the same 3s loop
         // but at most every 9s, one at a time — quota/battery guard.
         val now = System.currentTimeMillis()
         if (netBusy || now - lastNetAt < 9000) return
@@ -175,9 +242,18 @@ class SetupActivity : Activity() {
             done[3]) {
             lastNetAt = now
             connectUrl(clipScriptUrl, null)
-        } else if (live && done[5].not() && clipFbUrl != null) {
-            lastNetAt = now
-            testFastLane(clipFbUrl, null)
+        } else if (live && subDone[3] && !subDone[5]) {
+            // The moment the database link is captured, testing
+            // starts by itself (owner's design) — no paste button,
+            // no waiting for the rules sub-step. If the rules are
+            // already published it passes and skips ahead; if not,
+            // the error is told plainly and step 6.5 is next. The
+            // same link is not re-tested in a loop.
+            val fb = clipFbUrl ?: st.fbUrl
+            if (fb != null && (subDone[4] || fb != lastFbTestUrl)) {
+                lastNetAt = now
+                testFirebase(fb, null)
+            }
         }
     }
 
@@ -462,21 +538,23 @@ class SetupActivity : Activity() {
             }
         }
 
-        // ---- Step 6: fast lane (optional) ----
+        // ---- Step 6: Firebase, sub-steps 6.1-6.6 ----
         val cFast: LinearLayout
         if (live) {
             val before = body.childCount
-            fastLaneCard()
+            firebaseCard()
             cFast = body.getChildAt(before) as LinearLayout
         } else {
             cFast = Ui.card(body)
-            stepHead(cFast, false, "6 · Fast lane (optional, your Firebase)")
+            stepHead(cFast, false, "6 · Firebase")
             Ui.text(cFast, "Locked until the bridge is live (step 5). " +
-                "The bridge works without this — it only adds speed.")
+                "Then Firebase is taught one small sub-step at a time: " +
+                "6.1 console, 6.2 project, 6.3 database, 6.4 link, " +
+                "6.5 rules, 6.6 test.")
         }
         finishShow(listOf(c1, cApi, cScript, c3, c4, cFast),
             listOf(true, apiOn, scriptDone, deployDone, live,
-                st.fbUrl != null))
+                st.done(SetupState.STEP_FIREBASE)))
     }
 
     /** Wizard frame (owner's design): all step numbers on top, the
@@ -542,8 +620,8 @@ class SetupActivity : Activity() {
             "Paste the code and tap “I pasted the code ✓” — then Next opens.",
             "Deploy and tap “I deployed ✓” — then Next opens.",
             "Paste the URL and connect — then Next opens.",
-            "Optional — finish whenever you like.")
-        val complete = done[currentStep] || currentStep == 5
+            "Finish the Firebase sub-steps 6.1-6.6 — then Finish opens.")
+        val complete = done[currentStep]
         if (!complete) Ui.text(body, "🔒 " + reasons[currentStep], 14f, p.text)
             .apply { gravity = Gravity.CENTER }
 
@@ -822,125 +900,266 @@ class SetupActivity : Activity() {
             }, "Cancel", null)
     }
 
-    /** Optional fast lane, guided manual (plan step 5). Saved per
-     *  email; re-entering shows ✓ and never creates a second project. */
-    private fun fastLaneCard() {
+    /** Step 6: Firebase, taught as sub-steps 6.1-6.6 inside the
+     *  main wizard (owner's design). One job per screen, small
+     *  progress numbers on top, 3s auto-check + OK notification +
+     *  auto-advance per sub-step. One-Name Reuse: the project is
+     *  always "muse-bridge"; an existing one is opened, never a
+     *  second one created. Saved per email. */
+    private fun firebaseCard() {
         val p = Ui.palette(this)
         val st = SetupState.load(this)
         val card = Ui.card(body)
-        val done = st.fbUrl != null
-        stepHead(card, done, "6 · Fast lane (optional, your Firebase)")
+        val subKeys = listOf(SetupState.STEP_FB_CONSOLE,
+            SetupState.STEP_FB_PROJECT, SetupState.STEP_FB_DATABASE,
+            SetupState.STEP_FB_URL, SetupState.STEP_FB_RULES,
+            SetupState.STEP_FIREBASE)
+        val subDone = subKeys.map { st.done(it) }
+        val allDone = subDone[5]
+        stepHead(card, allDone, "6 · Firebase")
         dupWarning?.let { Ui.text(card, "⚠ $it", 14.5f, p.error) }
-        if (done) {
+
+        // Sub-step progress: 6.1 6.2 ... 6.6, current highlighted,
+        // finished ticked — same language as the main wizard.
+        val firstOpen = subDone.indexOfFirst { !it }
+        val current = if (firstOpen < 0) 5 else firstOpen
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, Ui.dp(this@SetupActivity, 6), 0,
+                Ui.dp(this@SetupActivity, 10))
+        }
+        for (i in 0..5) {
+            val tv = TextView(this).apply {
+                text = if (subDone[i] && i != current) "✓" else "6.${i + 1}"
+                textSize = 13f
+                gravity = Gravity.CENTER
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@SetupActivity, 52),
+                    Ui.dp(this@SetupActivity, 36)).apply {
+                    setMargins(Ui.dp(this@SetupActivity, 3), 0,
+                        Ui.dp(this@SetupActivity, 3), 0)
+                }
+                background = Ui.rounded(this@SetupActivity,
+                    when {
+                        i == current && !allDone -> p.accent
+                        subDone[i] -> p.success
+                        else -> p.surface
+                    }, 18,
+                    if (i == current || subDone[i]) null
+                    else p.surfaceStroke)
+                setTextColor(if (i == current || subDone[i])
+                    p.onAccent else p.textDim)
+            }
+            row.addView(tv)
+        }
+        card.addView(row)
+
+        fun markAndShow(key: String) {
+            val s2 = SetupState.load(this)
+            // Marking a sub-step also marks the ones before it:
+            // they must already have happened to be here.
+            for (k in subKeys) {
+                s2.mark(k)
+                if (k == key) break
+            }
+            SetupState.save(this, s2)
+            show()
+        }
+        fun subHead(title: String) {
+            Ui.text(card, "6.${current + 1} · $title", 16f, p.text,
+                bold = true)
+        }
+        fun openConsole() {
+            EmailPicker.open(this, "https://console.firebase.google.com/")
+        }
+
+        if (allDone) {
+            Ui.text(card, "Firebase ready ✓", 16f, p.success, bold = true)
             Ui.text(card, "Ready: ${st.fbUrl}")
             Ui.text(card, "Data travels through your own Firebase. " +
                 "Setup will not create another project.")
             return
         }
-        Ui.text(card, "The bridge works already. For speed, add your " +
-            "own Firebase Realtime Database — free, in your account. " +
-            "Follow these steps in order; the app watches every " +
-            "3 seconds and ticks this step by itself when the lane " +
-            "answers.")
-        Ui.text(card, "⚠ No-duplicate rule: if the console already " +
-            "shows a muse-bridge project, open THAT one — never " +
-            "create a second. A new project is only for when the " +
-            "console shows no project at all.", 15f, p.error,
-            bold = true)
-        val steps = listOf(
-            "Tap “Open Firebase console” below — it opens under " +
-                "your picked Gmail. Accept the Firebase terms if " +
-                "Google asks (one time).",
-            "Look first: if a muse-bridge project card is already " +
-                "there, tap it and go to step 4. Only if there is " +
-                "no project, tap “Get started by setting up a " +
-                "Firebase project”.",
-            "Name it exactly ${Config.FIREBASE_PROJECT_NAME} → " +
-                "Continue → turn OFF " +
-                "Google Analytics (not needed) → Create project → " +
-                "wait for “Your project is ready” → Continue.",
-            "Left menu: Build → Realtime Database → Create " +
-                "database → choose the location Google suggests → " +
-                "Next → Start in locked mode → Enable.",
-            "The database page shows its URL at the top " +
-                "(https://…-default-rtdb.firebaseio.com). Copy it " +
-                "and come back here — the app catches the copied " +
-                "link by itself, or paste it below.",
-            "Tap “Copy database rules” below, go back to the " +
-                "console Rules tab, delete what is there, paste, " +
-                "and tap Publish. Without this the lane refuses " +
-                "everyone, including you.",
-            "Come back here. The app tests the lane by itself " +
-                "(spinner below); when it answers you get the " +
-                "“OK ✓ Step 6 done” notification. If it refuses, " +
-                "the exact error and the fix are shown here."
-        )
-        steps.forEachIndexed { i, s -> Ui.text(card, "${i + 1}.  $s", 14.5f, p.text) }
-        guideImage(card, R.drawable.guide_firebase,
-            "The Firebase console home. If a muse-bridge project " +
-            "card is already here, open it — do not create another.")
-        Ui.primaryButton(card, "Open Firebase console") {
-            EmailPicker.open(this, "https://console.firebase.google.com/")
-        }
-        Ui.ghostButton(card, "Copy database rules") {
-            val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-            copy("Firebase rules",
-                BridgeClient.fbRules(BridgeClient.sha256Hex(token)))
-        }
-        if (BridgeClient.cleanFbUrl(clipboardText()) != null) {
-            Ui.text(card, "✓ Database link copied — captured " +
-                "automatically. Testing…", 14.5f, p.success,
+        lastFbError?.let {
+            if (current >= 4) Ui.text(card, "✕ $it", 14.5f, p.error,
                 bold = true)
         }
-        val input = EditText(this).apply {
-            hint = "https://…-default-rtdb.firebaseio.com"
-            textSize = 13f
-            BridgeClient.cleanFbUrl(clipboardText())?.let { setText(it) }
-        }
-        card.addView(input)
-        val status = Ui.text(card, "", 14.5f)
-        Ui.ghostButton(card, "Paste from clipboard") {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE)
-                as ClipboardManager
-            input.setText(cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim() ?: "")
-        }
-        val saveBtn = Ui.primaryButton(card, "Save & test fast lane") {
-            val fb = BridgeClient.cleanFbUrl(input.text.toString())
-            if (fb == null) {
-                status.text = "✕ That is not a Realtime Database URL."
-                status.setTextColor(p.error)
-                return@primaryButton
+
+        when (current) {
+            0 -> {
+                subHead("Open the Firebase console")
+                Ui.text(card, "One small job: open the console under " +
+                    "your picked Gmail. Accept the Firebase terms " +
+                    "if Google asks (one time only).")
+                guideImage(card, R.drawable.guide_firebase,
+                    "The Firebase console home. This is where the " +
+                    "next sub-step starts.")
+                Ui.primaryButton(card, "Open Firebase console") {
+                    openConsole()
+                }
+                waitingRow(card, "watching for the Firebase console")
+                Ui.ghostButton(card, "Console is open ✓") {
+                    markAndShow(SetupState.STEP_FB_CONSOLE)
+                }
             }
-            testFastLane(fb, status)
+            1 -> {
+                subHead("Open or create the project")
+                Ui.text(card, "⚠ Look first: if a " +
+                    "${Config.FIREBASE_PROJECT_NAME} project card is " +
+                    "already there, tap it — never create a second. " +
+                    "Only if there is no project at all, create one.",
+                    15f, p.error, bold = true)
+                Ui.text(card, "Creating: tap “Get started by setting " +
+                    "up a Firebase project”, name it exactly " +
+                    "${Config.FIREBASE_PROJECT_NAME} → Continue → " +
+                    "turn OFF Google Analytics (not needed) → " +
+                    "Create project → wait for “Your project is " +
+                    "ready” → Continue.")
+                guideImage(card, R.drawable.guide_firebase,
+                    "If the muse-bridge card is already here, open " +
+                    "it. Do not create another project.")
+                Ui.primaryButton(card, "Open Firebase console") {
+                    openConsole()
+                }
+                waitingRow(card, "watching for your project")
+                Ui.ghostButton(card, "Project is open ✓") {
+                    markAndShow(SetupState.STEP_FB_PROJECT)
+                }
+            }
+            2 -> {
+                subHead("Create the Realtime Database")
+                Ui.text(card, "In your ${Config.FIREBASE_PROJECT_NAME} " +
+                    "project: left menu Build → Realtime Database → " +
+                    "Create database → choose the location Google " +
+                    "suggests → Next → Start in locked mode → Enable.")
+                Ui.text(card, "Already see a database page with a URL " +
+                    "at the top? Then this job is already done — " +
+                    "tap the button below.")
+                Ui.primaryButton(card, "Open Firebase console") {
+                    openConsole()
+                }
+                waitingRow(card, "watching for the database page")
+                Ui.ghostButton(card, "Database is created ✓") {
+                    markAndShow(SetupState.STEP_FB_DATABASE)
+                }
+            }
+            3 -> {
+                subHead("Copy the database link")
+                Ui.text(card, "The database page shows its URL at " +
+                    "the top (https://…-default-rtdb.firebaseio.com). " +
+                    "Just copy it — the app recognises this project's " +
+                    "link by its shape, saves it by itself, starts " +
+                    "testing, and moves to the next sub-step. You " +
+                    "do not need to paste anything. A wrong link is " +
+                    "never taken.")
+                if (BridgeClient.cleanFbUrl(clipboardText()) != null) {
+                    Ui.text(card, "✓ Database link copied — captured " +
+                        "automatically.", 14.5f, p.success, bold = true)
+                }
+                val input = EditText(this).apply {
+                    hint = "https://…-default-rtdb.firebaseio.com"
+                    textSize = 13f
+                    (BridgeClient.cleanFbUrl(clipboardText())
+                        ?: st.fbUrl)?.let { setText(it) }
+                }
+                card.addView(input)
+                val status = Ui.text(card, "", 14.5f)
+                Ui.ghostButton(card, "Paste from clipboard") {
+                    val cm = getSystemService(
+                        Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    input.setText(cm.primaryClip?.getItemAt(0)?.text
+                        ?.toString()?.trim() ?: "")
+                }
+                val saveBtn = Ui.primaryButton(card, "Save this link") {
+                    val fb = BridgeClient.cleanFbUrl(
+                        input.text.toString())
+                    if (fb == null) {
+                        status.text =
+                            "✕ That is not a Realtime Database URL."
+                        status.setTextColor(p.error)
+                        return@primaryButton
+                    }
+                    val s2 = SetupState.load(this)
+                    s2.fbUrl = fb
+                    SetupState.save(this, s2)
+                    markAndShow(SetupState.STEP_FB_URL)
+                }
+                bindLinkButton(input, saveBtn) {
+                    BridgeClient.cleanFbUrl(it) != null
+                }
+                waitingRow(card, "watching for your database link")
+            }
+            4 -> {
+                subHead("Paste the database rules")
+                Ui.text(card, "Your database link is saved ✓. One " +
+                    "more job: tap “Copy database rules” below, go " +
+                    "back to the console Rules tab, delete what is " +
+                    "there, paste, and tap Publish. Without this " +
+                    "the database refuses everyone, including you. " +
+                    "The app tests again by itself after this.")
+                Ui.primaryButton(card, "Copy database rules") {
+                    val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+                    copy("Firebase rules",
+                        BridgeClient.fbRules(BridgeClient.sha256Hex(token)))
+                }
+                Ui.ghostButton(card, "Open Firebase console") {
+                    openConsole()
+                }
+                waitingRow(card, "watching for the rules to publish")
+                Ui.ghostButton(card, "Rules are published ✓") {
+                    lastFbTestUrl = null // allow the automatic test
+                    markAndShow(SetupState.STEP_FB_RULES)
+                }
+            }
+            else -> {
+                subHead("Test Firebase")
+                Ui.text(card, "Last job: the app tests Firebase by " +
+                    "itself. When it answers you get the " +
+                    "“OK ✓ Step 6.6 done” notification. If it " +
+                    "refuses, the exact error and the fix are " +
+                    "shown here.")
+                val status = Ui.text(card, "", 14.5f)
+                val fb = st.fbUrl
+                    ?: BridgeClient.cleanFbUrl(clipboardText())
+                if (fb != null) {
+                    Ui.text(card, "Testing: $fb", 13.5f)
+                    Ui.primaryButton(card, "Test Firebase now") {
+                        lastFbTestUrl = null
+                        testFirebase(fb, status)
+                    }
+                } else {
+                    Ui.text(card, "✕ No database link saved yet — " +
+                        "go back to step 6.4 and copy it.",
+                        14.5f, p.error, bold = true)
+                }
+                waitingRow(card, "testing Firebase")
+            }
         }
-        bindLinkButton(input, saveBtn) {
-            BridgeClient.cleanFbUrl(it) != null
-        }
-        waitingRow(card, "watching for your database link and " +
-            "testing the lane")
     }
 
-    /** Fast-lane self-test; also driven by the 3s auto-check when a
-     *  database URL appears on the clipboard. */
-    private fun testFastLane(fb: String, status: TextView?) {
+    /** Firebase self-test; also driven by the 3s auto-check the
+     *  moment a database URL is captured from the clipboard. */
+    private fun testFirebase(fb: String, status: TextView?) {
         val p = Ui.palette(this)
         if (netBusy) return
         netBusy = true
-        lastCheckText = "lane test running now"
-        status?.text = "◐ Testing your lane…"
+        lastCheckText = "Firebase test running now"
+        status?.text = "◐ Testing Firebase…"
         status?.setTextColor(p.accent)
         thread {
                 val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-                val lane = BridgeClient.sha256Hex(token)
+                val space = BridgeClient.sha256Hex(token)
                 val ok = try {
-                    val u = java.net.URL("$fb/s/$lane/selftest.json")
+                    val u = java.net.URL("$fb/s/$space/selftest.json")
                     val c = u.openConnection() as java.net.HttpURLConnection
                     c.requestMethod = "PUT"; c.doOutput = true
                     c.connectTimeout = 8000; c.readTimeout = 8000
                     c.outputStream.use { it.write("\"ok\"".toByteArray()) }
                     val good = c.responseCode in 200..299
                     if (good) {
-                        val d = java.net.URL("$fb/s/$lane/selftest.json")
+                        val d = java.net.URL("$fb/s/$space/selftest.json")
                             .openConnection() as java.net.HttpURLConnection
                         d.requestMethod = "DELETE"; d.responseCode
                     }
@@ -949,12 +1168,19 @@ class SetupActivity : Activity() {
                 netBusy = false
                 runOnUiThread {
                     if (ok) {
-                        lastCheckText = "fast lane live ✓"
+                        lastCheckText = "Firebase live ✓"
+                        lastFbError = null
                         val s2 = SetupState.load(this)
                         s2.fbUrl = fb
-                        s2.mark(SetupState.STEP_FAST_LANE)
+                        // A passing test proves every sub-step.
+                        s2.mark(SetupState.STEP_FB_CONSOLE)
+                        s2.mark(SetupState.STEP_FB_PROJECT)
+                        s2.mark(SetupState.STEP_FB_DATABASE)
+                        s2.mark(SetupState.STEP_FB_URL)
+                        s2.mark(SetupState.STEP_FB_RULES)
+                        s2.mark(SetupState.STEP_FIREBASE)
                         SetupState.save(this, s2)
-                        // Tell the bridge so Muse learns the lane.
+                        // Tell the bridge so Muse learns the database.
                         thread {
                             try {
                                 BridgeClient.call(
@@ -966,11 +1192,23 @@ class SetupActivity : Activity() {
                         }
                         show()
                     } else {
-                        lastCheckText = "lane refused — see below"
-                        status?.text = "✕ Lane refused the test. Check the " +
-                            "Rules tab has the copied rules and you " +
-                            "tapped Publish, then test again."
+                        lastCheckText = "Firebase refused — see below"
+                        lastFbTestUrl = fb
+                        val err = "Firebase refused the test. This " +
+                            "usually means the database rules are " +
+                            "not published yet — finish step 6.5 " +
+                            "(copy rules, paste in the Rules tab, " +
+                            "Publish), then the app tests again."
+                        if (lastFbError != err) {
+                            lastFbError = err
+                            StepNotify.show(this,
+                                "✕ Firebase test failed", err,
+                                SetupActivity::class.java,
+                                autoCancel = true)
+                        }
+                        status?.text = "✕ $err"
                         status?.setTextColor(p.error)
+                        show()
                     }
                 }
         }

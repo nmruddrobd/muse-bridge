@@ -160,7 +160,7 @@ function doPost(e) {
           duplicate_sheets: duplicateSheets_() });
 
       case 'info': {
-        // Fast-lane coordinates from the Info tab (fb_url etc.).
+        // Fast-space coordinates from the Info tab (fb_url etc.).
         var rows = sheet_(SHEETS.INFO).getDataRange().getValues();
         var info = {};
         for (var i = 1; i < rows.length; i++) {

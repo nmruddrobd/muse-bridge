@@ -46,7 +46,7 @@ class BridgeService : Service() {
     private val outBuffer = ByteArrayOutputStream()
     @Volatile private var socketAlive = false
     @Volatile private var lastActivityMs = 0L
-    @Volatile private var fastLane: String? = null  // RTDB base for session
+    @Volatile private var firebase: String? = null  // RTDB base for session
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -188,7 +188,7 @@ class BridgeService : Service() {
                 sb.append("ui_control=").append(svc != null).append("\n")
                 sb.append("shizuku=").append(PowerMode.shizukuState(this)).append("\n")
                 sb.append("adb=").append(Store.get(this, Store.K_ADB_STATE) ?: "off").append("\n")
-                sb.append("fast_lane=").append(Store.get(this, Store.K_FB_URL) != null).append("\n")
+                sb.append("firebase=").append(Store.get(this, Store.K_FB_URL) != null).append("\n")
                 sb.append("shell_tool=").append(Store.get(this, "tool_shell") == "1").append("\n")
                 sb.append("last_session=").append(Store.get(this, "last_session") ?: "none")
                 sb.toString()
@@ -317,7 +317,7 @@ class BridgeService : Service() {
                     lastInfoWrite = System.currentTimeMillis()
                 }
                 if (sessionId == null) {
-                    // Fast session start: Firebase request lane first
+                    // Fast session start: Firebase request space first
                     // (1s poll), Sheet poll stays as fallback.
                     val fb = Store.get(this, Store.K_FB_URL)
                     if (fb != null && pollFirebaseRequest(fb)) {
@@ -332,7 +332,7 @@ class BridgeService : Service() {
                         closeSession()
                         continue
                     }
-                    if (fastLane != null) {
+                    if (firebase != null) {
                         pollFast()
                         flushFast()
                         if (!socketAlive) {
@@ -366,13 +366,13 @@ class BridgeService : Service() {
         } catch (e: Exception) { /* status is best effort */ }
     }
 
-    /** Caller writes {session, transport} to s/<lane>/request.json;
+    /** Caller writes {session, transport} to s/<space>/request.json;
      *  we answer by opening sshd and writing answered=true there. */
     private fun pollFirebaseRequest(fb: String): Boolean {
         return try {
             val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return false
-            val lane = BridgeClient.sha256Hex(token)
-            val u = java.net.URL("$fb/s/$lane/request.json")
+            val space = BridgeClient.sha256Hex(token)
+            val u = java.net.URL("$fb/s/$space/request.json")
             val c = u.openConnection() as java.net.HttpURLConnection
             c.connectTimeout = 4000; c.readTimeout = 4000
             if (c.responseCode !in 200..299) return false
@@ -382,19 +382,19 @@ class BridgeService : Service() {
             val session = req.optString("session")
             if (session.isEmpty() || req.optBoolean("answered")) return false
             if (!openSshSocket()) {
-                httpJson("PUT", "$fb/s/$lane/request/answered.json",
+                httpJson("PUT", "$fb/s/$space/request/answered.json",
                     "\"ssh_asleep\"")
                 setState("SSH asleep — open Termux")
                 return true
             }
             sessionId = session
-            fastLane = "$fb/s/$lane/$session"
+            firebase = "$fb/s/$space/$session"
             lastActivityMs = System.currentTimeMillis()
             sessionLabel = req.optString("label", "Muse")
             lastCallerSeq = 0
             phoneSeq = 0
-            httpJson("PUT", "$fb/s/$lane/request/answered.json", "true")
-            httpJson("PUT", "$fb/s/$lane/request/transport.json",
+            httpJson("PUT", "$fb/s/$space/request/answered.json", "true")
+            httpJson("PUT", "$fb/s/$space/request/transport.json",
                 "\"fast\"")
             setState("Connected: $sessionLabel")
             BridgeLog.add(this, "Session started: $sessionLabel (firebase)")
@@ -414,7 +414,7 @@ class BridgeService : Service() {
             val requestId = row.optString("id")
             if (openSshSocket()) {
                 sessionId = session
-                fastLane = if (payload.optString("transport") == "fast") {
+                firebase = if (payload.optString("transport") == "fast") {
                     val fb = Store.get(this, Store.K_FB_URL)
                     if (fb != null) "$fb/s/${BridgeClient.sha256Hex(token)}/$session"
                     else null
@@ -427,7 +427,7 @@ class BridgeService : Service() {
                     JSONObject().put("request_id", requestId)
                         .put("status", "answered")
                         .put("answer", JSONObject().put("transport",
-                            if (fastLane != null) "fast" else "sheet-stream")
+                            if (firebase != null) "fast" else "sheet-stream")
                             .toString()))
                 setState("Connected: $sessionLabel")
                 BridgeLog.add(this, "Session started: $sessionLabel")
@@ -513,7 +513,7 @@ class BridgeService : Service() {
         }
     }
 
-    /* ---------------- fast lane (user's Firebase) ---------------- */
+    /* ---------------- Firebase (user's Firebase) ---------------- */
 
     private fun httpJson(method: String, url: String, body: String?): String? {
         return try {
@@ -535,7 +535,7 @@ class BridgeService : Service() {
     }
 
     private fun pollFast() {
-        val base = fastLane ?: return
+        val base = firebase ?: return
         val text = httpJson("GET", "$base/c.json", null) ?: return
         if (text == "null") return
         val obj = try { JSONObject(text) } catch (e: Exception) { return }
@@ -559,7 +559,7 @@ class BridgeService : Service() {
     }
 
     private fun flushFast() {
-        val base = fastLane ?: return
+        val base = firebase ?: return
         val bytes: ByteArray
         synchronized(outBuffer) {
             if (outBuffer.size() == 0) return
@@ -588,10 +588,10 @@ class BridgeService : Service() {
             Store.put(this, "last_session",
                 "$sessionLabel · ${java.text.SimpleDateFormat("HH:mm",
                     java.util.Locale.US).format(java.util.Date())} · " +
-                    if (fastLane != null) "fast lane" else "sheet")
+                    if (firebase != null) "Firebase" else "sheet")
         }
         // Firebase cleanup: delete this session's data so nothing piles up.
-        fastLane?.let { base ->
+        firebase?.let { base ->
             thread { httpJson("DELETE", "$base.json", null) }
         }
         socketAlive = false
@@ -599,7 +599,7 @@ class BridgeService : Service() {
         socket = null
         sessionId = null
         sessionLabel = null
-        fastLane = null
+        firebase = null
         synchronized(outBuffer) { outBuffer.reset() }
     }
 

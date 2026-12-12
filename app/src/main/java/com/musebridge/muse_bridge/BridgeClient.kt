@@ -70,7 +70,7 @@ object BridgeClient {
     }
 
     /** Rules the user pastes into their Firebase console: only the
-     *  lane named by their token hash is readable/writable. */
+     *  space named by their token hash is readable/writable. */
     fun fbRules(tokenHash: String): String =
         "{\n  \"rules\": {\n    \"s\": {\n      \"$tokenHash\": {\n" +
             "        \".read\": true,\n        \".write\": true\n" +
