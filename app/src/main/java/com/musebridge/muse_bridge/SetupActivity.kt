@@ -83,6 +83,8 @@ class SetupActivity : Activity() {
             finish()
             return
         }
+        if (intent.hasExtra("goto_step"))
+            currentStep = intent.getIntExtra("goto_step", -1)
         val root = Ui.screen(this, "Setup", "Your bridge, in your account")
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(body)
@@ -282,6 +284,16 @@ class SetupActivity : Activity() {
         if (apiSeenOn) {
             if (Store.get(this, Store.K_API_OFF) == "1")
                 Store.remove(this, Store.K_API_OFF)
+            // On seen while the wizard sent the user there is
+            // fresh news even if step 2 was ticked before:
+            // re-arm so OK + auto-return + next fire (the
+            // service does the same; whichever sees it first).
+            if (Store.get(this, Store.K_API_AWAIT) != null) {
+                Store.remove(this, Store.K_API_AWAIT)
+                knownDone?.set(1, false)
+            }
+            Store.put(this, Store.K_API_SEEN_AT,
+                System.currentTimeMillis().toString())
             mark(SetupState.STEP_SCRIPT_API)
         }
         if (codeSeen) mark(SetupState.STEP_SCRIPT)
@@ -416,6 +428,14 @@ class SetupActivity : Activity() {
                 testFirebase(fb, null)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.hasExtra("goto_step"))
+            currentStep = intent.getIntExtra("goto_step", currentStep)
+        show()
     }
 
     override fun onResume() {
@@ -554,6 +574,8 @@ class SetupActivity : Activity() {
             Ui.text(cApi, "Done — Google will let the bridge script " +
                 "open and deploy under $email.")
             Ui.ghostButton(cApi, "Open the setting again") {
+                Store.put(this, Store.K_API_AWAIT,
+                    System.currentTimeMillis().toString())
                 EmailPicker.open(this,
                     "https://script.google.com/home/usersettings")
             }
@@ -577,6 +599,8 @@ class SetupActivity : Activity() {
                 "① This row must say “On” — tap it if it says Off. " +
                 "Then come back here.")
             Ui.primaryButton(cApi, "Open Apps Script settings") {
+                Store.put(this, Store.K_API_AWAIT,
+                    System.currentTimeMillis().toString())
                 EmailPicker.open(this,
                     "https://script.google.com/home/usersettings")
             }
@@ -585,6 +609,10 @@ class SetupActivity : Activity() {
                     "(Accessibility) on — without it, use the " +
                     "“I turned it ON ✓” button below.", 13.5f, p.textDim)
             Ui.ghostButton(cApi, "I turned it ON ✓") {
+                Store.remove(this, Store.K_API_AWAIT)
+                Store.remove(this, Store.K_API_OFF)
+                Store.put(this, Store.K_API_SEEN_AT,
+                    System.currentTimeMillis().toString())
                 val s2 = SetupState.load(this)
                 s2.mark(SetupState.STEP_SCRIPT_API)
                 SetupState.save(this, s2)

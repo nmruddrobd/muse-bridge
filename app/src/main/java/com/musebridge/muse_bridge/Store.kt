@@ -31,6 +31,9 @@ object Store {
     const val K_WIZARD_DONE = "wizard_done"
     const val K_AUTOSTART_SEEN = "autostart_seen"
     const val K_API_OFF = "api_off_seen" // Apps Script API seen OFF on its page
+    const val K_API_SEEN_AT = "api_seen_at" // when the API page last showed On/Off
+    const val K_API_AWAIT = "api_await_on" // wizard sent user to API page, awaiting On
+    const val K_AUTOSTART_SEEN_AT = "autostart_seen_at"
     const val K_RECENTS_SEEN = "recents_seen"
     const val K_ADB_STATE = "adb_state"
     const val K_SETUP_STATE = "setup_state_v1" // per-email resource map (SetupState)

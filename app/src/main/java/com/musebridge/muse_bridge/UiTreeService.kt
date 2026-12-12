@@ -51,7 +51,9 @@ class UiTreeService : AccessibilityService() {
                     (!SetupState.load(this@UiTreeService)
                         .done(SetupState.STEP_SCRIPT_API) ||
                         Store.get(this@UiTreeService,
-                            Store.K_API_OFF) == "1"))
+                            Store.K_API_OFF) == "1" ||
+                        Store.get(this@UiTreeService,
+                            Store.K_API_AWAIT) != null))
                     detectApiOn(rootInActiveWindow
                         ?.packageName?.toString())
             } catch (e: Exception) { /* keep polling */ }
@@ -107,6 +109,12 @@ class UiTreeService : AccessibilityService() {
             // No auto-return on OFF: the user is on the very
             // page where they fix it.
             if (off) {
+                Store.put(this, Store.K_API_SEEN_AT,
+                    System.currentTimeMillis().toString())
+                // Arm the return: turning it back ON on this
+                // very page must tick + bring the wizard back.
+                Store.put(this, Store.K_API_AWAIT,
+                    System.currentTimeMillis().toString())
                 if (Store.get(this, Store.K_API_OFF) != "1") {
                     Store.put(this, Store.K_API_OFF, "1")
                     st.unmark(SetupState.STEP_SCRIPT_API)
@@ -121,8 +129,19 @@ class UiTreeService : AccessibilityService() {
             }
             if (!on) return
             val wasOff = Store.get(this, Store.K_API_OFF) == "1"
-            if (st.done(SetupState.STEP_SCRIPT_API) && !wasOff) return
+            val awaiting = Store.get(this, Store.K_API_AWAIT) != null
+            // Root cause of "On but nothing happened"
+            // (2026-12-13): step 2 was already ticked from
+            // before, so this returned silently — no tick
+            // news, no return, no next. If the wizard sent
+            // the user to this page (awaiting) or it was OFF,
+            // On is fresh news and must act even if ticked.
+            if (st.done(SetupState.STEP_SCRIPT_API) &&
+                !wasOff && !awaiting) return
             Store.remove(this, Store.K_API_OFF)
+            Store.remove(this, Store.K_API_AWAIT)
+            Store.put(this, Store.K_API_SEEN_AT,
+                System.currentTimeMillis().toString())
             st.mark(SetupState.STEP_SCRIPT_API)
             SetupState.save(this, st)
             StepNotify.show(this, "OK ✓ Step 2 done",
@@ -131,6 +150,7 @@ class UiTreeService : AccessibilityService() {
                 SetupActivity::class.java, autoCancel = true)
             startActivity(
                 android.content.Intent(this, SetupActivity::class.java)
+                    .putExtra("goto_step", 2)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                         android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or
                         android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
@@ -189,6 +209,8 @@ class UiTreeService : AccessibilityService() {
             if (best != null && bestDist <= rowPx) {
                 Store.put(this, Store.K_AUTOSTART_SEEN,
                     if (best.checked) "on" else "off")
+                Store.put(this, Store.K_AUTOSTART_SEEN_AT,
+                    System.currentTimeMillis().toString())
             }
         } catch (e: Exception) { /* detection is best-effort */ }
     }
