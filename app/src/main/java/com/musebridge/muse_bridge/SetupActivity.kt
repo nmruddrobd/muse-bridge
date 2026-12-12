@@ -282,8 +282,13 @@ class SetupActivity : Activity() {
                 SetupActivity::class.java, autoCancel = true)
         }
         if (apiSeenOn) {
-            if (Store.get(this, Store.K_API_OFF) == "1")
+            if (Store.get(this, Store.K_API_OFF) == "1") {
                 Store.remove(this, Store.K_API_OFF)
+                // Was OFF, now ON: fresh completion even if no
+                // check pass saw the un-ticked state in between
+                // (live 2026-12-13: OK/banner never fired).
+                knownDone?.set(1, false)
+            }
             // On seen while the wizard sent the user there is
             // fresh news even if step 2 was ticked before:
             // re-arm so OK + auto-return + next fire (the
