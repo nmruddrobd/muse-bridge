@@ -11,7 +11,9 @@ import android.app.Notification
 /** Colourful, persistent step notification in the app's own palette.
  *  Tap OK (or the body) to return to the app; it never times out. */
 object StepNotify {
-    fun show(ctx: Context, title: String, text: String) {
+    fun show(ctx: Context, title: String, text: String,
+             target: Class<*> = MainActivity::class.java,
+             autoCancel: Boolean = false) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
             as NotificationManager
         if (nm.getNotificationChannel("steps") == null) {
@@ -22,8 +24,9 @@ object StepNotify {
             })
         }
         val open = PendingIntent.getActivity(ctx, 7,
-            Intent(ctx, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            Intent(ctx, target).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(ctx, "steps")
@@ -33,7 +36,8 @@ object StepNotify {
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setColor(Color.rgb(45, 212, 191))
             .setColorized(true)
-            .setOngoing(true)
+            .setOngoing(!autoCancel)
+            .setAutoCancel(autoCancel)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "OK", open).build())
             .build()

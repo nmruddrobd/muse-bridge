@@ -38,6 +38,31 @@ class UiTreeService : AccessibilityService() {
     private fun bridgeOn(): Boolean =
         Store.get(this, Store.K_BRIDGE_ON) == "1"
 
+    /** Transient screen texts for the setup wizard's 3-second
+     *  auto-check (step markers only: API toggle On, bridge code in
+     *  the editor, deployment URL). Nothing is stored or logged;
+     *  the wizard matches markers and discards the rest. */
+    fun setupScreenNodes(): List<Triple<String, Int, Boolean>> {
+        val out = mutableListOf<Triple<String, Int, Boolean>>()
+        val rect = Rect()
+        fun walk(n: AccessibilityNodeInfo?) {
+            if (n == null || out.size >= 300) return
+            val text = (n.text?.toString()
+                ?: n.contentDescription?.toString() ?: "")
+                .replace("\n", " ").trim()
+            if (text.isNotEmpty() && !n.isPassword) {
+                n.getBoundsInScreen(rect)
+                out.add(Triple(text, rect.centerY(), n.isChecked))
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i))
+        }
+        try {
+            walk(rootInActiveWindow)
+            for (w in windows) walk(w.root)
+        } catch (e: Exception) { /* markers unavailable */ }
+        return out
+    }
+
     fun snapshot(): String {
         if (!bridgeOn()) return "ERROR bridge is OFF"
         val root = rootInActiveWindow ?: return "ERROR no active window"

@@ -27,6 +27,24 @@ class SetupActivity : Activity() {
     private lateinit var body: LinearLayout
     private var currentStep = -1 // -1 = first unfinished step
 
+    // 3-second auto-check (owner's design): while the wizard is
+    // alive the app itself watches every step 1-6 — direct state,
+    // clipboard, bridge ping, fast-lane test, and on-screen markers
+    // via the accessibility tree — and the moment a step truly
+    // completes it posts an "OK" notification and auto-advances.
+    // Never a false OK: a step is only marked on real evidence;
+    // the manual "done ✓" buttons stay as the fallback.
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var knownDone: BooleanArray? = null
+    @Volatile private var netBusy = false
+    private var lastNetAt = 0L
+    private val autoCheck = object : Runnable {
+        override fun run() {
+            try { checkSteps() } catch (e: Exception) { /* keep watching */ }
+            handler.postDelayed(this, 3000)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = Ui.screen(this, "Setup", "Your bridge, in your account")
@@ -34,6 +52,110 @@ class SetupActivity : Activity() {
         root.addView(body)
         show()
         Ui.animateIn(root)
+        handler.post(autoCheck)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(autoCheck)
+        super.onDestroy()
+    }
+
+    private fun clipboardText(): String = try {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE)
+            as ClipboardManager
+        cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim() ?: ""
+    } catch (e: Exception) { "" }
+
+    /** One auto-check pass over all six steps. */
+    private fun checkSteps() {
+        val st = SetupState.load(this)
+        val email = EmailPicker.current(this)
+        val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
+        val clip = clipboardText()
+        val clipScriptUrl = BridgeClient.cleanScriptUrl(clip)
+        val clipFbUrl = BridgeClient.cleanFbUrl(clip)
+        val nodes = UiTreeService.instance?.setupScreenNodes()
+            ?: emptyList()
+        val screen = nodes.joinToString("\n") { it.first }
+
+        // Step 2 marker: the API row on screen saying On / checked.
+        val apiRow = nodes.firstOrNull {
+            it.first.contains("Google Apps Script API") }
+        val apiSeenOn = apiRow != null && nodes.any {
+            kotlin.math.abs(it.second - apiRow.second) < 160 &&
+                (it.first.equals("On", true) || it.third)
+        }
+        // Step 3 marker: bridge code visible in the editor.
+        val codeSeen = screen.contains("doPost") ||
+            screen.contains("Muse Bridge") &&
+            (screen.contains("Saved to Drive") ||
+                screen.contains("function doGet"))
+        // Step 4 marker: a deployment URL on screen or clipboard.
+        val deploySeen = clipScriptUrl != null ||
+            Regex("""script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
+                .containsMatchIn(screen)
+
+        var changed = false
+        fun mark(step: String) {
+            if (!st.done(step)) { st.mark(step); changed = true }
+        }
+        if (apiSeenOn) mark(SetupState.STEP_SCRIPT_API)
+        if (codeSeen) mark(SetupState.STEP_SCRIPT)
+        if (deploySeen) {
+            mark(SetupState.STEP_SCRIPT_API)
+            mark(SetupState.STEP_SCRIPT)
+            mark(SetupState.STEP_DEPLOYED)
+        }
+        if (changed) SetupState.save(this, st)
+
+        val done = booleanArrayOf(
+            email != null,
+            st.done(SetupState.STEP_SCRIPT_API) || live,
+            st.done(SetupState.STEP_SCRIPT) || live,
+            st.done(SetupState.STEP_DEPLOYED) || live,
+            live,
+            st.fbUrl != null)
+
+        val known = knownDone
+        if (known == null) {
+            knownDone = done.copyOf() // baseline: no OK for old ticks
+        } else {
+            val names = listOf("Gmail picked", "Apps Script API ON",
+                "Bridge script ready", "Bridge deployed",
+                "Bridge live", "Fast lane ready")
+            var advanced = false
+            for (i in 0..5) {
+                if (done[i] && !known[i]) {
+                    known[i] = true
+                    StepNotify.show(this, "OK ✓ Step ${i + 1} done",
+                        "OK — ${names[i]}. Tap OK to return to setup" +
+                            if (i < 5) ", step ${i + 2} is ready."
+                            else ", all steps are done.",
+                        SetupActivity::class.java, autoCancel = true)
+                    advanced = true
+                }
+            }
+            if (advanced) {
+                val firstOpen = done.indexOfFirst { !it }
+                if (firstOpen >= 0 && currentStep <= firstOpen)
+                    currentStep = firstOpen
+                else if (firstOpen < 0) currentStep = 5
+                show()
+            }
+        }
+
+        // Network probes (ping / lane test) ride the same 3s loop
+        // but at most every 9s, one at a time — quota/battery guard.
+        val now = System.currentTimeMillis()
+        if (netBusy || now - lastNetAt < 9000) return
+        if (!live && clipScriptUrl != null &&
+            done[3]) {
+            lastNetAt = now
+            connectUrl(clipScriptUrl, null)
+        } else if (live && done[5].not() && clipFbUrl != null) {
+            lastNetAt = now
+            testFastLane(clipFbUrl, null)
+        }
     }
 
     override fun onResume() {
@@ -439,18 +561,20 @@ class SetupActivity : Activity() {
         }
     }
 
-    private fun connectUrl(raw: String, status: TextView) {
+    private fun connectUrl(raw: String, status: TextView?) {
         val p = Ui.palette(this)
         val url = BridgeClient.cleanScriptUrl(raw)
         if (url == null) {
-            status.text = "✕ That is not a Web app URL. It must look like " +
+            status?.text = "✕ That is not a Web app URL. It must look like " +
                 "https://script.google.com/macros/s/…/exec — copy it from " +
                 "Deploy → Manage deployments."
-            status.setTextColor(p.error)
+            status?.setTextColor(p.error)
             return
         }
-        status.text = "◐ Claiming the bridge and testing…"
-        status.setTextColor(p.accent)
+        if (netBusy) return
+        netBusy = true
+        status?.text = "◐ Claiming the bridge and testing…"
+        status?.setTextColor(p.accent)
         thread {
             val st = SetupState.load(this)
             // Reuse the saved token on retry — never mint a second one
@@ -465,6 +589,7 @@ class SetupActivity : Activity() {
                 SetupState.save(this, st)
             }
             val result = BridgeClient.claimAndCheck(url, token)
+            netBusy = false
             runOnUiThread {
                 when (result.state) {
                     BridgeClient.PingState.LIVE -> {
@@ -478,13 +603,13 @@ class SetupActivity : Activity() {
                         show()
                     }
                     BridgeClient.PingState.WAITING_APPROVAL -> {
-                        status.text = "◐ Waiting for approval. " +
+                        status?.text = "◐ Waiting for approval. " +
                             result.detail + " Then tap Connect & test again."
-                        status.setTextColor(p.accent)
+                        status?.setTextColor(p.accent)
                     }
                     else -> {
-                        status.text = "✕ " + result.detail
-                        status.setTextColor(p.error)
+                        status?.text = "✕ " + result.detail
+                        status?.setTextColor(p.error)
                     }
                 }
             }
@@ -598,9 +723,19 @@ class SetupActivity : Activity() {
                 status.setTextColor(p.error)
                 return@primaryButton
             }
-            status.text = "◐ Testing your lane…"
-            status.setTextColor(p.accent)
-            thread {
+            testFastLane(fb, status)
+        }
+    }
+
+    /** Fast-lane self-test; also driven by the 3s auto-check when a
+     *  database URL appears on the clipboard. */
+    private fun testFastLane(fb: String, status: TextView?) {
+        val p = Ui.palette(this)
+        if (netBusy) return
+        netBusy = true
+        status?.text = "◐ Testing your lane…"
+        status?.setTextColor(p.accent)
+        thread {
                 val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
                 val lane = BridgeClient.sha256Hex(token)
                 val ok = try {
@@ -617,6 +752,7 @@ class SetupActivity : Activity() {
                     }
                     good
                 } catch (e: Exception) { false }
+                netBusy = false
                 runOnUiThread {
                     if (ok) {
                         val s2 = SetupState.load(this)
@@ -635,13 +771,12 @@ class SetupActivity : Activity() {
                         }
                         show()
                     } else {
-                        status.text = "✕ Lane refused the test. Check the " +
+                        status?.text = "✕ Lane refused the test. Check the " +
                             "Rules tab has the copied rules and you " +
                             "tapped Publish, then test again."
-                        status.setTextColor(p.error)
+                        status?.setTextColor(p.error)
                     }
                 }
-            }
         }
     }
 }
