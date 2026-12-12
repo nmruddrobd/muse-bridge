@@ -173,7 +173,7 @@ class BridgeService : Service() {
         val tool = cmd.substringBefore(" ")
         val gated = mapOf("tap_node" to "tool_tap", "tap_text" to "tool_tap",
             "long_press_node" to "tool_tap", "set_text" to "tool_type",
-            "gesture_swipe" to "tool_tap")
+            "gesture_swipe" to "tool_tap", "gesture_pinch" to "tool_tap")
         val key = gated[tool]
         if (key != null && Store.get(this, key) == "0")
             return "ERROR $tool tool is OFF — enable it in Settings → Control"
@@ -290,6 +290,12 @@ class BridgeService : Service() {
                 if (n != null && n.size == 4) svc?.swipe(n[0], n[1], n[2], n[3], 300)
                     ?: "ERROR accessibility not enabled"
                 else "ERROR usage gesture_swipe x1,y1,x2,y2"
+            }
+            "gesture_pinch" -> {
+                val n = parts.getOrNull(1)?.split(",")?.mapNotNull { it.toIntOrNull() }
+                if (n != null && n.size == 4) svc?.pinch(n[0], n[1], n[2], n[3])
+                    ?: "ERROR accessibility not enabled"
+                else "ERROR usage gesture_pinch cx,cy,fromDist,toDist"
             }
             else -> "ERROR unknown command"
         }

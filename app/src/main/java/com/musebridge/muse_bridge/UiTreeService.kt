@@ -255,4 +255,24 @@ class UiTreeService : AccessibilityService() {
         val ok = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
         return if (ok) "OK swipe" else "ERROR swipe failed"
     }
+
+    /** Two-finger pinch around (cx,cy): fingers start [from] px apart
+     *  and end [to] px apart (to < from = zoom out). Owner's tip:
+     *  pinch just below the URL bar to shrink a zoomed editor. */
+    fun pinch(cx: Int, cy: Int, from: Int, to: Int): String {
+        if (!bridgeOn()) return "ERROR bridge is OFF"
+        val p1 = Path().apply {
+            moveTo((cx - from / 2).toFloat(), cy.toFloat())
+            lineTo((cx - to / 2).toFloat(), cy.toFloat())
+        }
+        val p2 = Path().apply {
+            moveTo((cx + from / 2).toFloat(), cy.toFloat())
+            lineTo((cx + to / 2).toFloat(), cy.toFloat())
+        }
+        val b = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p1, 0, 350))
+            .addStroke(GestureDescription.StrokeDescription(p2, 0, 350))
+        val ok = dispatchGesture(b.build(), null, null)
+        return if (ok) "OK pinch" else "ERROR pinch failed"
+    }
 }
