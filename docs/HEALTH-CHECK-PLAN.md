@@ -70,3 +70,19 @@ Cross-cutting gaps:
    ready.
 8. Recents lock stays honest "cannot verify" — mitigated already by
    foreground service + restart on recents-swipe; no fake tick.
+
+## Implemented 2026-12-13 (v0.12.49–v0.12.56)
+
+1. HealthCheck single list; map/legend/drawer read it. ✓
+2. Runs on resume, BridgeService presence cycle, boot;
+   ok→broken notification naming the step, clears when fixed. ✓
+3. ADB live shell probe, service running-instance, internet
+   as its own state. ✓
+4. Autostart/API verified dates, 7-day stale yellow,
+   boot-return suspicion. ✓
+5. Chosen ADB/Shizuku path death warns; Gmail presence check
+   (unknown when account list is not visible). ✓
+6. All errors listed tap-to-fix; permission popup re-arms;
+   Firebase 401/403 un-ticks 6.5/6.6. ✓
+7. Pair/zip gated on a live Firebase self-test. ✓
+8. Recents lock stays honest "cannot verify". ✓
