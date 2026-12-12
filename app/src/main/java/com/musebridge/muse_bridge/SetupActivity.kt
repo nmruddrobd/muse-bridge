@@ -30,6 +30,7 @@ class SetupActivity : Activity() {
 
     private lateinit var body: LinearLayout
     private var currentStep = -1 // -1 = first unfinished step
+    @Volatile private var resumed = false
 
     // 3-second auto-check (owner's design): while the wizard is
     // alive the app itself watches every step 1-6 and Firebase sub-step 6.1-6.6 — direct state,
@@ -136,10 +137,23 @@ class SetupActivity : Activity() {
             it.first.contains("Google Apps Script API") &&
                 !Regex("""(?i)Google Apps Script API\W+Off\b""")
                     .containsMatchIn(it.first) }
-        val apiSeenOn = apiCombinedOn || (apiRow != null && nodes.any {
-            kotlin.math.abs(it.second - apiRow.second) < 160 &&
-                (it.first.equals("On", true) || it.third)
-        })
+        // Detail page shape (owner's screenshot 2026-12-13):
+        // header "Google Apps Script API", its own lone "On"
+        // label far below the header, description paragraph
+        // also containing the label — proximity to the first
+        // label node is not reliable there. A lone "On" with
+        // no lone/combined "Off" on a page naming the API is
+        // real evidence; "Off" anywhere vetoes it.
+        val apiOffSeen = nodes.any {
+            it.first.equals("Off", true) ||
+                Regex("""(?i)Google Apps Script API\W+Off\b""")
+                    .containsMatchIn(it.first) }
+        val apiSeenOn = !apiOffSeen && (apiCombinedOn ||
+            (apiRow != null && nodes.any {
+                it.first.equals("On", true) ||
+                    (kotlin.math.abs(it.second - apiRow.second) < 160 &&
+                        it.third)
+            }))
         // Step 3 marker: bridge code visible in the editor.
         // Only the code itself proves step 3 — a project name
         // or a Deploy button on screen does not.
@@ -345,6 +359,16 @@ class SetupActivity : Activity() {
                     currentStep = firstOpen
                 else if (firstOpen < 0) currentStep = 5
                 show()
+                // The user is in the browser doing the step —
+                // a notification alone left them sitting there
+                // wondering why nothing happened (owner,
+                // 2026-12-13). Bring the wizard back ourselves.
+                if (!resumed) try {
+                    startActivity(Intent(this, SetupActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                } catch (e: Exception) { /* notification remains */ }
             }
         }
 
@@ -374,7 +398,13 @@ class SetupActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         show()
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -512,10 +542,10 @@ class SetupActivity : Activity() {
                 "Tap the button below — the settings page opens under $email.",
                 "Find the toggle labelled “Google Apps Script API”.",
                 "Tap the toggle so it turns ON (blue). Nothing else to save.",
-                "The app checks by itself every few seconds — " +
-                    "when the row says On, step 2 ticks and moves " +
-                    "to step 3 on its own. (If it does not, come " +
-                    "back and tap “I turned it ON ✓”.)"
+                "The app watches by itself — when the page says " +
+                    "On, step 2 ticks and the app brings you back " +
+                    "here on step 3 by itself. (If it does not, " +
+                    "come back and tap “I turned it ON ✓”.)"
             )
             apiSteps.forEachIndexed { i, t ->
                 Ui.text(cApi, "${i + 1}.  $t", 14.5f, p.text)

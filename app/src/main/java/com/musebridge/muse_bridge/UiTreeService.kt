@@ -33,6 +33,57 @@ class UiTreeService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         lastEventAt = System.currentTimeMillis()
         detectAutostart(event?.packageName?.toString())
+        detectApiOn(event?.packageName?.toString())
+    }
+
+    @Volatile private var lastApiScan = 0L
+
+    /** Step 2 must tick even if the wizard activity was killed
+     *  in the background (MIUI does this) — its 3s handler dies
+     *  with it, so the user sat on the "On" page and nothing
+     *  brought them back (owner, 2026-12-13). This service is
+     *  always alive while Accessibility is on: when the Apps
+     *  Script API page shows On (list row "Google Apps Script
+     *  API On", or the detail page with its own "On" label and
+     *  blue toggle), mark step 2, tell the user, and bring the
+     *  wizard back to the front on step 3. Only while setup
+     *  actually needs it: Gmail picked, step not yet done. */
+    private fun detectApiOn(pkg: String?) {
+        if (pkg == packageName) return
+        val now = System.currentTimeMillis()
+        if (now - lastApiScan < 800) return
+        lastApiScan = now
+        try {
+            if (EmailPicker.current(this) == null) return
+            val st = SetupState.load(this)
+            if (st.done(SetupState.STEP_SCRIPT_API)) return
+            val nodes = setupScreenNodes()
+            if (nodes.none {
+                    it.first.contains("Google Apps Script API") })
+                return
+            val combinedOn = nodes.any {
+                Regex("""(?i)Google Apps Script API\W+On\b""")
+                    .containsMatchIn(it.first) }
+            val combinedOff = nodes.any {
+                Regex("""(?i)Google Apps Script API\W+Off\b""")
+                    .containsMatchIn(it.first) }
+            val loneOn = nodes.any { it.first.equals("On", true) }
+            val loneOff = nodes.any { it.first.equals("Off", true) }
+            val on = (combinedOn && !combinedOff) ||
+                (loneOn && !loneOff && !combinedOff)
+            if (!on) return
+            st.mark(SetupState.STEP_SCRIPT_API)
+            SetupState.save(this, st)
+            StepNotify.show(this, "OK ✓ Step 2 done",
+                "OK — Apps Script API is ON. Back to setup, " +
+                    "step 3 is ready.",
+                SetupActivity::class.java, autoCancel = true)
+            startActivity(
+                android.content.Intent(this, SetupActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                        android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        } catch (e: Exception) { /* best-effort; wizard check remains */ }
     }
 
     @Volatile private var lastAutostartScan = 0L
