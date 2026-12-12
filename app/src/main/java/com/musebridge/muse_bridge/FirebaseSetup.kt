@@ -245,7 +245,7 @@ object FirebaseSetup {
     /** Re-apply rules for the current token (token changed after
      *  provisioning would otherwise 401 the fast lane). */
     fun refreshRules(access: String, databaseUrl: String, tokenHash: String) {
-        call(access, "PUT", "$dbUrl/.settings/rules.json", rulesJson(tokenHash))
+        call(access, "PUT", "$databaseUrl/.settings/rules.json", rulesJson(tokenHash))
     }
 
     /** Shut down a project the user chose to delete (incomplete setup

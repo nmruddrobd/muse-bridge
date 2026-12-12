@@ -1,0 +1,121 @@
+# Muse Bridge — New Design Plan (no OAuth, no owner account)
+
+Written 2026-12-12. Decisions behind it (user, 2026-12-11/12):
+- No money, no domain → no Google verification path.
+- The owner's Gmail must not be involved at all.
+- Login exists only so links open under the right account.
+- Waste is not acceptable: see NO-WASTE-FIX-PLAN.md, which applies to
+  every step below.
+
+## Core idea
+
+Each user builds the bridge inside **their own** Google account with
+guided manual steps. The app never asks Google for any permission, so:
+- No OAuth client, no consent screen, no sensitive scopes
+- No 100-user limit, no verification, no domain needed
+- Nothing of the owner's in the path — no project, no support email
+
+User journey in one line: **pick email → copy Sheet → deploy → paste URL → done.**
+
+## Flow, step by step
+
+### 1. Pick email (identity only)
+- Android account picker (`AccountManager.newChooseAccountIntent`):
+  user picks their Gmail from accounts already on the phone.
+- App receives only the email address. No password, no token, no
+  Google permission.
+- Every later link is opened with `?authuser=<email>` so Chrome opens
+  it under that exact account — no account choosing, no wrong-account
+  mistakes.
+- Email can be changed later in Settings; resource map is kept per email.
+
+### 2. Copy the template Sheet (one tap)
+- App opens the template copy link under the picked email:
+  `docs.google.com/spreadsheets/d/<template>/copy?authuser=<email>`
+- Template contains the four tabs (Info/Tokens/Requests/Log) **and the
+  bound Apps Script** — copying the Sheet copies the script with it,
+  no copy-paste of code.
+- User taps "Make a copy". The copy is theirs, in their Drive.
+- No-waste: before showing this step, app checks saved state for this
+  email; if a bridge already exists, this step shows ✓ and is skipped.
+
+### 3. Deploy (the one manual step, picture guide)
+- From the copied Sheet: Extensions → Apps Script → Deploy →
+  New deployment → Web app → Execute as: Me → Access: Anyone → Deploy
+  → Authorize → Allow.
+- App shows a picture guide (annotated screenshots, one action per
+  picture, big arrows) and keeps the step open until the next step
+  verifies success — the app polls nothing, the user returns when done.
+- Honest note in guide: "Anyone" access + the secret token is what
+  protects the bridge; the token is generated in step 4 and never
+  leaves the user's Sheet/app/Muse pair.
+
+### 4. Paste URL → everything else auto
+- User pastes the deployment URL into the app (paste button reads
+  clipboard, validates the `script.google.com/macros/s/.../exec` shape).
+- App generates the Muse token, shows the pair card (URL + token) with
+  Copy-for-Muse prompt, and pings the bridge to verify.
+- Ping states are truthful: waiting-for-approval / live / wrong URL,
+  each with the exact next action. No false green.
+- Token rotation: regenerate in app, update Sheet Tokens tab via the
+  bridge itself, old token dies.
+
+### 5. Fast lane (Firebase, guided manual)
+- Optional, after the bridge is live. Console link opens under the
+  picked email; user creates a Firebase project + Realtime Database,
+  pastes the database URL into the app, copies the rules text the app
+  provides into the console Rules tab.
+- No-waste: saved fb URL per email; step shows ✓ if already done;
+  re-entering never creates a second project.
+- If the user skips it, the Sheet lane still works (slower).
+
+### 6. Termux / SSH (unchanged)
+- Live map Termux node: green = sshd awake, yellow = asleep,
+  red + wave "Tap here" = not set up/stopped → copyable setup commands.
+- Uninstall danger zone at the very bottom of Termux setup, different
+  colour, button only when SSH is actually installed.
+
+## What gets removed from the app
+- OAuth sign-in flow (`Auth.kt` token machinery, PKCE, loopback listener)
+- Sensitive scopes: spreadsheets, script.projects, script.deployments,
+  cloud-platform, firebase
+- Auto-provisioning code paths that needed those scopes
+  (`createSheet`, `createScriptProject`, deploy-by-API, `FirebaseSetup`
+  project creation) — replaced by the guided steps above
+- Embedded OAuth client ID/secret in `Config.kt`
+- Any reference to the owner's accounts/projects
+
+## What stays
+- Always-on BridgeService, notification ON/OFF, boot receiver
+- Live map, sidebar, Tokens/Usage pages, pair card + copy prompt
+- UI-tree phone control, approval guard, capability reporting
+- Setup state machine + no-waste rules (search/reuse/resume)
+
+## Open questions to settle before coding
+1. **Template hosting — DECIDED 2026-12-12:** the public template Sheet
+   lives in musebridgeapp@gmail.com, and that account holds *only* the
+   template, nothing else. Owner's personal Gmail is never involved.
+2. **Bound-script copy check:** verify on a real account that copying
+   the template Sheet really carries the bound Apps Script and that
+   Deploy works from the copy. Test once, carefully, on a throwaway
+   account — no repeated copies.
+3. **Token write-back:** with no Sheets API permission, the app writes
+   the token hash through the deployed script itself (first-run setup
+   call). Script must accept exactly one first-run claim, then lock.
+
+## Build order
+1. No-waste state machine (in progress, NO-WASTE-FIX-PLAN.md)
+2. Email picker + authuser links; remove OAuth flow
+3. Template Sheet + copy step + deploy picture guide
+4. Paste-URL + token + ping verification states
+5. Fast-lane guided step
+6. Remove dead auto-provisioning code + Config secrets; shrink APK
+7. Fresh-user test on a clean account, button by button, one pass
+
+## Verification checklist
+- [ ] Fresh phone/account: pick email → copy → deploy → paste → ping live
+- [ ] Every link opens under the picked email, never another account
+- [ ] Re-running setup creates nothing new (Drive/console counts checked)
+- [ ] Wrong URL / skipped approval shows truthful state + next action
+- [ ] No consent screen anywhere; no owner email visible anywhere
+- [ ] APK size checked; single signing signature kept
