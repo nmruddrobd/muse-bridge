@@ -57,7 +57,9 @@ class SetupActivity : Activity() {
         Ui.text(card, "Setup creates, inside your own Google account: a Sheet " +
             "(the bridge's notice board), an Apps Script web app (the bridge " +
             "itself), and a token labelled “Muse” to hand to your assistant. " +
-            "Nothing is created on anyone else's server.")
+            "Nothing is created on anyone else's server. If a previous " +
+            "setup already exists in this account, it is found and " +
+            "reused — setup never creates duplicates.")
         Ui.primaryButton(body, "Start setup") { runSetup() }
     }
 
@@ -80,9 +82,12 @@ class SetupActivity : Activity() {
         }
     }
 
+    /** Resume-capable setup (docs/NO-WASTE-FIX-PLAN.md): every ID is
+     *  saved the moment it exists, existing resources are searched
+     *  for and reused, and a retry continues from the first
+     *  unfinished step. Tapping setup any number of times creates
+     *  nothing twice. */
     private fun runSetup() {
-        // Already built? Never create a second bridge over the first.
-        if (Store.isSetUp(this)) { showDone(); return }
         val p = Ui.palette(this)
         showSteps()
         thread {
@@ -90,36 +95,93 @@ class SetupActivity : Activity() {
             try {
                 val access = Auth.accessToken(this)
                     ?: throw IllegalStateException("Sign-in expired — go back and sign in again.")
+                val st = SetupState.load(this)
 
+                // 1) Sheet: saved -> Drive search -> create.
                 setStep(step, "◐", p.accent)
-                val sheetId = GoogleApi.createSheet(access)
+                var sheetId = st.sheetId
+                if (sheetId != null && !GoogleApi.sheetExists(access, sheetId)) {
+                    BridgeLog.add(this, "Saved sheet is gone; searching Drive before creating")
+                    sheetId = null
+                    st.sheetId = null; st.scriptId = null; st.scriptUrl = null
+                    st.unmark(SetupState.STEP_SHEET, SetupState.STEP_SEEDED,
+                        SetupState.STEP_SCRIPT, SetupState.STEP_UPLOADED,
+                        SetupState.STEP_DEPLOYED, SetupState.STEP_PING)
+                    SetupState.save(this, st)
+                }
+                if (sheetId == null) {
+                    sheetId = GoogleApi.findBridgeSheet(access)
+                    if (sheetId != null) {
+                        BridgeLog.add(this, "Found existing Muse Bridge sheet — reusing it")
+                        GoogleApi.ensureSheetTabs(access, sheetId)
+                    } else {
+                        sheetId = GoogleApi.createSheet(access)
+                    }
+                    st.sheetId = sheetId
+                    st.mark(SetupState.STEP_SHEET)
+                    SetupState.save(this, st) // record immediately
+                }
                 setStep(step++, "●", p.success)
 
+                // 2) Token + seed (skip when already seeded).
                 setStep(step, "◐", p.accent)
-                val museToken = GoogleApi.newToken()
-                GoogleApi.seedSheet(access, sheetId, GoogleApi.sha256Hex(museToken))
+                var museToken = st.museToken
+                if (museToken == null) {
+                    museToken = GoogleApi.newToken()
+                    st.museToken = museToken
+                    SetupState.save(this, st) // before seeding, not after
+                    st.unmark(SetupState.STEP_SEEDED)
+                }
+                if (!st.done(SetupState.STEP_SEEDED)) {
+                    GoogleApi.ensureSheetTabs(access, sheetId)
+                    GoogleApi.seedSheet(access, sheetId, GoogleApi.sha256Hex(museToken))
+                    st.mark(SetupState.STEP_SEEDED)
+                    SetupState.save(this, st)
+                }
                 setStep(step++, "●", p.success)
 
+                // 3) Script: saved -> bound-script search -> create.
                 setStep(step, "◐", p.accent)
-                val scriptId = GoogleApi.createScriptProject(access, sheetId)
+                var scriptId = st.scriptId
+                if (scriptId != null && !GoogleApi.scriptExists(access, scriptId)) {
+                    BridgeLog.add(this, "Saved script is gone; searching before creating")
+                    scriptId = null
+                    st.scriptId = null; st.scriptUrl = null; st.scriptHash = null
+                    st.unmark(SetupState.STEP_SCRIPT, SetupState.STEP_UPLOADED,
+                        SetupState.STEP_DEPLOYED, SetupState.STEP_PING)
+                    SetupState.save(this, st)
+                }
+                if (scriptId == null) {
+                    scriptId = GoogleApi.findBoundScript(access, sheetId)
+                        ?: GoogleApi.createScriptProject(access, sheetId)
+                    st.scriptId = scriptId
+                    st.mark(SetupState.STEP_SCRIPT)
+                    SetupState.save(this, st) // record immediately
+                }
                 setStep(step++, "●", p.success)
 
+                // 4) Upload only when the code actually changed.
                 setStep(step, "◐", p.accent)
-                GoogleApi.uploadScript(access, scriptId)
+                if (st.scriptHash != GoogleApi.scriptSourceHash()) {
+                    GoogleApi.uploadScript(access, scriptId)
+                    st.scriptHash = GoogleApi.scriptSourceHash()
+                    st.mark(SetupState.STEP_UPLOADED)
+                    SetupState.save(this, st)
+                }
                 setStep(step++, "●", p.success)
 
+                // 5) Deploy: reuses the live deployment when present.
                 setStep(step, "◐", p.accent)
-                val scriptUrl = GoogleApi.deployScript(access, scriptId)
+                var scriptUrl = st.scriptUrl
+                if (scriptUrl == null) {
+                    scriptUrl = GoogleApi.deployScript(access, scriptId)
+                    st.scriptUrl = scriptUrl
+                    st.mark(SetupState.STEP_DEPLOYED)
+                    SetupState.save(this, st) // record immediately
+                }
                 setStep(step++, "●", p.success)
 
-                // Save before pinging: if the ping needs one manual
-                // Google approval (script authorization), we must not
-                // lose this bridge and create another on retry.
-                Store.put(this, Store.K_SHEET_ID, sheetId)
-                Store.put(this, Store.K_SCRIPT_ID, scriptId)
-                Store.put(this, Store.K_SCRIPT_URL, scriptUrl)
-                Store.put(this, Store.K_MUSE_TOKEN, museToken)
-
+                // 6) Ping the same bridge (never a new one).
                 setStep(step, "◐", p.accent)
                 val pingError = pingWithRetries(scriptUrl, museToken)
                 if (pingError != null) {
@@ -127,30 +189,15 @@ class SetupActivity : Activity() {
                     runOnUiThread { showPingHelp(pingError) }
                     return@thread
                 }
+                st.mark(SetupState.STEP_PING)
+                SetupState.save(this, st)
                 setStep(step++, "●", p.success)
-                // Manual approve step: ping already answered, so it
-                // was either done or not needed.
-                setStep(step++, "●", p.success)
-                // Fast lane in the same flow: user's own Firebase.
+                setStep(step++, "●", p.success) // manual approve: ping answered
+
+                // 7) Fast lane through the one guarded entry point.
                 setStep(step, "◐", p.accent)
-                try {
-                    val res = FirebaseSetup.provision(access,
-                        GoogleApi.sha256Hex(museToken)) { }
-                    Store.put(this, Store.K_FB_PROJECT, res.projectId)
-                    Store.put(this, Store.K_FB_URL, res.databaseUrl)
-                    try {
-                        GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                            listOf("fb_url", res.databaseUrl))
-                        GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                            listOf("fb_project", res.projectId))
-                    } catch (e: Exception) { /* best effort */ }
-                    setStep(step, "●", p.success)
-                } catch (e: Exception) {
-                    // Bridge works without it; fast lane can be redone
-                    // from Home. Do not fail the whole setup.
-                    setStep(step, "○", p.accent)
-                    BridgeLog.add(this, "Fast lane in setup failed: ${e.message}")
-                }
+                if (runFastLane(access, museToken)) setStep(step, "●", p.success)
+                else setStep(step, "○", p.accent)
                 runOnUiThread { showDone() }
             } catch (e: Exception) {
                 setStep(step, "✕", p.error)
@@ -162,6 +209,18 @@ class SetupActivity : Activity() {
         }
     }
 
+    /** Fast lane via the guarded entry point; false = pending, the
+     *  bridge itself still works and a retry resumes the same project. */
+    private fun runFastLane(access: String, token: String): Boolean {
+        return try {
+            FirebaseSetup.ensureFastLane(this, access,
+                GoogleApi.sha256Hex(token)) { }
+            true
+        } catch (e: Exception) {
+            BridgeLog.add(this, "Fast lane pending (will resume): ${e.message}")
+            false
+        }
+    }
 
     /** Returns null on success, else a human-readable error. */
     private fun pingWithRetries(scriptUrl: String, token: String): String? {
@@ -253,18 +312,8 @@ class SetupActivity : Activity() {
                     setStep(7, "◐", p.accent)
                     try {
                         val access = Auth.accessToken(this)
-                        val sheetId = Store.get(this, Store.K_SHEET_ID) ?: ""
                         if (access != null) {
-                            val res = FirebaseSetup.provision(access,
-                                GoogleApi.sha256Hex(token)) { }
-                            Store.put(this, Store.K_FB_PROJECT, res.projectId)
-                            Store.put(this, Store.K_FB_URL, res.databaseUrl)
-                            try {
-                                GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                                    listOf("fb_url", res.databaseUrl))
-                                GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                                    listOf("fb_project", res.projectId))
-                            } catch (e: Exception) { /* best effort */ }
+                            if (!runFastLane(access, token)) throw IllegalStateException("fast lane pending")
                             setStep(7, "●", p.success)
                         } else setStep(7, "○", p.accent)
                     } catch (e: Exception) {
@@ -290,18 +339,8 @@ class SetupActivity : Activity() {
                 setStep(7, "\u25D0", p.accent)
                 try {
                     val access = Auth.accessToken(this)
-                    val sheetId = Store.get(this, Store.K_SHEET_ID) ?: ""
                     if (access != null) {
-                        val res = FirebaseSetup.provision(access,
-                            GoogleApi.sha256Hex(token)) { }
-                        Store.put(this, Store.K_FB_PROJECT, res.projectId)
-                        Store.put(this, Store.K_FB_URL, res.databaseUrl)
-                        try {
-                            GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                                listOf("fb_url", res.databaseUrl))
-                            GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                                listOf("fb_project", res.projectId))
-                        } catch (e: Exception) { /* best effort */ }
+                        if (!runFastLane(access, token)) throw IllegalStateException("fast lane pending")
                         setStep(7, "\u25CF", p.success)
                         StepNotify.show(this, "Fast lane ready ✓",
                             "Tap OK — your bridge is fully live.")
@@ -353,7 +392,34 @@ class SetupActivity : Activity() {
                             "https://script.google.com/home/usersettings"))))
             }
         }
-        Ui.primaryButton(body, "Retry setup") { runSetup() }
+        // Confess half-finished state: it is saved and Retry resumes
+        // it; deleting it is the user's explicit choice, never silent.
+        val st = SetupState.load(this)
+        if (st.sheetId != null && !st.done(SetupState.STEP_PING)) {
+            Ui.text(card, "Your half-finished setup is saved — Retry " +
+                "resumes the same Sheet and Script, it does not create " +
+                "new ones.", 14.5f, p.accent)
+            Ui.ghostButton(card, "Delete incomplete setup & start fresh") {
+                thread {
+                    try {
+                        val access = Auth.accessToken(this)
+                        if (access != null) {
+                            st.sheetId?.let { GoogleApi.trashDriveFile(access, it) }
+                            st.scriptId?.let { GoogleApi.trashDriveFile(access, it) }
+                            st.fbProject?.let {
+                                if (!st.done(SetupState.STEP_FAST_LANE))
+                                    FirebaseSetup.deleteProject(access, it)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        BridgeLog.add(this, "Incomplete-setup delete failed: ${e.message}")
+                    }
+                    SetupState.forget(this, st.email)
+                    runOnUiThread { showIntro() }
+                }
+            }
+        }
+        Ui.primaryButton(body, "Retry setup (resumes)") { runSetup() }
     }
 
     private fun appendPairAndFinish() {
@@ -462,18 +528,8 @@ class SetupActivity : Activity() {
                 thread {
                     val ok = try {
                         val access = Auth.accessToken(this)
-                        val sheetId = Store.get(this, Store.K_SHEET_ID) ?: ""
                         if (access == null) false else {
-                            val res = FirebaseSetup.provision(access,
-                                GoogleApi.sha256Hex(token)) { }
-                            Store.put(this, Store.K_FB_PROJECT, res.projectId)
-                            Store.put(this, Store.K_FB_URL, res.databaseUrl)
-                            try {
-                                GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                                    listOf("fb_url", res.databaseUrl))
-                                GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                                    listOf("fb_project", res.projectId))
-                            } catch (e: Exception) { /* best effort */ }
+                            if (!runFastLane(access, token)) throw IllegalStateException("fast lane pending")
                             true
                         }
                     } catch (e: Exception) {

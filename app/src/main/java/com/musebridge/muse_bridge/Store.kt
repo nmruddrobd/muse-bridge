@@ -36,6 +36,8 @@ object Store {
     const val K_AUTOSTART_SEEN = "autostart_seen"
     const val K_RECENTS_SEEN = "recents_seen"
     const val K_ADB_STATE = "adb_state"
+    const val K_SETUP_STATE = "setup_state_v1" // per-email resource map (SetupState)
+    const val K_SCRIPT_HASH = "script_hash"
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

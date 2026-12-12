@@ -81,6 +81,7 @@ object Auth {
             }
             activity.runOnUiThread {
                 val account = email?.let {
+                    SetupState.restoreForEmail(activity, it)
                     Store.put(activity, Store.K_EMAIL, it)
                     android.accounts.Account(it, "com.google")
                 }
@@ -316,7 +317,10 @@ object Auth {
             val json = GoogleApi.getJson(
                 "https://openidconnect.googleapis.com/v1/userinfo", access)
             val email = json?.optString("email") ?: ""
-            if (email.isNotEmpty()) Store.put(ctx, Store.K_EMAIL, email)
+            if (email.isNotEmpty()) {
+                SetupState.restoreForEmail(ctx, email)
+                Store.put(ctx, Store.K_EMAIL, email)
+            }
         } catch (e: Exception) { /* email is display-only */ }
     }
 
@@ -338,9 +342,10 @@ object Auth {
         return access
     }
 
-    /** Full sign-out: revoke the refresh token at Google (best effort),
-     *  then wipe auth + setup state from this phone. The Sheet/Script
-     *  stay in the Google account; signing in again runs setup afresh. */
+    /** Sign-out: revoke the refresh token at Google (best effort) and
+     *  wipe credentials only. Resource IDs stay in the per-email
+     *  SetupState map, so signing back in reuses the same Sheet,
+     *  Script and Firebase project instead of creating new ones. */
     fun signOut(ctx: Context) {
         thread {
             try {
@@ -383,11 +388,10 @@ object Auth {
                     mapOf("token" to refresh))
             } catch (e: Exception) { /* local wipe still proceeds */ }
         }
+        SetupState.captureAndClearMirror(ctx)
         listOf(
             Store.K_REFRESH, Store.K_ACCESS, Store.K_ACCESS_EXP, Store.K_EMAIL,
-            Store.K_SHEET_ID, Store.K_SCRIPT_ID, Store.K_SCRIPT_URL,
-            Store.K_MUSE_TOKEN, Store.K_PKCE_VERIFIER, Store.K_OAUTH_STATE,
-            Store.K_AUTH_ERROR
+            Store.K_PKCE_VERIFIER, Store.K_OAUTH_STATE, Store.K_AUTH_ERROR
         ).forEach { Store.remove(ctx, it) }
     }
 

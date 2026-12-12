@@ -764,22 +764,12 @@ class MainActivity : Activity() {
                         "Sign in again first — new permissions are needed.")
                 val tokenHash = GoogleApi.sha256Hex(
                     Store.get(this, Store.K_MUSE_TOKEN) ?: "")
-                val res = FirebaseSetup.provision(access, tokenHash) { msg ->
+                // Guarded entry point: reuses/resumes, never duplicates.
+                val res = FirebaseSetup.ensureFastLane(this, access, tokenHash) { msg ->
                     runOnUiThread { fastBtn.text = msg }
                 }
-                Store.put(this, Store.K_FB_PROJECT, res.projectId)
-                Store.put(this, Store.K_FB_URL, res.databaseUrl)
-                BridgeLog.add(this, "Fast lane ready: ${res.projectId}")
-                // Record in the sheet so callers can find the fast lane.
-                try {
-                    val sheetId = Store.get(this, Store.K_SHEET_ID)
-                    if (sheetId != null) {
-                        GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                            listOf("fb_url", res.databaseUrl))
-                        GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                            listOf("fb_project", res.projectId))
-                    }
-                } catch (e: Exception) { /* sheet note is best-effort */ }
+                BridgeLog.add(this, "Fast lane ready: ${res.projectId}" +
+                    if (res.reused) " (reused)" else "")
                 runOnUiThread {
                     fastBtn.isEnabled = true
                     onResume()
@@ -808,8 +798,15 @@ class MainActivity : Activity() {
                     ?: throw IllegalStateException("signed out")
                 val scriptId = Store.get(this, Store.K_SCRIPT_ID)
                     ?: throw IllegalStateException("no script yet")
-                GoogleApi.updateBridgeScript(access, scriptId, Store.get(this, Store.K_SCRIPT_URL))
-                "Bridge script updated — same URL, same token"
+                val changed = GoogleApi.updateBridgeScript(access, scriptId,
+                    Store.get(this, Store.K_SCRIPT_URL),
+                    Store.get(this, Store.K_SCRIPT_HASH))
+                if (changed) {
+                    val st = SetupState.load(this)
+                    st.scriptHash = GoogleApi.scriptSourceHash()
+                    SetupState.save(this, st)
+                    "Bridge script updated — same URL, same token"
+                } else "Bridge script already up to date — nothing created"
             } catch (e: Exception) {
                 "Update failed: ${e.message}"
             }
@@ -839,7 +836,8 @@ class MainActivity : Activity() {
         Ui.dialog(this, "Sign out?",
             "This removes " + (email ?: "your account") + " from this phone " +
                 "and revokes the app's Google permission.\n\n" +
-                "The bridge Sheet and Script stay in that Google account.",
+                "The bridge Sheet and Script stay in that Google account, " +
+                "and signing back in reuses them — nothing is recreated.",
             "Sign out", {
                 thread {
                     Auth.signOut(this)

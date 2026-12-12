@@ -136,8 +136,33 @@ object GoogleApi {
         )
     }
 
-    /** Versions + deploys the script as a web app; returns its URL. */
+    /** Existing web-app deployment (deploymentId to URL), if any. */
+    fun findWebAppDeployment(access: String, scriptId: String,
+                             currentUrl: String? = null): Pair<String, String>? {
+        val list = request(
+            "GET", "https://script.googleapis.com/v1/projects/$scriptId/deployments",
+            access, null)
+        val deployments = list.optJSONArray("deployments") ?: JSONArray()
+        var fallback: Pair<String, String>? = null
+        for (i in 0 until deployments.length()) {
+            val d = deployments.getJSONObject(i)
+            val eps = d.optJSONArray("entryPoints") ?: continue
+            for (j in 0 until eps.length()) {
+                val webApp = eps.getJSONObject(j).optJSONObject("webApp") ?: continue
+                val url = webApp.optString("url")
+                if (url.isEmpty()) continue
+                val found = d.getString("deploymentId") to url
+                if (currentUrl == null || url == currentUrl) return found
+                if (fallback == null) fallback = found
+            }
+        }
+        return fallback
+    }
+
+    /** Deploy as a web app, reusing the live deployment when one
+     *  already exists — a retry must never stack deployments. */
     fun deployScript(access: String, scriptId: String): String {
+        findWebAppDeployment(access, scriptId)?.let { return it.second }
         val version = request(
             "POST", "https://script.googleapis.com/v1/projects/$scriptId/versions",
             access, JSONObject().put("description", "Muse Bridge ${Config.APP_VERSION}")
@@ -162,43 +187,34 @@ object GoogleApi {
         throw IllegalStateException("Deployment returned no web app URL")
     }
 
+    /** Hash of the bridge code this build would upload. */
+    fun scriptSourceHash(): String =
+        sha256Hex(ScriptSource.CODE_GS + "\n" + ScriptSource.MANIFEST_JSON)
+
     /** Uploads the newest bridge code and points the existing web-app
-     *  deployment at it. The URL (and token) stay the same. */
-    fun updateBridgeScript(access: String, scriptId: String, currentUrl: String?) {
+     *  deployment at it. URL/token stay the same. No-op (returns
+     *  false) when the source hash is unchanged, so retries and
+     *  repeat taps never stack versions. */
+    fun updateBridgeScript(access: String, scriptId: String,
+                           currentUrl: String?, knownHash: String?): Boolean {
+        if (knownHash != null && knownHash == scriptSourceHash()) return false
         uploadScript(access, scriptId)
         val version = request(
             "POST", "https://script.googleapis.com/v1/projects/$scriptId/versions",
             access, JSONObject().put("description", "Muse Bridge ${Config.APP_VERSION}")
         )
         val versionNumber = version.getInt("versionNumber")
-        val list = request(
-            "GET", "https://script.googleapis.com/v1/projects/$scriptId/deployments",
-            access, null)
-        val deployments = list.optJSONArray("deployments") ?: JSONArray()
-        for (i in 0 until deployments.length()) {
-            val d = deployments.getJSONObject(i)
-            val eps = d.optJSONArray("entryPoints") ?: continue
-            var isWebApp = false
-            for (j in 0 until eps.length()) {
-                val webApp = eps.getJSONObject(j).optJSONObject("webApp")
-                if (webApp != null &&
-                    (currentUrl == null || webApp.optString("url") == currentUrl)) {
-                    isWebApp = true
-                }
-            }
-            if (!isWebApp) continue
-            val depId = d.getString("deploymentId")
-            request(
-                "PUT",
-                "https://script.googleapis.com/v1/projects/$scriptId/deployments/$depId",
-                access,
-                JSONObject().put("deploymentConfig", JSONObject()
-                    .put("versionNumber", versionNumber)
-                    .put("manifestFileName", "appsscript")
-                    .put("description", "Muse Bridge bridge endpoint")))
-            return
-        }
-        throw IllegalStateException("No web-app deployment found to update")
+        val dep = findWebAppDeployment(access, scriptId, currentUrl)
+            ?: throw IllegalStateException("No web-app deployment found to update")
+        request(
+            "PUT",
+            "https://script.googleapis.com/v1/projects/$scriptId/deployments/${dep.first}",
+            access,
+            JSONObject().put("deploymentConfig", JSONObject()
+                .put("versionNumber", versionNumber)
+                .put("manifestFileName", "appsscript")
+                .put("description", "Muse Bridge bridge endpoint")))
+        return true
     }
 
     /** Calls the deployed bridge exactly like an external caller would. */
@@ -263,5 +279,100 @@ object GoogleApi {
         } catch (e: ApiException) {
             if (e.code == 404) false else throw e
         }
+    }
+
+    /* ---------------- search before create (no-waste) ---------------- */
+
+    private fun driveSearch(access: String, query: String): JSONArray {
+        val q = java.net.URLEncoder.encode(query, "UTF-8")
+        val res = request(
+            "GET",
+            "https://www.googleapis.com/drive/v3/files?q=$q" +
+                "&fields=files(id,name,modifiedTime)&orderBy=modifiedTime%20desc&pageSize=20",
+            access, null)
+        return res.optJSONArray("files") ?: JSONArray()
+    }
+
+    /** Existing "Muse Bridge" spreadsheet in this account, verified by
+     *  our Info-tab marker. Null only when search finds nothing. */
+    fun findBridgeSheet(access: String): String? {
+        val files = driveSearch(access,
+            "name = 'Muse Bridge' and mimeType = " +
+                "'application/vnd.google-apps.spreadsheet' and trashed = false")
+        for (i in 0 until files.length()) {
+            val id = files.getJSONObject(i).optString("id")
+            if (id.isEmpty()) continue
+            val info = try { readRange(access, id, "Info!A1:B6") }
+                       catch (e: Exception) { continue }
+            val flat = info.flatten()
+            if (flat.contains("version") || flat.contains("created_at")) return id
+        }
+        return null
+    }
+
+    /** Add any missing bridge tabs to an adopted sheet (repair). */
+    fun ensureSheetTabs(access: String, sheetId: String) {
+        val meta = request(
+            "GET", "https://sheets.googleapis.com/v4/spreadsheets/$sheetId",
+            access, null)
+        val have = mutableSetOf<String>()
+        val sheets = meta.optJSONArray("sheets") ?: JSONArray()
+        for (i in 0 until sheets.length()) {
+            have.add(sheets.getJSONObject(i)
+                .optJSONObject("properties")?.optString("title") ?: "")
+        }
+        val missing = listOf("Info", "Tokens", "Requests", "Log")
+            .filter { it !in have }
+        if (missing.isEmpty()) return
+        val reqs = JSONArray()
+        for (title in missing) {
+            reqs.put(JSONObject().put("addSheet", JSONObject()
+                .put("properties", JSONObject().put("title", title))))
+        }
+        request(
+            "POST",
+            "https://sheets.googleapis.com/v4/spreadsheets/$sheetId:batchUpdate",
+            access, JSONObject().put("requests", reqs))
+    }
+
+    /** Script project already bound to this sheet, if one exists. */
+    fun findBoundScript(access: String, sheetId: String): String? {
+        val files = driveSearch(access,
+            "name = 'Muse Bridge' and mimeType = " +
+                "'application/vnd.google-apps.script' and trashed = false")
+        for (i in 0 until files.length()) {
+            val id = files.getJSONObject(i).optString("id")
+            if (id.isEmpty()) continue
+            val proj = getJson(
+                "https://script.googleapis.com/v1/projects/$id", access) ?: continue
+            if (proj.optString("parentId") == sheetId) return id
+        }
+        return null
+    }
+
+    /** True if the script project still exists. */
+    fun scriptExists(access: String, scriptId: String): Boolean =
+        getJson("https://script.googleapis.com/v1/projects/$scriptId",
+            access) != null
+
+    /** Info-tab key/value: update the existing row, never append a
+     *  duplicate on retry. */
+    fun upsertInfoRow(access: String, sheetId: String, key: String, value: String) {
+        val rows = readRange(access, sheetId, "Info!A:B")
+        for ((idx, row) in rows.withIndex()) {
+            if (row.firstOrNull() == key) {
+                if (row.getOrNull(1) != value) writeCell(access, sheetId, "Info!B${idx + 1}", value)
+                return
+            }
+        }
+        appendRow(access, sheetId, "Info!A:B", listOf(key, value))
+    }
+
+    /** Move a Drive file to trash (user-confirmed cleanup of an
+     *  incomplete setup; never called silently). */
+    fun trashDriveFile(access: String, fileId: String) {
+        request(
+            "PATCH", "https://www.googleapis.com/drive/v3/files/$fileId",
+            access, JSONObject().put("trashed", true))
     }
 }
