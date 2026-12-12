@@ -1,6 +1,5 @@
 plugins {
-    id("com.android.application") version "8.7.3"
-    id("org.jetbrains.kotlin.android") version "2.0.20"
+    id("com.android.application") version "9.4.1"
 }
 
 android {
@@ -11,8 +10,8 @@ android {
         applicationId = "com.musebridge.muse_bridge"
         minSdk = 26
         targetSdk = 36
-        versionCode = 114
-        versionName = "0.12.32"
+        versionCode = 115
+        versionName = "0.12.33"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -52,9 +51,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
 }
 
 dependencies {
@@ -68,4 +64,11 @@ dependencies {
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("org.conscrypt:conscrypt-android:2.5.3")
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
+}
+
+// AGP 9 built-in Kotlin (Kotlin 2.5 line): compiler options live here.
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
 }
