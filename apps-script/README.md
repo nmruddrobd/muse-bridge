@@ -9,10 +9,11 @@ account, bound to the owner's "Muse Bridge" sheet.
 - `doGet()` — public health check: `{ok, service, version}`.
 - `doPost()` — token-authenticated actions:
   - `ping` — prove a token works; returns the token's label.
-  - `request_connect` — create a pending connection request for the
-    phone app; returns `request_id`.
-  - `get_request` — poll a request's status/answer by id (only the
-    same token label may read it). Pending requests expire in 5 min.
+  - `info` — bootstrap coordinates (including fb_url).
+  - token actions (add/revoke/rotate) and `usage_log`.
+
+Everyday transport is Firebase Realtime Database only. There is no
+Sheet fallback: the Sheet is bootstrap/claim/token/log only.
 
 Tokens are never stored in plain text: the app writes only the
 SHA-256 hash into the `Tokens` tab, with a label and a revoked flag.

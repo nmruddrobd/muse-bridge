@@ -17,12 +17,13 @@ import kotlin.concurrent.thread
 /**
  * The always-on heart of Muse Bridge.
  *
- * Transport (owner's design): Firebase Realtime Database is the main
- * path — connection requests, SSH bytes and live presence all travel
- * through the user's own Firebase, in seconds. The Sheet is only
- * bootstrap: first setup/claim, token identity, and log/backup.
- * Everyday work never waits on the Sheet; the Sheet stream remains
- * only as fallback when Firebase is not set up.
+ * Transport (owner's design): Firebase Realtime Database is the
+ * ONLY everyday path — connection requests, SSH bytes and live
+ * presence all travel through the user's own Firebase, in
+ * milliseconds. The Sheet is only bootstrap: first setup/claim,
+ * token identity, and log/backup. There is no Sheet fallback: if
+ * Firebase is missing or refusing, that problem is shown on the
+ * live map with its reason, never silently routed via the Sheet.
  */
 class BridgeService : Service() {
 
@@ -296,8 +297,6 @@ class BridgeService : Service() {
 
     private fun loop() {
         var lastPresenceWrite = 0L
-        var lastSheetWrite = 0L
-        var lastSheetPoll = 0L
         while (running) {
             try {
                 val scriptUrl = Store.get(this, Store.K_SCRIPT_URL)
@@ -308,61 +307,46 @@ class BridgeService : Service() {
                     continue
                 }
                 val fb = Store.get(this, Store.K_FB_URL)
+                if (fb == null) {
+                    // No Sheet fallback (owner's decision): without
+                    // Firebase there is no everyday transport. Say
+                    // so plainly; the live map shows the same.
+                    Store.put(this, Store.K_FB_ERROR,
+                        "Firebase not set up — finish setup step 6")
+                    setState("Firebase not set up — finish step 6")
+                    Thread.sleep(5000)
+                    continue
+                }
                 val nowMs = System.currentTimeMillis()
-                if (fb != null) {
-                    // Live presence goes to Firebase (30s), not Sheet.
-                    if (nowMs - lastPresenceWrite > 30000) {
-                        writeFirebasePresence(fb, token)
-                        lastPresenceWrite = nowMs
-                    }
-                    // Sheet status is only a slow backup/log (10 min).
-                    if (nowMs - lastSheetWrite > 600000) {
-                        writeInfo(scriptUrl, token)
-                        lastSheetWrite = nowMs
-                    }
-                } else if (nowMs - lastSheetWrite > 60000) {
-                    writeInfo(scriptUrl, token)
-                    lastSheetWrite = nowMs
+                if (nowMs - lastPresenceWrite > 30000) {
+                    writeFirebasePresence(fb, token)
+                    lastPresenceWrite = nowMs
                 }
                 if (sessionId == null) {
-                    // Firebase is the main path: requests are polled
-                    // there every second. The Sheet is bootstrap /
-                    // fallback only — with Firebase set up it is
-                    // checked at most once a minute, never in the
-                    // everyday path.
-                    if (fb != null && pollFirebaseRequest(fb)) {
-                        // session opened through Firebase
-                    } else if (fb == null ||
-                        System.currentTimeMillis() - lastSheetPoll > 60000) {
-                        pollRequests(scriptUrl, token)
-                        lastSheetPoll = System.currentTimeMillis()
-                        Thread.sleep(if (fb != null) 1000 else 7000)
-                    } else {
-                        Thread.sleep(1000)
-                    }
+                    // Firebase only: requests polled there every
+                    // second. The Sheet is bootstrap/claim/token/
+                    // log only and is never polled for work.
+                    pollFirebaseRequest(fb)
+                    Thread.sleep(1000)
                 } else {
                     if (System.currentTimeMillis() - lastActivityMs > 90000) {
                         setState("Session timed out — waiting")
                         closeSession()
                         continue
                     }
-                    if (firebase != null) {
-                        pollFirebase()
-                        flushFirebase()
-                        if (!socketAlive) {
-                            setState("Session ended")
-                            closeSession()
-                        }
-                        Thread.sleep(250)
-                    } else {
-                        pollStream(scriptUrl, token)
-                        flushOut(scriptUrl, token)
-                        if (!socketAlive) {
-                            setState("Session ended")
-                            closeSession()
-                        }
-                        Thread.sleep(800)
+                    if (firebase == null) {
+                        // No Sheet stream exists any more.
+                        setState("Firebase problem — session closed")
+                        closeSession()
+                        continue
                     }
+                    pollFirebase()
+                    flushFirebase()
+                    if (!socketAlive) {
+                        setState("Session ended")
+                        closeSession()
+                    }
+                    Thread.sleep(250)
                 }
             } catch (e: InterruptedException) {
                 return
@@ -383,19 +367,17 @@ class BridgeService : Service() {
                 .put("at", System.currentTimeMillis())
                 .put("session", sessionId ?: "")
                 .toString()
-            httpJson("PUT", "$fb/s/$space/presence.json", body)
-        } catch (e: Exception) { /* presence is best effort */ }
+            val ok = httpJson("PUT", "$fb/s/$space/presence.json",
+                body) != null
+            if (ok) Store.remove(this, Store.K_FB_ERROR)
+            else Store.put(this, Store.K_FB_ERROR,
+                "Firebase refused presence — check rules (step 6.5)")
+        } catch (e: Exception) {
+            Store.put(this, Store.K_FB_ERROR,
+                "Firebase unreachable: ${e.message?.take(60)}")
+        }
     }
 
-    private fun writeInfo(scriptUrl: String, token: String) {
-        try {
-            BridgeClient.call(scriptUrl, token, "phone_status",
-                JSONObject().put("status", "online"))
-        } catch (e: Exception) { /* status is best effort */ }
-    }
-
-    /** Caller writes {session, transport} to s/<space>/request.json;
-     *  we answer by opening sshd and writing answered=true there. */
     private fun pollFirebaseRequest(fb: String): Boolean {
         return try {
             val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return false
@@ -403,7 +385,14 @@ class BridgeService : Service() {
             val u = java.net.URL("$fb/s/$space/request.json")
             val c = u.openConnection() as java.net.HttpURLConnection
             c.connectTimeout = 4000; c.readTimeout = 4000
-            if (c.responseCode !in 200..299) return false
+            if (c.responseCode !in 200..299) {
+                Store.put(this, Store.K_FB_ERROR,
+                    "Firebase refused requests (HTTP " +
+                        "${c.responseCode}) — check rules (step 6.5)")
+                setState("Firebase problem — see live map")
+                return false
+            }
+            Store.remove(this, Store.K_FB_ERROR)
             val body = c.inputStream.bufferedReader().readText()
             if (body == "null" || body.isBlank()) return false
             val req = JSONObject(body)
@@ -427,48 +416,11 @@ class BridgeService : Service() {
             setState("Connected: $sessionLabel")
             BridgeLog.add(this, "Session started: $sessionLabel (firebase)")
             true
-        } catch (e: Exception) { false }
-    }
-
-    private fun pollRequests(scriptUrl: String, token: String) {
-        val res = BridgeClient.call(scriptUrl, token, "phone_poll")
-        val pending = res.optJSONArray("pending") ?: return
-        for (i in 0 until pending.length()) {
-            val row = pending.getJSONObject(i)
-            val payload = try { JSONObject(row.optString("payload")) }
-                catch (e: Exception) { JSONObject() }
-            val session = payload.optString("session")
-            if (session.isEmpty()) continue
-            val requestId = row.optString("id")
-            if (openSshSocket()) {
-                sessionId = session
-                firebase = if (payload.optString("transport") in listOf("firebase", "fast")) {
-                    val fb = Store.get(this, Store.K_FB_URL)
-                    if (fb != null) "$fb/s/${BridgeClient.sha256Hex(token)}/$session"
-                    else null
-                } else null
-                lastActivityMs = System.currentTimeMillis()
-                sessionLabel = row.optString("label", "caller")
-                lastCallerSeq = 0
-                phoneSeq = 0
-                BridgeClient.call(scriptUrl, token, "phone_answer",
-                    JSONObject().put("request_id", requestId)
-                        .put("status", "answered")
-                        .put("answer", JSONObject().put("transport",
-                            if (firebase != null) "firebase" else "sheet-stream")
-                            .toString()))
-                setState("Connected: $sessionLabel")
-                BridgeLog.add(this, "Session started: $sessionLabel")
-            } else {
-                BridgeClient.call(scriptUrl, token, "phone_answer",
-                    JSONObject().put("request_id", requestId)
-                        .put("status", "ssh_asleep").put("answer", ""))
-                setState("SSH asleep — open Termux")
-            }
-            return
-        }
-        if (stateText.startsWith("Connected") || stateText.startsWith("Session")) {
-            setState("Waiting for callers")
+        } catch (e: Exception) {
+            Store.put(this, Store.K_FB_ERROR,
+                "Firebase unreachable: ${e.message?.take(60)}")
+            setState("Firebase problem — see live map")
+            false
         }
     }
 
@@ -494,50 +446,6 @@ class BridgeService : Service() {
         } catch (e: Exception) {
             socketAlive = false
             false
-        }
-    }
-
-    private fun pollStream(scriptUrl: String, token: String) {
-        val session = sessionId ?: return
-        val res = BridgeClient.call(scriptUrl, token, "phone_chunks",
-            JSONObject().put("session", session)
-                .put("after", lastCallerSeq))
-        val chunks = res.optJSONArray("chunks")
-        if (chunks != null) {
-            for (i in 0 until chunks.length()) {
-                val row = chunks.getJSONObject(i)
-                val seq = row.optInt("seq")
-                if (seq <= lastCallerSeq) continue
-                lastActivityMs = System.currentTimeMillis()
-                val bytes = Base64.decode(row.optString("data"), Base64.DEFAULT)
-                socket?.getOutputStream()?.apply { write(bytes); flush() }
-                lastCallerSeq = seq
-            }
-        }
-        if (res.optString("request_status") == "closed") {
-            setState("Session ended")
-            closeSession()
-        }
-    }
-
-    private fun flushOut(scriptUrl: String, token: String) {
-        val session = sessionId ?: return
-        val bytes: ByteArray
-        synchronized(outBuffer) {
-            if (outBuffer.size() == 0) return
-            bytes = outBuffer.toByteArray()
-            outBuffer.reset()
-        }
-        var off = 0
-        while (off < bytes.size) {
-            val end = minOf(off + 12000, bytes.size)
-            phoneSeq++
-            BridgeClient.call(scriptUrl, token, "phone_send",
-                JSONObject().put("session", session)
-                    .put("seq", phoneSeq)
-                    .put("data", Base64.encodeToString(
-                        bytes.copyOfRange(off, end), Base64.NO_WRAP)))
-            off = end
         }
     }
 

@@ -149,9 +149,13 @@ class MainActivity : Activity() {
                 else -> BridgeMapView.State.SLEEPING
             },
             BridgeMapView.Node.FIREBASE to when {
-                Store.get(this, Store.K_FB_URL) == null -> O
+                Store.get(this, Store.K_FB_URL) == null ->
+                    if (Store.isSetUp(this))
+                        BridgeMapView.State.BROKEN else O
                 firebaseOk == true -> D
                 firebaseOk == false -> BridgeMapView.State.BROKEN
+                Store.get(this, Store.K_FB_ERROR) != null ->
+                    BridgeMapView.State.BROKEN
                 else -> M
             },
             BridgeMapView.Node.NOTIF to if (notifOn) D else M,
@@ -181,8 +185,11 @@ class MainActivity : Activity() {
                 else -> "sheet + script ok"
             },
             BridgeMapView.Node.FIREBASE to when {
-                Store.get(this, Store.K_FB_URL) == null -> "not set up"
-                firebaseOk == false -> "database blocked"
+                Store.get(this, Store.K_FB_URL) == null ->
+                    "not set up — step 6"
+                firebaseOk == false -> "problem — tap for reason"
+                Store.get(this, Store.K_FB_ERROR) != null ->
+                    "problem — tap for reason"
                 firebaseOk == true -> "database ok"
                 else -> "checking"
             },
@@ -206,10 +213,12 @@ class MainActivity : Activity() {
                 "● Script approval pending — tap the Google bridge box"
             !BridgeService.isOn(this) && Store.isSetUp(this) ->
                 "● Bridge is OFF — turn the switch on"
-            firebaseOk == false ->
-                "● Firebase blocked — tap the Firebase box"
             Store.isSetUp(this) && Store.get(this, Store.K_FB_URL) == null ->
-                "● Firebase is next — open the menu, tap Set up Firebase"
+                "● Firebase not set up — finish setup step 6"
+            firebaseOk == false || Store.get(this, Store.K_FB_ERROR) != null ->
+                "● Firebase problem: " +
+                    (Store.get(this, Store.K_FB_ERROR)
+                        ?: "database refused the test")
             callerAlive != true && Store.isSetUp(this) ->
                 "● Muse is sleeping — send the pair from Connect Muse"
             sshAwake != true && Store.isSetUp(this) ->
@@ -286,9 +295,13 @@ class MainActivity : Activity() {
             BridgeMapView.Node.FIREBASE -> if (done)
                 Ui.dialog(this, "Firebase ready ✓",
                     "Data travels through your own Firebase.", "OK", {})
-            else if (firebaseOk == false)
-                Ui.dialog(this, "Firebase blocked",
-                    "Your Firebase database refused the app's own test. " +
+            else if (firebaseOk == false ||
+                Store.get(this, Store.K_FB_ERROR) != null)
+                Ui.dialog(this, "Firebase problem",
+                    (Store.get(this, Store.K_FB_ERROR)
+                        ?: "Your Firebase database refused the app's own test.") +
+                        " There is no Sheet fallback — fix Firebase " +
+                        "and this box turns green by itself. " +
                         "Open setup step 6.5 — copy the rules again, " +
                         "Publish in the console, then test.",
                     "Open setup", { setupFirebase() }, "Later", {})
@@ -339,7 +352,12 @@ class MainActivity : Activity() {
             sheetOk == true -> "● Bridge live"
             else -> "◐ Bridge checking…"
         }
-        tv.text = line + (if (fb) " · Firebase ready" else " · Firebase pending")
+        tv.text = line + when {
+            fb && Store.get(this, Store.K_FB_ERROR) == null ->
+                " · Firebase ready"
+            fb -> " · Firebase problem"
+            else -> " · Firebase not set up"
+        }
         tv.setTextColor(when {
             sheetOk == true && tokenOk != false -> p.success
             sheetOk == false || tokenOk == false -> p.error
@@ -594,7 +612,7 @@ class MainActivity : Activity() {
         refreshMap()
         autoEnableUiControl()
         thread {
-            // Sweep old fast-space session folders (>1 day marker file).
+            // Sweep old Firebase session folders (>1 day marker file).
             try {
                 val fb = Store.get(this, Store.K_FB_URL)
                 val tok = Store.get(this, Store.K_MUSE_TOKEN)
@@ -609,7 +627,7 @@ class MainActivity : Activity() {
                         val keys = org.json.JSONObject(body).keys()
                         while (keys.hasNext()) {
                             val k = keys.next()
-                            if (k != "selftest") {
+                            if (k !in listOf("selftest", "request", "presence")) {
                                 val d = java.net.URL("$fb/s/$space/$k.json")
                                     .openConnection() as java.net.HttpURLConnection
                                 d.requestMethod = "DELETE"; d.responseCode

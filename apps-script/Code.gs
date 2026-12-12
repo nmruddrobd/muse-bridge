@@ -8,11 +8,10 @@
  * this script's URL plus a personal token. The script:
  *   - validates the token (SHA-256 hash compared against the Tokens tab)
  *   - logs every call to the Log tab, under the token's label
- *   - writes connection requests to the Requests tab for the phone app
+ *   - bootstrap only: first claim, token identity, info, log.
+ *     Everyday transport is Firebase; there is no Sheet fallback.
  *
- * The phone app holds no Google permission: it talks to this script
- * with the same token (phone_* actions) to poll requests, answer,
- * manage tokens and read the log. First run: the app "claims" a
+ * The phone app holds no Google permission. First run: the app "claims" a
  * fresh bridge once by writing its token hash; then claiming locks.
  *
  * Sheet layout
@@ -22,7 +21,7 @@
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.5.2';
+var BRIDGE_VERSION = '0.6.0';
 var SHEETS = {
   INFO: 'Info',
   TOKENS: 'Tokens',
@@ -118,19 +117,12 @@ function doGet() {
 /**
  * All real work goes through doPost with a JSON body:
  *   { "token": "<plain token>", "action": "ping" }
- *   { "token": "...", "action": "request_connect", "payload": "<text>" }
- *   { "token": "...", "action": "get_request", "request_id": "<id>" }
+ *   { "token": "...", "action": "info" }
+ * Bootstrap only — everyday transport is Firebase, no Sheet fallback.
  */
 function doPost(e) {
-  // Chunk traffic must not queue behind the script lock (it caused
-  // HTTP 400s under load); appendRow/read are safe enough unlocked.
-  var peek = {};
-  try { peek = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) {}
-  var lock = null;
-  if (peek.action !== 'send_chunk' && peek.action !== 'get_chunks') {
-    lock = LockService.getScriptLock();
-    lock.waitLock(20000);
-  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
   try {
     var body = {};
     try {
@@ -164,78 +156,6 @@ function doPost(e) {
         return json_({ ok: true, info: info });
       }
 
-      case 'request_connect':
-        cleanupOld_();
-        var id = Utilities.getUuid();
-        sheet_(SHEETS.REQUESTS).appendRow([
-          id, new Date().toISOString(), auth.label, 'connect',
-          'pending', String(body.payload || ''), ''
-        ]);
-        log_(auth.label, 'request_connect', 'pending ' + id);
-        return json_({ ok: true, request_id: id, status: 'pending' });
-
-      case 'get_request':
-        var req = findRequest_(String(body.request_id || ''));
-        if (!req) {
-          log_(auth.label, 'get_request', 'not_found');
-          return json_({ ok: false, error: 'not_found' });
-        }
-        if (req.label !== auth.label) {
-          log_(auth.label, 'get_request', 'forbidden_other_label');
-          return json_({ ok: false, error: 'forbidden' });
-        }
-        var status = req.status;
-        if (status === 'pending' &&
-            Date.now() - new Date(req.time).getTime() > REQUEST_TTL_MS) {
-          status = 'expired';
-        }
-        return json_({
-          ok: true, request_id: req.id, status: status, answer: req.answer
-        });
-
-
-      case 'send_chunk': {
-        // Caller -> phone data chunk (base64 of SSH ciphertext).
-        // Not logged per chunk (would flood the Log tab).
-        var session = String(body.session || '');
-        if (!session) return json_({ ok: false, error: 'missing_session' });
-        streamSheet_().appendRow([
-          session, Number(body.seq || 0), 'caller',
-          String(body.data || ''), new Date().toISOString()
-        ]);
-        return json_({ ok: true });
-      }
-
-      case 'get_chunks': {
-        // Phone -> caller chunks with seq > after.
-        var sess = String(body.session || '');
-        var after = Number(body.after || 0);
-        var rows = streamSheet_().getDataRange().getValues();
-        var chunks = [];
-        for (var i = 1; i < rows.length && chunks.length < 60; i++) {
-          if (String(rows[i][0]) === sess && String(rows[i][2]) === 'phone' &&
-              Number(rows[i][1]) > after) {
-            chunks.push({ seq: Number(rows[i][1]), data: String(rows[i][3]) });
-          }
-        }
-        chunks.sort(function (a, b) { return a.seq - b.seq; });
-        return json_({ ok: true, chunks: chunks });
-      }
-
-      case 'close_session': {
-        var cs = String(body.session || '');
-        var reqRows = sheet_(SHEETS.REQUESTS).getDataRange().getValues();
-        for (var j = 1; j < reqRows.length; j++) {
-          if (String(reqRows[j][5]).indexOf(cs) !== -1 &&
-              String(reqRows[j][4]) !== 'closed') {
-            sheet_(SHEETS.REQUESTS).getRange(j + 1, 5).setValue('closed');
-          }
-        }
-        log_(auth.label, 'close_session', cs);
-        cleanupOld_();
-        return json_({ ok: true });
-      }
-
       case 'rotate_token': {
         // App regenerates its own token; old hash dies immediately.
         var newHash = String(body.token_hash || '');
@@ -262,70 +182,6 @@ function doPost(e) {
         setInfo_('status', String(body.status || 'online'));
         setInfo_('last_seen', new Date().toISOString());
         return json_({ ok: true });
-
-      case 'phone_poll': {
-        cleanupOld_();
-        var prows = sheet_(SHEETS.REQUESTS).getDataRange().getValues();
-        var pending = [];
-        for (var pi = 1; pi < prows.length; pi++) {
-          if (String(prows[pi][4]) === 'pending') {
-            pending.push({
-              id: String(prows[pi][0]), time: String(prows[pi][1]),
-              label: String(prows[pi][2]),
-              payload: String(prows[pi][5])
-            });
-          }
-        }
-        return json_({ ok: true, pending: pending });
-      }
-
-      case 'phone_answer': {
-        var arows = sheet_(SHEETS.REQUESTS).getDataRange().getValues();
-        for (var ai = 1; ai < arows.length; ai++) {
-          if (String(arows[ai][0]) === String(body.request_id || '')) {
-            sheet_(SHEETS.REQUESTS).getRange(ai + 1, 5)
-              .setValue(String(body.status || 'answered'));
-            sheet_(SHEETS.REQUESTS).getRange(ai + 1, 7)
-              .setValue(String(body.answer || ''));
-            return json_({ ok: true });
-          }
-        }
-        return json_({ ok: false, error: 'not_found' });
-      }
-
-      case 'phone_chunks': {
-        var csess = String(body.session || '');
-        var cafter = Number(body.after || 0);
-        var crows = streamSheet_().getDataRange().getValues();
-        var cchunks = [];
-        for (var ci = 1; ci < crows.length && cchunks.length < 60; ci++) {
-          if (String(crows[ci][0]) === csess &&
-              String(crows[ci][2]) === 'caller' &&
-              Number(crows[ci][1]) > cafter) {
-            cchunks.push({ seq: Number(crows[ci][1]),
-              data: String(crows[ci][3]) });
-          }
-        }
-        cchunks.sort(function (a, b) { return a.seq - b.seq; });
-        var rrows = sheet_(SHEETS.REQUESTS).getDataRange().getValues();
-        var rstatus = '';
-        for (var ri = 1; ri < rrows.length; ri++) {
-          if (String(rrows[ri][5]).indexOf(csess) !== -1) {
-            rstatus = String(rrows[ri][4]);
-          }
-        }
-        return json_({ ok: true, chunks: cchunks, request_status: rstatus });
-      }
-
-      case 'phone_send': {
-        var psess = String(body.session || '');
-        if (!psess) return json_({ ok: false, error: 'missing_session' });
-        streamSheet_().appendRow([
-          psess, Number(body.seq || 0), 'phone',
-          String(body.data || ''), new Date().toISOString()
-        ]);
-        return json_({ ok: true });
-      }
 
       case 'tokens_list': {
         var lrows = sheet_(SHEETS.TOKENS).getDataRange().getValues();

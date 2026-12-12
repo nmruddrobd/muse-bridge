@@ -2,12 +2,14 @@
 
 You received a pair: a bridge URL and a token. Follow this guide.
 
-Transport rule: **Firebase is the main path** — requests, SSH bytes
-and live presence all travel through the user's own Firebase
-Realtime Database, in seconds. The Sheet is only bootstrap: first
-setup/claim, token identity, and log/backup. Everyday work never
-waits on the Sheet; the Sheet stream is fallback only when Firebase
-is not set up.
+Transport rule: **Firebase is the only everyday path** — requests,
+SSH bytes and live presence all travel through the user's own
+Firebase Realtime Database, in milliseconds. The Sheet is only
+bootstrap: first setup/claim, token identity, and log/backup.
+There is no Sheet fallback: a Sheet response can take 1-1.5
+minutes, so everyday work never goes through it. If Firebase is
+not set up or is refusing, stop and tell the user to finish/fix
+setup step 6 — the app's live map shows the Firebase problem.
 
 ## 1. Bootstrap check (Sheet, once)
 POST JSON to the URL: {"token":"<token>","action":"ping"}
@@ -29,11 +31,8 @@ SSH bytes travel as base64 chunks in Firebase:
 Close by writing "1" to .../c/closed.json. Delete the session path
 when done.
 
-Fallback only when fb_url is missing: POST
-{"token":"<token>","action":"request_connect",
-"payload":"{\"session\":\"<uuid>\",\"transport\":\"sheet-stream\"}"}
-and poll {"action":"get_request","id":"<id>"}; bytes then travel
-through the Sheet stream (send_chunk / get_chunks / close_session).
+If fb_url is missing, Firebase setup (step 6) is not finished —
+do not fall back to the Sheet. Tell the user to finish step 6.
 
 ## 3. Phone control (UI tree)
 On the phone, POST plain text to http://127.0.0.1:8766 with header
