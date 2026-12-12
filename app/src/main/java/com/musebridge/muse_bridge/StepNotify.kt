@@ -39,8 +39,12 @@ object StepNotify {
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setColor(Color.rgb(45, 212, 191))
             .setColorized(true)
-            .setOngoing(!autoCancel)
-            .setAutoCancel(autoCancel)
+            // Owner's rule: step-done/OK stays until tapped,
+            // never vanishes by itself (it disappeared before
+            // he could tap, 2026-12-13). Persistent + not
+            // auto-cancel; SetupActivity clears it on arrival.
+            .setOngoing(!autoCancel || fullScreen)
+            .setAutoCancel(autoCancel && !fullScreen)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "OK", open).build())
         // Step done while the user is in the browser: bring the

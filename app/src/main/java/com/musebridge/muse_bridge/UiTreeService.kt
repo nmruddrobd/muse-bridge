@@ -299,7 +299,9 @@ class UiTreeService : AccessibilityService() {
                 }
                 wm.addView(tv, lp)
                 banner = tv
-                apiHandler.postDelayed({ hideReturnBanner() }, 20000)
+                // No auto-dismiss (owner's rule): it stays
+                // until tapped. It sits at the top and never
+                // traps the whole screen.
             } catch (e: Exception) { /* notification remains */ }
         }
     }

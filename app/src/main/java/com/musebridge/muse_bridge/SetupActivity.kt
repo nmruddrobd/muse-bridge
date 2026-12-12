@@ -452,6 +452,7 @@ class SetupActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        StepNotify.clear(this) // tapped/arrived: OK has done its job
         show()
     }
 
