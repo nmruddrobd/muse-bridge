@@ -100,7 +100,6 @@ class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
                 Store.put(ctx, Store.K_ADB_STATE, "paired")
             "ERROR ${e.message}"
         }
-    }
 
     /** Live probe for the Test button: real shell round-trip. */
     fun test(ctx: Context): String {
@@ -109,5 +108,6 @@ class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
             "ADB: connected — shell answered ✓"
         else "ADB: not connected — shell did not answer. " +
             "Pair/connect again above."
+    }
     }
 }
