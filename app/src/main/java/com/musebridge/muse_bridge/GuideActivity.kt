@@ -19,6 +19,8 @@ import kotlin.concurrent.thread
 class GuideActivity : Activity() {
 
     private lateinit var resultChip: TextView
+    @Volatile private var fbLive: Boolean? = null
+    @Volatile private var fbChecking = false
     private var dangerCard: LinearLayout? = null
     private lateinit var resultText: TextView
 
@@ -136,6 +138,25 @@ class GuideActivity : Activity() {
             Ui.primaryButton(pair, "Finish setup (step 6 · Firebase)") {
                 startActivity(android.content.Intent(this,
                     SetupActivity::class.java))
+            }
+            return
+        }
+        // Live pair gating (plan step 7), same as Connect Muse.
+        if (fbLive != true) {
+            Ui.text(pair, when (fbLive) {
+                false -> "⚠ Pair hidden — Firebase refused the " +
+                    "live test. Fix setup step 6.5 (rules), then " +
+                    "reopen this page."
+                else -> "◐ Checking Firebase live… the pair " +
+                    "appears only when the test passes."
+            }, 15f, p.error, bold = true)
+            if (!fbChecking) {
+                fbChecking = true
+                thread {
+                    fbLive = HealthCheck.firebaseSelfTest(this)
+                    fbChecking = false
+                    runOnUiThread { recreate() }
+                }
             }
             return
         }

@@ -340,6 +340,46 @@ object HealthCheck {
         return out
     }
 
+    /** Live Firebase self-test (plan step 7): pair/zip are
+     *  shown only when this currently passes. Returns true /
+     *  false (refused) / null (cannot tell: offline/no setup).
+     *  Records the probe either way. Call off the UI thread. */
+    fun firebaseSelfTest(ctx: Context): Boolean? {
+        val fb = Store.get(ctx, Store.K_FB_URL)
+        val tok = Store.get(ctx, Store.K_MUSE_TOKEN)
+        if (fb == null || tok == null) return null
+        if (!internetOn(ctx)) {
+            recordProbe(ctx, FIREBASE, null, "no internet")
+            return null
+        }
+        return try {
+            val space = BridgeClient.sha256Hex(tok)
+            val u = java.net.URL("$fb/s/$space/selftest.json")
+            val c = u.openConnection() as java.net.HttpURLConnection
+            c.requestMethod = "PUT"; c.doOutput = true
+            c.connectTimeout = 8000; c.readTimeout = 8000
+            c.outputStream.use { it.write("\"ok\"".toByteArray()) }
+            val code = c.responseCode
+            if (code in 200..299) {
+                val d = java.net.URL("$fb/s/$space/selftest.json")
+                    .openConnection() as java.net.HttpURLConnection
+                d.requestMethod = "DELETE"; d.responseCode
+                Store.remove(ctx, Store.K_FB_ERROR)
+                recordProbe(ctx, FIREBASE, true, "database ok")
+                true
+            } else {
+                recordProbe(ctx, FIREBASE, false,
+                    "database refused the test (HTTP $code) — " +
+                        "check rules (step 6.5)")
+                false
+            }
+        } catch (e: Exception) {
+            recordProbe(ctx, FIREBASE, null,
+                "unreachable: ${e.message?.take(50)}")
+            null
+        }
+    }
+
     fun item(ctx: Context, id: String): Item =
         evaluate(ctx).first { it.id == id }
 

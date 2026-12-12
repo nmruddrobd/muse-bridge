@@ -20,6 +20,8 @@ import kotlin.concurrent.thread
 class TokensActivity : Activity() {
 
     private lateinit var body: LinearLayout
+    @Volatile private var fbLive: Boolean? = null
+    @Volatile private var fbChecking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +35,16 @@ class TokensActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Pair gating on live health (plan step 7): test
+        // Firebase now, copy opens only if it passes.
+        if (SetupState.firebaseReady(this) && !fbChecking) {
+            fbChecking = true; fbLive = null
+            thread {
+                fbLive = HealthCheck.firebaseSelfTest(this)
+                fbChecking = false
+                runOnUiThread { load() }
+            }
+        }
         load()
     }
 
@@ -62,6 +74,24 @@ class TokensActivity : Activity() {
                 startActivity(android.content.Intent(this,
                     SetupActivity::class.java))
             }
+            return
+        }
+        if (fbLive != true) {
+            Ui.text(card, when (fbLive) {
+                false -> "⚠ Pair hidden — Firebase refused the " +
+                    "live test just now. Fix step 6.5 (rules), " +
+                    "then come back; copy opens when the test " +
+                    "passes."
+                else -> "◐ Checking Firebase live… copy opens " +
+                    "only when the test passes."
+            }, 15f, p.error, bold = true)
+            if (fbLive == false)
+                Ui.primaryButton(card,
+                    "Fix Firebase (setup step 6)") {
+                    startActivity(android.content.Intent(this,
+                        SetupActivity::class.java)
+                        .putExtra("goto_step", 5))
+                }
             return
         }
         Ui.text(card, "Setup complete: bridge live, Firebase " +

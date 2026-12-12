@@ -814,7 +814,15 @@ class MainActivity : Activity() {
             showControlGatePopup()
         } else {
             controlPopup?.dismiss(); controlPopup = null
-            if (!permPopupShown) {
+            // Permission popup returns if a permission is
+            // taken away later (plan step 6): re-arm whenever
+            // both are granted, show again when one breaks.
+            val permItems = HealthCheck.evaluate(this)
+            val permBroken = permItems.any {
+                (it.id == HealthCheck.NOTIF ||
+                    it.id == HealthCheck.BATTERY) && it.broken }
+            if (!permBroken) permPopupShown = false
+            if (permBroken && !permPopupShown) {
                 permPopupShown = true
                 showMissingPermissions()
             }
@@ -1063,6 +1071,17 @@ class MainActivity : Activity() {
                 "Open setup", {
                     startActivity(android.content.Intent(this,
                         SetupActivity::class.java))
+                }, "Close", null)
+            return
+        }
+        if (firebaseOk != true) {
+            Ui.dialog(this, "Pair hidden for now",
+                "Firebase has not passed its live test yet, so " +
+                    "the pair stays hidden. Open Connect Muse — " +
+                    "it tests live and copy opens when it passes.",
+                "Open Connect Muse", {
+                    startActivity(Intent(this,
+                        TokensActivity::class.java))
                 }, "Close", null)
             return
         }

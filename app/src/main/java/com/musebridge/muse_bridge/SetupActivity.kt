@@ -1534,13 +1534,15 @@ class SetupActivity : Activity() {
         thread {
                 val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
                 val space = BridgeClient.sha256Hex(token)
+                var httpCode = 0
                 val ok = try {
                     val u = java.net.URL("$fb/s/$space/selftest.json")
                     val c = u.openConnection() as java.net.HttpURLConnection
                     c.requestMethod = "PUT"; c.doOutput = true
                     c.connectTimeout = 8000; c.readTimeout = 8000
                     c.outputStream.use { it.write("\"ok\"".toByteArray()) }
-                    val good = c.responseCode in 200..299
+                    httpCode = c.responseCode
+                    val good = httpCode in 200..299
                     if (good) {
                         val d = java.net.URL("$fb/s/$space/selftest.json")
                             .openConnection() as java.net.HttpURLConnection
@@ -1577,6 +1579,23 @@ class SetupActivity : Activity() {
                         }
                         show()
                     } else {
+                        // Definitive refusal (401/403) un-ticks
+                        // 6.5/6.6 (plan step 6); a network failure
+                        // does not — offline is not broken.
+                        if (httpCode == 401 || httpCode == 403) {
+                            val s2 = SetupState.load(this)
+                            s2.unmark(SetupState.STEP_FB_RULES,
+                                SetupState.STEP_FIREBASE)
+                            SetupState.save(this, s2)
+                            HealthCheck.recordProbe(this,
+                                HealthCheck.FIREBASE, false,
+                                "database refused the test " +
+                                    "(HTTP $httpCode)")
+                        } else if (!HealthCheck.internetOn(this)) {
+                            HealthCheck.recordProbe(this,
+                                HealthCheck.FIREBASE, null,
+                                "no internet")
+                        }
                         lastCheckText = "Firebase refused — the " +
                             "error and the fix are on this card"
                         lastFbTestUrl = fb
