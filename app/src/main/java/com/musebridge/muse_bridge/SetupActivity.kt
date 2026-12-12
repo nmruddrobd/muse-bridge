@@ -6,7 +6,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
+import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -387,8 +390,11 @@ class SetupActivity : Activity() {
                 else input.setText(text.trim())
             }
             val status = Ui.text(c4, "", 14.5f)
-            Ui.primaryButton(c4, "Connect & test") {
+            val connectBtn = Ui.primaryButton(c4, "Connect & test") {
                 connectUrl(input.text.toString(), status)
+            }
+            bindLinkButton(input, connectBtn) {
+                BridgeClient.cleanScriptUrl(it) != null
             }
         }
 
@@ -664,6 +670,28 @@ class SetupActivity : Activity() {
         show()
     }
 
+    /** Link-format-bound button (owner's design): while the pasted
+     *  text is not exactly the right link shape the button stays
+     *  dim and disabled; the moment a correct link is pasted or
+     *  typed it becomes the real, clear, active button — live, on
+     *  every keystroke/paste. A wrong link keeps it dim. */
+    private fun bindLinkButton(input: EditText, button: Button,
+                               valid: (String) -> Boolean) {
+        fun refresh() {
+            val ok = valid(input.text.toString())
+            button.isEnabled = ok
+            button.alpha = if (ok) 1f else 0.35f
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) = refresh()
+            override fun beforeTextChanged(s: CharSequence?,
+                a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?,
+                a: Int, b: Int, c: Int) {}
+        })
+        refresh()
+    }
+
     private fun pairCard(card: LinearLayout) {
         val p = Ui.palette(this)
         val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
@@ -756,6 +784,7 @@ class SetupActivity : Activity() {
         val input = EditText(this).apply {
             hint = "https://…-default-rtdb.firebaseio.com"
             textSize = 13f
+            BridgeClient.cleanFbUrl(clipboardText())?.let { setText(it) }
         }
         card.addView(input)
         val status = Ui.text(card, "", 14.5f)
@@ -764,7 +793,7 @@ class SetupActivity : Activity() {
                 as ClipboardManager
             input.setText(cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim() ?: "")
         }
-        Ui.primaryButton(card, "Save & test fast lane") {
+        val saveBtn = Ui.primaryButton(card, "Save & test fast lane") {
             val fb = BridgeClient.cleanFbUrl(input.text.toString())
             if (fb == null) {
                 status.text = "✕ That is not a Realtime Database URL."
@@ -772,6 +801,9 @@ class SetupActivity : Activity() {
                 return@primaryButton
             }
             testFastLane(fb, status)
+        }
+        bindLinkButton(input, saveBtn) {
+            BridgeClient.cleanFbUrl(it) != null
         }
     }
 
