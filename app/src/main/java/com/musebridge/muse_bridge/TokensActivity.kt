@@ -41,16 +41,30 @@ class TokensActivity : Activity() {
     }
 
 
-    /** Pair card always on top — even when the bridge is not
-     *  answering, the owner can still copy the pair for Muse. */
+    /** Pair card on top, but copyable ONLY when setup is fully
+     *  complete (Firebase ready). Before that the pair is
+     *  incomplete and handing it to Muse is useless — say so
+     *  plainly and show no copy buttons (owner's design). */
     private fun pairCard() {
         val url = Store.get(this, Store.K_SCRIPT_URL) ?: return
         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return
         val p = Ui.palette(this)
         val card = Ui.card(body)
         Ui.label(card, "Your Muse pair — always here")
-        Ui.text(card, "Give this pair to Muse personally — never post " +
-            "it anywhere.", 14f)
+        if (!SetupState.firebaseReady(this)) {
+            Ui.text(card, "⚠ Pair incomplete — Firebase is not " +
+                "ready yet, so this pair cannot be used. Finish " +
+                "setup step 6 (Firebase) first; then copy opens " +
+                "here.", 15f, p.error, bold = true)
+            Ui.primaryButton(card, "Finish setup (step 6 · Firebase)") {
+                startActivity(android.content.Intent(this,
+                    SetupActivity::class.java))
+            }
+            return
+        }
+        Ui.text(card, "Setup complete: bridge live, Firebase " +
+            "ready. Give this pair to Muse personally — never " +
+            "post it anywhere.", 14f)
         Ui.primaryButton(card, "Copy message for Muse") {
             copyText("Muse Bridge pair",
                 "Connect to my Muse Bridge. Guide: " +

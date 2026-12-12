@@ -776,6 +776,18 @@ class MainActivity : Activity() {
     }
 
     private fun showToken() {
+        if (!SetupState.firebaseReady(this)) {
+            Ui.dialog(this, "Pair incomplete",
+                "Firebase is not ready yet, so the pair cannot " +
+                    "be used. Finish setup step 6 (Firebase) " +
+                    "first — then the pair opens here and in " +
+                    "Connect Muse.",
+                "Open setup", {
+                    startActivity(android.content.Intent(this,
+                        SetupActivity::class.java))
+                }, "Close", null)
+            return
+        }
         val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
         val pair = "$url\n$token"

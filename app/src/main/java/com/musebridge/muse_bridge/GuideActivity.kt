@@ -126,6 +126,17 @@ class GuideActivity : Activity() {
             Ui.text(pair, "Finish setup first — your pair appears here.")
             return
         }
+        if (!SetupState.firebaseReady(this)) {
+            Ui.text(pair, "⚠ Pair incomplete — Firebase is not " +
+                "ready yet, so this pair cannot be used. Finish " +
+                "setup step 6 (Firebase) first; then copy opens " +
+                "here.", 15f, p.error, bold = true)
+            Ui.primaryButton(pair, "Finish setup (step 6 · Firebase)") {
+                startActivity(android.content.Intent(this,
+                    SetupActivity::class.java))
+            }
+            return
+        }
         Ui.text(pair, "Bridge URL", 13f, p.text, bold = true)
         Ui.text(pair, url, 13f)
         Ui.ghostButton(pair, "Copy URL") { copyText("Bridge URL", url) }

@@ -382,7 +382,10 @@ class SetupActivity : Activity() {
             "The app asks for no Google permission — you do 6 small " +
             "steps in the browser, the app does the rest. Nothing is " +
             "created on anyone else's server, and re-running setup " +
-            "never creates duplicates.", 14.5f)
+            "never creates duplicates. Order: script first (steps " +
+            "1-5), then Firebase (step 6). Your pair for Muse " +
+            "appears only at the very end, when Firebase is ready " +
+            "— before that it would be incomplete.", 14.5f)
 
         // ONE-NAME REUSE: the saved per-email record is checked
         // here and reused silently (see Config). Internal
@@ -550,9 +553,9 @@ class SetupActivity : Activity() {
 
         // ---- Step 4: paste URL ----
         val c4 = Ui.card(body)
-        stepHead(c4, live, "5 · Paste the Web app URL")
+        stepHead(c4, live, "5 · Connect the bridge")
         if (live) {
-            pairCard(c4)
+            bridgeLiveCard(c4)
         } else {
             Ui.text(c4, "After Deploy, Google shows a Web app URL " +
                 "ending in /exec. Copy it, come back, paste it here — " +
@@ -937,7 +940,7 @@ class SetupActivity : Activity() {
                         "Existing setup recovered (claim-recover)")
                     StepNotify.show(this, "OK ✓ Setup recovered",
                         "Your existing bridge is live again with a " +
-                            "fresh token. Hand Muse the new pair.",
+                            "fresh token. Finish Firebase (step 6), then hand Muse the new pair.",
                         SetupActivity::class.java, autoCancel = true)
                     show()
                 } else reportConnectError(url, result.detail)
@@ -986,14 +989,38 @@ class SetupActivity : Activity() {
         refresh()
     }
 
+    /** Step 5 done: the bridge answers, but Firebase (step 6)
+     *  is not ready yet, so NO pair is shown here — handing it
+     *  to Muse now would be useless (owner's observation).
+     *  The pair appears once, at the end of step 6. */
+    private fun bridgeLiveCard(card: LinearLayout) {
+        val p = Ui.palette(this)
+        Ui.text(card, "Bridge live ✓", 17f, p.success, bold = true)
+            .apply { gravity = Gravity.CENTER }
+        if (SetupState.firebaseReady(this)) {
+            Ui.text(card, "Firebase is ready too — your pair for " +
+                "Muse is on the next step, at the very end.",
+                14.5f).apply { gravity = Gravity.CENTER }
+        } else {
+            Ui.text(card, "One step left: Firebase (step 6). " +
+                "Your pair for Muse appears only after Firebase " +
+                "is ready — before that it is incomplete, so " +
+                "there is nothing to hand over yet. Tap Next →",
+                14.5f).apply { gravity = Gravity.CENTER }
+        }
+    }
+
+    /** The pair, shown ONLY when setup is fully complete
+     *  (bridge live + Firebase ready): end of step 6. */
     private fun pairCard(card: LinearLayout) {
         val p = Ui.palette(this)
         val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-        Ui.text(card, "Your bridge is live ✓", 17f, p.success, bold = true)
+        Ui.text(card, "Setup complete ✓", 17f, p.success, bold = true)
             .apply { gravity = Gravity.CENTER }
-        Ui.text(card, "Hand this pair to Muse — it is the only key to " +
-            "your bridge. It also stays in Connect Muse, always.", 14f)
+        Ui.text(card, "Bridge live and Firebase ready. Now hand " +
+            "this pair to Muse — it is the only key to your " +
+            "bridge. It also stays in Connect Muse, always.", 14f)
             .apply { gravity = Gravity.CENTER }
         Ui.label(card, "Bridge URL")
         Ui.text(card, url, 13f, p.text)
@@ -1127,6 +1154,7 @@ class SetupActivity : Activity() {
             Ui.text(card, "Ready: ${st.fbUrl}")
             Ui.text(card, "Data travels through your own Firebase. " +
                 "Setup will not create another project.")
+            pairCard(card)
             return
         }
         lastFbError?.let {

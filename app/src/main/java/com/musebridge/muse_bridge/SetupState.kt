@@ -32,6 +32,14 @@ object SetupState {
     const val STEP_FB_RULES = "fb_rules"
     const val STEP_FIREBASE = "firebase"
 
+    /** Firebase is ready only after the 6.6 test passed and a
+     *  database URL is saved. The pair is handed to Muse only
+     *  then — before that it is incomplete and useless. */
+    fun firebaseReady(ctx: Context): Boolean {
+        val st = load(ctx)
+        return st.done(STEP_FIREBASE) && st.fbUrl != null
+    }
+
     data class State(
         var email: String = "",
         var sheetId: String? = null,
@@ -93,14 +101,10 @@ object SetupState {
                 st.scriptUrl = Store.get(ctx, Store.K_SCRIPT_URL)
             if (st.fbUrl == null)
                 st.fbUrl = Store.get(ctx, Store.K_FB_URL)
-            // Older records only knew the final Firebase tick. If a
-            // database URL was already saved, every new Firebase
-            // sub-step is already done — ticks never go backwards.
-            if (st.fbUrl != null && !st.done(STEP_FB_URL)) {
-                st.mark(STEP_FB_CONSOLE); st.mark(STEP_FB_PROJECT)
-                st.mark(STEP_FB_DATABASE); st.mark(STEP_FB_URL)
-                st.mark(STEP_FB_RULES); st.mark(STEP_FIREBASE)
-            }
+            // A saved database URL alone never proves Firebase is
+            // ready: rules may be unpublished and the test may not
+            // have passed. Only the passing 6.6 test marks
+            // STEP_FIREBASE — no false green, no early pair.
             return st
         }
         val st = State(
@@ -117,11 +121,6 @@ object SetupState {
         if (st.sheetId != null && st.museToken != null) st.mark(STEP_SEEDED)
         if (st.scriptId != null) st.mark(STEP_SCRIPT)
         if (st.scriptUrl != null) { st.mark(STEP_UPLOADED); st.mark(STEP_DEPLOYED) }
-        if (st.fbUrl != null) {
-            st.mark(STEP_FB_CONSOLE); st.mark(STEP_FB_PROJECT)
-            st.mark(STEP_FB_DATABASE); st.mark(STEP_FB_URL)
-            st.mark(STEP_FB_RULES); st.mark(STEP_FIREBASE)
-        }
         if (email.isNotEmpty() && (st.sheetId != null || st.fbProject != null)) save(ctx, st)
         return st
     }
