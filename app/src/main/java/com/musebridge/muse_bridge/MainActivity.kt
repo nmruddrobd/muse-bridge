@@ -90,7 +90,7 @@ class MainActivity : Activity() {
                 }
                 !Store.isSetUp(this) ||
                     !SetupState.firebaseReady(this) ->
-                    startActivity(Intent(this, SetupActivity::class.java))
+                    showServerPopup()
                 else -> showToken()
             }
         }
@@ -101,6 +101,58 @@ class MainActivity : Activity() {
     }
 
 
+
+    /** Continue setup first asks the server (owner's design):
+     *  Own server (Firebase, private) or Other server (free
+     *  public MQTT broker HiveMQ/EMQX, one click, encrypted).
+     *  Choose, then setup proceeds following that choice. */
+    private fun showServerPopup() {
+        val p = Ui.palette(this)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.rounded(this@MainActivity, p.surface, 22,
+                p.surfaceStroke)
+            setPadding(Ui.dp(this@MainActivity, 22),
+                Ui.dp(this@MainActivity, 20),
+                Ui.dp(this@MainActivity, 22),
+                Ui.dp(this@MainActivity, 16))
+        }
+        Ui.text(card, "Choose your server", 19f, p.text, bold = true)
+        Ui.text(card, "Where will your bridge data travel?", 14.5f)
+        lateinit var dlg: android.app.AlertDialog
+        fun option(title: String, body: String, choice: String) {
+            val b = Button(this).apply {
+                text = title; isAllCaps = false; textSize = 15f
+                setTextColor(p.onAccent)
+                background = Ui.rounded(this@MainActivity, p.accent, 14)
+                setOnClickListener {
+                    Store.put(this@MainActivity, "server_choice", choice)
+                    dlg.dismiss()
+                    startActivity(Intent(this@MainActivity,
+                        SetupActivity::class.java))
+                }
+            }
+            card.addView(b, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, 52)).apply {
+                setMargins(0, Ui.dp(this@MainActivity, 12), 0,
+                    Ui.dp(this@MainActivity, 4)) })
+            Ui.text(card, body, 13.5f)
+        }
+        option("Own server — Firebase",
+            "In your own Google account. Most private. " +
+                "Setup step 6 builds it (free).", "own")
+        option("Other server — free MQTT",
+            "Borrowed free public broker (HiveMQ / EMQX). " +
+                "No account, one click ready. Data travels " +
+                "encrypted with your token.", "other")
+        dlg = android.app.AlertDialog.Builder(this)
+            .setView(card).create()
+        dlg.window?.setBackgroundDrawable(
+            android.graphics.drawable.ColorDrawable(
+                android.graphics.Color.TRANSPARENT))
+        dlg.show()
+    }
 
     /** Control-path gate as a popup (owner's design, replacing
      *  both the Home card and the old UI-control dialog): on
@@ -598,6 +650,8 @@ class MainActivity : Activity() {
             startActivity(Intent(this, TokensActivity::class.java)) }
         item("Usage", R.drawable.ic_chart) {
             startActivity(Intent(this, UsageActivity::class.java)) }
+        item("Server", R.drawable.ic_terminal) {
+            startActivity(Intent(this, ServerActivity::class.java)) }
         item("Settings", R.drawable.ic_settings) {
             startActivity(Intent(this, WizardActivity::class.java)) }
         item("Termux SSH guide", R.drawable.ic_terminal) {

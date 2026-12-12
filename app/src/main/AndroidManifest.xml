@@ -35,6 +35,7 @@
         <activity android:name=".GuideActivity" android:exported="false" />
         <activity android:name=".SetupActivity" android:exported="false" />
         <activity android:name=".WizardActivity" android:exported="false" />
+        <activity android:name=".ServerActivity" android:exported="false" />
         <service
             android:name=".BridgeService"
             android:exported="false"
