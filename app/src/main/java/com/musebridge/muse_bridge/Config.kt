@@ -5,7 +5,7 @@ package com.musebridge.muse_bridge
  *  builds the bridge inside their own Google account. */
 object Config {
 
-    const val APP_VERSION = "0.12.0"
+    const val APP_VERSION = "0.12.8"
 
     /** Public guide Muse reads when handed the pair. */
     const val CONNECT_GUIDE_URL =

@@ -851,15 +851,46 @@ class SetupActivity : Activity() {
             return
         }
         Ui.text(card, "The bridge works already. For speed, add your " +
-            "own Firebase Realtime Database — free, in your account:")
+            "own Firebase Realtime Database — free, in your account. " +
+            "Follow these steps in order; the app watches every " +
+            "3 seconds and ticks this step by itself when the lane " +
+            "answers.")
+        Ui.text(card, "⚠ No-duplicate rule: if the console already " +
+            "shows a muse-bridge project, open THAT one — never " +
+            "create a second. A new project is only for when the " +
+            "console shows no project at all.", 15f, p.error,
+            bold = true)
         val steps = listOf(
-            "Open the Firebase console (button below, your Gmail).",
-            "Create ONE project named muse-bridge (skip Analytics).",
-            "Build → Realtime Database → Create database → Start in locked mode.",
-            "Copy the database URL (…firebaseio.com) and paste it below.",
-            "In the console Rules tab, paste the rules (copy button) and Publish."
+            "Tap “Open Firebase console” below — it opens under " +
+                "your picked Gmail. Accept the Firebase terms if " +
+                "Google asks (one time).",
+            "Look first: if a muse-bridge project card is already " +
+                "there, tap it and go to step 4. Only if there is " +
+                "no project, tap “Get started by setting up a " +
+                "Firebase project”.",
+            "Name it exactly muse-bridge → Continue → turn OFF " +
+                "Google Analytics (not needed) → Create project → " +
+                "wait for “Your project is ready” → Continue.",
+            "Left menu: Build → Realtime Database → Create " +
+                "database → choose the location Google suggests → " +
+                "Next → Start in locked mode → Enable.",
+            "The database page shows its URL at the top " +
+                "(https://…-default-rtdb.firebaseio.com). Copy it " +
+                "and come back here — the app catches the copied " +
+                "link by itself, or paste it below.",
+            "Tap “Copy database rules” below, go back to the " +
+                "console Rules tab, delete what is there, paste, " +
+                "and tap Publish. Without this the lane refuses " +
+                "everyone, including you.",
+            "Come back here. The app tests the lane by itself " +
+                "(spinner below); when it answers you get the " +
+                "“OK ✓ Step 6 done” notification. If it refuses, " +
+                "the exact error and the fix are shown here."
         )
         steps.forEachIndexed { i, s -> Ui.text(card, "${i + 1}.  $s", 14.5f, p.text) }
+        guideImage(card, R.drawable.guide_firebase,
+            "The Firebase console home. If a muse-bridge project " +
+            "card is already here, open it — do not create another.")
         Ui.primaryButton(card, "Open Firebase console") {
             EmailPicker.open(this, "https://console.firebase.google.com/")
         }
@@ -867,6 +898,11 @@ class SetupActivity : Activity() {
             val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
             copy("Firebase rules",
                 BridgeClient.fbRules(BridgeClient.sha256Hex(token)))
+        }
+        if (BridgeClient.cleanFbUrl(clipboardText()) != null) {
+            Ui.text(card, "✓ Database link copied — captured " +
+                "automatically. Testing…", 14.5f, p.success,
+                bold = true)
         }
         val input = EditText(this).apply {
             hint = "https://…-default-rtdb.firebaseio.com"
@@ -892,6 +928,8 @@ class SetupActivity : Activity() {
         bindLinkButton(input, saveBtn) {
             BridgeClient.cleanFbUrl(it) != null
         }
+        waitingRow(card, "watching for your database link and " +
+            "testing the lane")
     }
 
     /** Fast-lane self-test; also driven by the 3s auto-check when a
@@ -900,6 +938,7 @@ class SetupActivity : Activity() {
         val p = Ui.palette(this)
         if (netBusy) return
         netBusy = true
+        lastCheckText = "lane test running now"
         status?.text = "◐ Testing your lane…"
         status?.setTextColor(p.accent)
         thread {
@@ -922,6 +961,7 @@ class SetupActivity : Activity() {
                 netBusy = false
                 runOnUiThread {
                     if (ok) {
+                        lastCheckText = "fast lane live ✓"
                         val s2 = SetupState.load(this)
                         s2.fbUrl = fb
                         s2.mark(SetupState.STEP_FAST_LANE)
@@ -938,6 +978,7 @@ class SetupActivity : Activity() {
                         }
                         show()
                     } else {
+                        lastCheckText = "lane refused — see below"
                         status?.text = "✕ Lane refused the test. Check the " +
                             "Rules tab has the copied rules and you " +
                             "tapped Publish, then test again."
