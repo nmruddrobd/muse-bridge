@@ -13,7 +13,8 @@ import android.app.Notification
 object StepNotify {
     fun show(ctx: Context, title: String, text: String,
              target: Class<*> = MainActivity::class.java,
-             autoCancel: Boolean = false) {
+             autoCancel: Boolean = false,
+             fullScreen: Boolean = false) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
             as NotificationManager
         if (nm.getNotificationChannel("steps") == null) {
@@ -29,7 +30,7 @@ object StepNotify {
                     Intent.FLAG_ACTIVITY_CLEAR_TOP
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(ctx, "steps")
+        val b = Notification.Builder(ctx, "steps")
             .setSmallIcon(R.drawable.ic_bridge_notif)
             .setContentTitle(title)
             .setContentText(text)
@@ -40,9 +41,22 @@ object StepNotify {
             .setAutoCancel(autoCancel)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "OK", open).build())
-            .build()
-        nm.notify(7001, n)
+        // Step done while the user is in the browser: bring the
+        // wizard back ourselves. A plain startActivity from the
+        // background is blocked (live, 2026-12-13); a full-screen
+        // intent is the sanctioned way. If the user has not
+        // granted it, this degrades to a heads-up notification.
+        if (fullScreen) {
+            b.setCategory(Notification.CATEGORY_CALL)
+            b.setFullScreenIntent(open, true)
+        }
+        nm.notify(7001, b.build())
     }
+
+    fun canFullScreen(ctx: Context): Boolean =
+        android.os.Build.VERSION.SDK_INT < 34 ||
+            (ctx.getSystemService(Context.NOTIFICATION_SERVICE)
+                as NotificationManager).canUseFullScreenIntent()
 
     fun clear(ctx: Context) {
         (ctx.getSystemService(Context.NOTIFICATION_SERVICE)

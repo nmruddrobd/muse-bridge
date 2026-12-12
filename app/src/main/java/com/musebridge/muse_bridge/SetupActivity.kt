@@ -371,7 +371,8 @@ class SetupActivity : Activity() {
                     StepNotify.show(this, "OK ✓ Step ${i + 1} done",
                         "OK — ${names[i]}. Tap OK to return to setup, " +
                             "step ${i + 2} is ready.",
-                        SetupActivity::class.java, autoCancel = true)
+                        SetupActivity::class.java, autoCancel = true,
+                        fullScreen = true)
                     advanced = true
                 }
             }
@@ -382,7 +383,8 @@ class SetupActivity : Activity() {
                         "OK — ${subNames[i]}. Tap OK to return to setup" +
                             if (i < 5) ", step 6.${i + 2} is ready."
                             else ", all steps are done.",
-                        SetupActivity::class.java, autoCancel = true)
+                        SetupActivity::class.java, autoCancel = true,
+                        fullScreen = true)
                     advanced = true
                 }
             }
