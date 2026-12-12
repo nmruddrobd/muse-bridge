@@ -584,7 +584,8 @@ class SetupActivity : Activity() {
         stepHead(cApi, apiOn, "2 · Turn ON Apps Script API")
         if (apiOn) {
             Ui.text(cApi, "Done — Google will let the bridge script " +
-                "open and deploy under $email.")
+                "open and deploy under $email. (" +
+                HealthCheck.item(this, HealthCheck.API).reason + ")")
             Ui.ghostButton(cApi, "Open the setting again") {
                 Store.put(this, Store.K_API_AWAIT,
                     System.currentTimeMillis().toString())

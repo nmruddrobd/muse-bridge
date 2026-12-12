@@ -49,7 +49,7 @@ class WizardActivity : Activity() {
                 "permission. Tap to change; each Gmail keeps its own " +
                 "bridge, nothing is recreated.",
             { Store.hasEmail(this) },
-            { Store.get(this, Store.K_EMAIL) ?: "No Gmail picked" }) {
+            { HealthCheck.item(this, HealthCheck.GMAIL).reason }) {
             EmailPicker.pick(this)
         }
 
@@ -76,16 +76,15 @@ class WizardActivity : Activity() {
             "Lets the bridge come back after a reboot or a kill. " +
                 "Tap to open the MIUI screen and turn it ON — " +
                 "the app reads the toggle there and verifies it.",
-            { when (Store.get(this, Store.K_AUTOSTART_SEEN)) {
-                "on" -> true
-                "off" -> false
+            { when (HealthCheck.item(this,
+                    HealthCheck.AUTOSTART).status) {
+                HealthCheck.Status.OK -> true
+                HealthCheck.Status.BROKEN -> false
+                HealthCheck.Status.STALE -> "check"
                 else -> "check"
             } },
-            { when (Store.get(this, Store.K_AUTOSTART_SEEN)) {
-                "on" -> "Autostart: ● ON — verified on the MIUI screen"
-                "off" -> "Autostart: ○ OFF — tap and turn it ON"
-                else -> "Autostart: not verified yet — tap to open"
-            } }) {
+            { "Autostart: " +
+                HealthCheck.item(this, HealthCheck.AUTOSTART).reason }) {
             val intents = listOf(
                 Intent().setComponent(ComponentName(
                     "com.miui.securitycenter",
