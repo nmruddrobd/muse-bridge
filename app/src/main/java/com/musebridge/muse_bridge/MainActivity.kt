@@ -150,6 +150,8 @@ class MainActivity : Activity() {
                 // a script ping alone is not a working bridge
                 // (owner's question). Yellow = setup incomplete.
                 !SetupState.firebaseReady(this) -> M
+                !BridgeService.isOn(this) ->
+                    BridgeMapView.State.SLEEPING
                 callerAlive == true -> D
                 else -> BridgeMapView.State.SLEEPING
             },
@@ -207,6 +209,8 @@ class MainActivity : Activity() {
                 !SetupState.firebaseReady(this) &&
                     Store.isSetUp(this) ->
                     "setup incomplete — step 6"
+                !BridgeService.isOn(this) &&
+                    Store.isSetUp(this) -> "bridge OFF"
                 callerAlive == true -> "ping answered"
                 Store.isSetUp(this) -> "sleeping"
                 else -> "not set up"
