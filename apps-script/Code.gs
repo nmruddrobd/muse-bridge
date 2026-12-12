@@ -21,7 +21,7 @@
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.7.1';
+var BRIDGE_VERSION = '0.7.2';
 var TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // sliding expiry
 var SHEETS = {
   INFO: 'Info',
@@ -238,6 +238,28 @@ function doPost(e) {
           }
         }
         return json_({ ok: false, error: 'label_not_found' });
+      }
+
+      case 'token_remove': {
+        // Cleanup only: a REVOKED token row can be deleted from
+        // the list (owner's design — revoked tokens stay visible
+        // with a Remove button). An active token can never be
+        // removed this way; revoke it first.
+        var rlabel = String(body.label || '');
+        var rcreated = String(body.created || '');
+        var rsheet = sheet_(SHEETS.TOKENS);
+        var rrows = rsheet.getDataRange().getValues();
+        for (var ri = 1; ri < rrows.length; ri++) {
+          var rrevoked = rrows[ri][3] === true ||
+            String(rrows[ri][3]).toUpperCase() === 'TRUE';
+          if (String(rrows[ri][0]) === rlabel && rrevoked &&
+              (!rcreated || String(rrows[ri][2]) === rcreated)) {
+            rsheet.deleteRow(ri + 1);
+            log_(auth.label, 'token_remove', rlabel);
+            return json_({ ok: true });
+          }
+        }
+        return json_({ ok: false, error: 'revoked_not_found' });
       }
 
       case 'usage_log': {

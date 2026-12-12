@@ -321,6 +321,13 @@ class TokensActivity : Activity() {
                 Ui.ghostButton(card, "Revoke this token") {
                     confirmRevoke(label, i + 2)
                 }
+            } else {
+                // Owner's design: revoked tokens stay in the
+                // list, each with a Remove button to clean it
+                // out of the Sheet for good.
+                Ui.ghostButton(card, "Remove from list") {
+                    confirmRemove(label, created)
+                }
             }
         }
         Ui.ghostButton(body, "+  New caller token") { askLabel() }
@@ -344,6 +351,48 @@ class TokensActivity : Activity() {
                     } catch (e: Exception) {
                         runOnUiThread {
                             Toast.makeText(this, "Revoke failed: ${e.message}",
+                                Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }, "Cancel", null)
+    }
+
+    private fun confirmRemove(label: String, created: String) {
+        Ui.dialog(this, "Remove “$label”?",
+            "This revoked token is deleted from the list and " +
+                "from your Sheet. It already cannot be used; " +
+                "removing only cleans up. This cannot be undone.",
+            "Remove", {
+                thread {
+                    try {
+                        val url = Store.get(this, Store.K_SCRIPT_URL)
+                            ?: return@thread
+                        val token = Store.get(this, Store.K_MUSE_TOKEN)
+                            ?: return@thread
+                        val res = BridgeClient.call(url, token,
+                            "token_remove",
+                            org.json.JSONObject().put("label", label)
+                                .put("created", created))
+                        if (!res.optBoolean("ok")) {
+                            val err = res.optString("error")
+                            throw IllegalStateException(
+                                if (err == "unknown_action")
+                                    "your bridge script is older than " +
+                                    "this button — use “Update bridge " +
+                                    "script” on Home, then try again"
+                                else err.ifEmpty { "remove refused" })
+                        }
+                        BridgeLog.add(this, "Revoked token removed: $label")
+                        runOnUiThread {
+                            Toast.makeText(this,
+                                "Removed ✓", Toast.LENGTH_SHORT).show()
+                            load()
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            Toast.makeText(this,
+                                "Remove failed: ${e.message}",
                                 Toast.LENGTH_LONG).show()
                         }
                     }
