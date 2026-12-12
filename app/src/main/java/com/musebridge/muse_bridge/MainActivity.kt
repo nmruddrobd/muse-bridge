@@ -81,7 +81,8 @@ class MainActivity : Activity() {
                     // bridge is turned on and they mean something.
                     EmailPicker.pick(this)
                 }
-                !Store.isSetUp(this) ->
+                !Store.isSetUp(this) ||
+                    !SetupState.firebaseReady(this) ->
                     startActivity(Intent(this, SetupActivity::class.java))
                 else -> showToken()
             }
@@ -220,7 +221,7 @@ class MainActivity : Activity() {
                 if (sshAwake == true) "sshd awake" else "sshd asleep"
         )
         mapView.bridgeOn = BridgeService.isOn(this)
-        mapView.firebase = Store.get(this, Store.K_FB_URL) != null
+        mapView.firebase = SetupState.firebaseReady(this)
         mapView.invalidate()
         val missing = mapView.states.values.count { it == M || it == BridgeMapView.State.BROKEN }
         legendLine.text = when {

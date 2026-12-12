@@ -72,6 +72,12 @@ object EmailPicker {
      *  switching back to an email reuses its bridge, never recreates). */
     fun save(ctx: android.content.Context, email: String) {
         val clean = email.trim().lowercase()
+        // Switching identity stops the old bridge session: the
+        // service must never keep serving the previous Gmail.
+        if (current(ctx)?.lowercase() != clean) {
+            Store.put(ctx, Store.K_BRIDGE_ON, "0")
+            BridgeService.stop(ctx)
+        }
         // Capture the outgoing email's state before switching.
         SetupState.captureAndClearMirror(ctx)
         Store.put(ctx, Store.K_EMAIL, clean)
@@ -81,6 +87,8 @@ object EmailPicker {
     /** Forget the picked email on this phone. The bridge in that
      *  Google account and its saved resource map stay untouched. */
     fun forget(ctx: android.content.Context) {
+        Store.put(ctx, Store.K_BRIDGE_ON, "0")
+        BridgeService.stop(ctx)
         SetupState.captureAndClearMirror(ctx)
         Store.remove(ctx, Store.K_EMAIL)
     }

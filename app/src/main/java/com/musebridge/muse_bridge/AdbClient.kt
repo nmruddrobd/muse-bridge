@@ -78,9 +78,13 @@ class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
 
         fun connect(ctx: Context, port: Int): String = try {
             val ok = get(ctx).connect("127.0.0.1", port)
-            if (ok) Store.put(ctx, Store.K_ADB_STATE, "connected")
+            Store.put(ctx, Store.K_ADB_STATE,
+                if (ok) "connected" else "paired")
             if (ok) "OK connected" else "ERROR connect failed"
-        } catch (e: Exception) { "ERROR ${e.message}" }
+        } catch (e: Exception) {
+            Store.put(ctx, Store.K_ADB_STATE, "paired")
+            "ERROR ${e.message}"
+        }
 
         fun shell(ctx: Context, command: String): String = try {
             val stream = get(ctx).openStream("shell:$command")
@@ -89,6 +93,21 @@ class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
             Store.put(ctx, Store.K_ADB_STATE, "connected")
             BridgeLog.add(ctx, "ADB shell: ${command.take(60)}")
             out.trim().ifEmpty { "OK" }
-        } catch (e: Exception) { "ERROR ${e.message}" }
+        } catch (e: Exception) {
+            // A failed shell proves the stored "connected" was
+            // stale — downgrade so no surface stays false-green.
+            if (Store.get(ctx, Store.K_ADB_STATE) == "connected")
+                Store.put(ctx, Store.K_ADB_STATE, "paired")
+            "ERROR ${e.message}"
+        }
+    }
+
+    /** Live probe for the Test button: real shell round-trip. */
+    fun test(ctx: Context): String {
+        val out = shell(ctx, "echo muse-bridge-adb-ok")
+        return if (out.contains("muse-bridge-adb-ok"))
+            "ADB: connected — shell answered ✓"
+        else "ADB: not connected — shell did not answer. " +
+            "Pair/connect again above."
     }
 }

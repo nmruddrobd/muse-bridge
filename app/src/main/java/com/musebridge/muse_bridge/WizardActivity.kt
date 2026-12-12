@@ -256,13 +256,13 @@ class WizardActivity : Activity() {
         }
         section = adbBox
         Ui.primaryButton(section, "Test ADB") {
-            refreshStates()
-            val msg = "ADB: " +
-                (Store.get(this, Store.K_ADB_STATE)
-                    ?: "not connected") +
-                if (Store.get(this, Store.K_ADB_STATE) == "connected")
-                    " — shell ready" else " — not connected yet"
-            Ui.dialog(this, "ADB test", msg, "OK", null)
+            kotlin.concurrent.thread {
+                val msg = AdbClient.test(this)
+                runOnUiThread {
+                    refreshStates()
+                    Ui.dialog(this, "ADB test", msg, "OK", null)
+                }
+            }
         }
         showPower(if (PowerMode.shizukuGranted() ||
             Store.get(this, Store.K_ADB_STATE) != "connected") 0 else 1)

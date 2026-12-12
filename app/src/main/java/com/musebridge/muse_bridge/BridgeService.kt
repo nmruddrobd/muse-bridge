@@ -182,7 +182,7 @@ class BridgeService : Service() {
                 sb.append("ui_control=").append(svc != null).append("\n")
                 sb.append("shizuku=").append(PowerMode.shizukuState(this)).append("\n")
                 sb.append("adb=").append(Store.get(this, Store.K_ADB_STATE) ?: "off").append("\n")
-                sb.append("firebase=").append(Store.get(this, Store.K_FB_URL) != null).append("\n")
+                sb.append("firebase_ready=").append(SetupState.firebaseReady(this)).append("\n")
                 sb.append("shell_tool=").append(Store.get(this, "tool_shell") == "1").append("\n")
                 sb.append("last_session=").append(Store.get(this, "last_session") ?: "none")
                 sb.toString()

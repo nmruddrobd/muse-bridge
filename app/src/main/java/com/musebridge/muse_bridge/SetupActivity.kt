@@ -115,21 +115,15 @@ class SetupActivity : Activity() {
                 (it.first.equals("On", true) || it.third)
         }
         // Step 3 marker: bridge code visible in the editor.
+        // Only the code itself proves step 3 — a project name
+        // or a Deploy button on screen does not.
         val codeSeen = screen.contains("doPost") ||
-            screen.contains("Muse Bridge") &&
-            (screen.contains("Saved to Drive") ||
-                screen.contains("function doGet") ||
-                screen.contains("Code.gs") ||
-                screen.contains("Deploy"))
+            screen.contains("function doGet")
         // Step 4 marker: a deployment URL on screen or clipboard.
+        // Only a real /exec URL proves deployment.
         val deploySeen = clipScriptUrl != null ||
             Regex("""script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
-                .containsMatchIn(screen) ||
-            (screen.contains("Web app") &&
-                (screen.contains("macros/s") ||
-                    screen.contains("Copy"))) ||
-            (screen.contains("Manage deployments") &&
-                screen.contains("macros/s"))
+                .containsMatchIn(screen)
         // Firebase sub-step markers 6.1-6.6 (owner's design):
         // before teaching a job, check whether it is already done
         // — console already open, project already there under our
@@ -141,7 +135,14 @@ class SetupActivity : Activity() {
         val screenFbUrl = Regex(
             """https://[a-z0-9-]+(-default-rtdb)?\.(firebaseio\.com|[a-z0-9-]+\.firebasedatabase\.app)""")
             .find(screen)?.value?.let { BridgeClient.cleanFbUrl(it) }
-        val anyFbUrl = clipFbUrl ?: screenFbUrl
+        // Only OUR project's database link is captured — an old
+        // copied link from another project must not tick 6.1-6.4
+        // or overwrite the saved URL.
+        val anyFbUrl = (clipFbUrl ?: screenFbUrl)?.takeIf {
+            BridgeClient.fbProjectId(it)
+                ?.startsWith(Config.FIREBASE_PROJECT_NAME) == true ||
+                (st.fbUrl != null && it == st.fbUrl)
+        }
         val fbConsoleSeen = screen.contains("Firebase console") ||
             screen.contains("Get started by setting up a Firebase project") ||
             screen.contains("Create a project") ||

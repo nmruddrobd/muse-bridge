@@ -166,7 +166,10 @@ object SetupState {
     fun captureAndClearMirror(ctx: Context) {
         val st = load(ctx)
         if (st.email.isNotEmpty() &&
-            (st.sheetId != null || st.scriptId != null || st.fbProject != null)) {
+            (st.sheetId != null || st.scriptId != null ||
+                st.scriptUrl != null || st.museToken != null ||
+                st.fbProject != null || st.fbUrl != null ||
+                st.steps.isNotEmpty())) {
             val map = loadMap(ctx)
             map.put(st.email.lowercase(), toJson(st))
             Store.put(ctx, Store.K_SETUP_STATE, map.toString())
