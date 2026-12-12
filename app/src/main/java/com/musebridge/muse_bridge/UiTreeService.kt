@@ -137,13 +137,33 @@ class UiTreeService : AccessibilityService() {
             // the user to this page (awaiting) or it was OFF,
             // On is fresh news and must act even if ticked.
             if (st.done(SetupState.STEP_SCRIPT_API) &&
-                !wasOff && !awaiting) return
+                !wasOff && !awaiting) {
+                // Already ticked and the return was missed once
+                // (await consumed, launch blocked): while the
+                // user sits on this On page with setup still
+                // incomplete, keep offering the way back —
+                // banner at most once a minute, never silence.
+                if (!SetupState.firebaseReady(this) &&
+                    System.currentTimeMillis() - lastReturnBannerAt
+                        > 60000) {
+                    lastReturnBannerAt = System.currentTimeMillis()
+                    showReturnBanner("OK ✓ Apps Script API is ON")
+                }
+                return
+            }
             Store.remove(this, Store.K_API_OFF)
             Store.remove(this, Store.K_API_AWAIT)
             Store.put(this, Store.K_API_SEEN_AT,
                 System.currentTimeMillis().toString())
             st.mark(SetupState.STEP_SCRIPT_API)
             SetupState.save(this, st)
+            // Banner first: background launch is blocked and
+            // full-screen intent only heads-up in use — the
+            // overlay tap is what actually returns the user.
+            // (Banner was only wired to the wizard path, not
+            // this service path — why nothing appeared.)
+            lastReturnBannerAt = System.currentTimeMillis()
+            showReturnBanner("OK ✓ Step 2 done")
             StepNotify.show(this, "OK ✓ Step 2 done",
                 "OK — Apps Script API is ON. Back to setup, " +
                     "step 3 is ready.",
@@ -218,6 +238,7 @@ class UiTreeService : AccessibilityService() {
     override fun onInterrupt() {}
 
     private var banner: android.view.View? = null
+    @Volatile private var lastReturnBannerAt = 0L
 
     /** Step done while the user is in the browser: background
      *  startActivity is blocked and a full-screen intent only
@@ -253,6 +274,7 @@ class UiTreeService : AccessibilityService() {
                             startActivity(android.content.Intent(
                                 this@UiTreeService,
                                 SetupActivity::class.java)
+                                .putExtra("goto_step", 2)
                                 .addFlags(
                                     android.content.Intent
                                         .FLAG_ACTIVITY_NEW_TASK or
