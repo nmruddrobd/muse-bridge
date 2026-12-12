@@ -158,9 +158,13 @@ class SetupActivity : Activity() {
             }))
         // Step 3 marker: bridge code visible in the editor.
         // Only the code itself proves step 3 — a project name
-        // or a Deploy button on screen does not.
-        val codeSeen = screen.contains("doPost") ||
-            screen.contains("function doGet")
+        // or a Deploy button on screen does not. Guard: the
+        // template's own editor / "Make a copy" dialog also
+        // shows the code, but that is not the user's copy yet —
+        // while "Make a copy" is on screen, never tick from it.
+        val codeSeen = (screen.contains("doPost") ||
+            screen.contains("function doGet")) &&
+            !screen.contains("Make a copy", ignoreCase = true)
         // Step 4 marker: a deployment URL on screen or clipboard.
         // Only a real /exec URL proves deployment.
         val deploySeen = clipScriptUrl != null ||
@@ -636,8 +640,10 @@ class SetupActivity : Activity() {
         // ---- Step 3: standalone script project ----
         // Bound scripts (Extensions -> Apps Script) fail on phones
         // with several Google accounts, so the bridge is a standalone
-        // project: script.google.com home opens under the right
-        // account, the user pastes the code, and on claim the script
+        // project. Main path: one tap opens the public template
+        // (?newcopy=true) under the picked account and Google makes
+        // the user's own copy, code included — nothing to paste.
+        // Copy-paste stays as a fallback below. On claim the script
         // creates its own Sheet once and reuses it on retries.
         val cScript = Ui.card(body)
         val scriptDone = st.done(SetupState.STEP_SCRIPT) || live
@@ -661,31 +667,64 @@ class SetupActivity : Activity() {
                     "row — never \"New project\" when this row " +
                     "is already there.")
             }
-            Ui.text(cScript, "⚠ Look first: if a " +
-                "\"${Config.SCRIPT_PROJECT_NAME}\" project is " +
-                "already in the list, open THAT one — do NOT tap " +
-                "\"New project\". A second project is a duplicate. " +
-                "Only create one if there is none at all.",
+            Ui.text(cScript, "⚠ If a " +
+                "\"${Config.SCRIPT_PROJECT_NAME}\" project already " +
+                "exists in your account, do NOT tap the copy " +
+                "button — a second copy is a duplicate. Open your " +
+                "existing project instead (fallback below). Only " +
+                "make a copy if there is none at all.",
                 15f, p.error, bold = true)
-            Ui.text(cScript, "You make one small script project in " +
-                "your account and paste the bridge code into it:")
+            Ui.text(cScript, "One tap makes your own copy of the " +
+                "bridge script in your account — the code comes " +
+                "with it, nothing to paste:")
             val scriptSteps = listOf(
-                "Tap “Copy bridge code” below.",
-                "Tap “Open Apps Script” — it opens under $email.",
-                "If \"${Config.SCRIPT_PROJECT_NAME}\" is already " +
-                "listed, tap it and skip to step 4. Only if there " +
-                "is no such project: tap “New project”, then rename " +
-                "it to exactly “${Config.SCRIPT_PROJECT_NAME}” " +
-                "(tap the project name at the top). Always this " +
+                "Tap “Make a copy in my account” below — it " +
+                "opens under $email.",
+                "Google asks “Make a copy” — tap it. If a name " +
+                "box appears, name it exactly " +
+                "“${Config.SCRIPT_PROJECT_NAME}”. Always this " +
                 "one name — setup finds your project by it later " +
                 "and reuses it; never make a second project.",
-                "Delete the sample code, paste the bridge code. " +
-                "Tip: do not tap inside the code text (it zooms " +
-                "big) — tap outside it, then paste.",
-                "Tap the save icon (or Ctrl+S), then come back here."
+                "Your own copy opens with the bridge code " +
+                "already inside. Nothing to paste, nothing to save.",
+                "Come back here — the app ticks step 3 by " +
+                "itself. (If it does not, tap “I made my copy ✓”.)"
             )
             scriptSteps.forEachIndexed { i, t ->
                 Ui.text(cScript, "${i + 1}.  $t", 14.5f, p.text)
+            }
+            Ui.primaryButton(cScript, "Make a copy in my account") {
+                EmailPicker.open(this,
+                    "https://script.google.com/d/" +
+                        Config.TEMPLATE_SCRIPT_ID +
+                        "/edit?newcopy=true")
+            }
+            Ui.ghostButton(cScript, "I made my copy ✓") {
+                val s2 = SetupState.load(this)
+                s2.mark(SetupState.STEP_SCRIPT)
+                SetupState.save(this, s2)
+                show()
+            }
+            // Fallback only: the old copy-paste path, with its
+            // guide pictures (they show the paste screens, so
+            // they live here, not on the main copy path — there
+            // is no screenshot of the copy screen yet).
+            Ui.text(cScript, "Only if the copy button fails: " +
+                "copy the code and paste it yourself instead. " +
+                "Tap “Copy bridge code”, then “Open Apps " +
+                "Script”. If \"${Config.SCRIPT_PROJECT_NAME}\" " +
+                "is already listed, open THAT one — never “New " +
+                "project”. Only if there is none: tap “New " +
+                "project”, rename it to exactly " +
+                "“${Config.SCRIPT_PROJECT_NAME}”, delete the " +
+                "sample code, paste the bridge code, tap save, " +
+                "then come back and tap “I made my copy ✓”.",
+                13.5f, p.textDim)
+            Ui.ghostButton(cScript, "Copy bridge code") {
+                copy("Muse Bridge script", ScriptSource.CODE_GS)
+            }
+            Ui.ghostButton(cScript, "Open Apps Script") {
+                EmailPicker.open(this, "https://script.google.com/home")
             }
             guideImage(cScript, R.drawable.guide_copy_code,
                 "① Copy bridge code, then ② Open Apps Script — " +
@@ -700,18 +739,6 @@ class SetupActivity : Activity() {
                 "stays small. If it did zoom big: pinch with two " +
                 "fingers just below the URL bar to zoom back out. " +
                 "Save, then come back here.")
-            Ui.primaryButton(cScript, "Copy bridge code") {
-                copy("Muse Bridge script", ScriptSource.CODE_GS)
-            }
-            Ui.primaryButton(cScript, "Open Apps Script") {
-                EmailPicker.open(this, "https://script.google.com/home")
-            }
-            Ui.ghostButton(cScript, "I pasted the code ✓") {
-                val s2 = SetupState.load(this)
-                s2.mark(SetupState.STEP_SCRIPT)
-                SetupState.save(this, s2)
-                show()
-            }
         }
 
         // ---- Step 4: deploy guide ----
@@ -864,7 +891,7 @@ class SetupActivity : Activity() {
         val reasons = listOf(
             "Pick your Gmail first — then Next opens.",
             "Turn the API ON — the app sees “On” and Next opens by itself.",
-            "Paste the code and tap “I pasted the code ✓” — then Next opens.",
+            "Make your copy, then tap “I made my copy ✓” — then Next opens.",
             "Deploy and tap “I deployed ✓” — then Next opens.",
             "Paste the URL and connect — then Next opens.",
             "Finish the Firebase sub-steps 6.1-6.6 — then Finish opens.")

@@ -26,4 +26,12 @@ object Config {
     /** Public guide Muse reads when handed the pair. */
     const val CONNECT_GUIDE_URL =
         "https://gist.github.com/nmruddrobd/475e1c95d347bf0c5c25f55670e39aaf"
+
+    /** Public template script ID — a public identifier, NOT a
+     *  secret. The template lives in the musebridgeapp account
+     *  and holds code only, no personal data. Setup step 3 opens
+     *  it with ?newcopy=true so Google makes the user's own copy
+     *  inside their own account; the copy is theirs alone. */
+    const val TEMPLATE_SCRIPT_ID =
+        "18zym-Y55iCcUC33uYJFtweEcKKDipNHdoiaESFn7FfU4n70v6CFMVhrU"
 }
