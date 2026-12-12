@@ -55,10 +55,18 @@ class TokensActivity : Activity() {
             copyText("Muse Bridge pair",
                 "Connect to my Muse Bridge. Guide: " +
                 "https://gist.github.com/nmruddrobd/" +
-                "475e1c95d347bf0c5c25f55670e39aaf\n$url\n$token")
+                "475e1c95d347bf0c5c25f55670e39aaf\n" +
+                SetupPackage.MESSAGE_LINE + "\n$url\n$token")
         }
         Ui.ghostButton(card, "Copy pair only") {
             copyText("Muse Bridge pair", "$url\n$token")
+        }
+        Ui.text(card, "New Muse? Download the setup package " +
+            "(skill, guide, Shizuku commands, helpers) and give " +
+            "the zip to Muse with the message above — Muse " +
+            "reads it and sets itself up.", 13.5f)
+        Ui.ghostButton(card, "Download setup package for Muse") {
+            SetupPackage.download(this)
         }
         // Token expiry (30 days, sliding): shown plainly. The
         // "New token" recover button appears ONLY when the token

@@ -139,7 +139,11 @@ class GuideActivity : Activity() {
             copyText("Muse Bridge pair",
                 "Connect to my phone with Muse Bridge. First read the guide at " +
                 "https://gist.github.com/nmruddrobd/475e1c95d347bf0c5c25f55670e39aaf and follow it. " +
+                SetupPackage.MESSAGE_LINE + " " +
                 "My pair:\nURL: $url\nToken: $token")
+        }
+        Ui.ghostButton(pair, "Download setup package for Muse") {
+            SetupPackage.download(this)
         }
     }
 

@@ -253,6 +253,7 @@ object BridgeClient {
         val token = Store.get(ctx, Store.K_MUSE_TOKEN) ?: ""
         return "Connect to my phone with Muse Bridge. First read the " +
             "guide at ${Config.CONNECT_GUIDE_URL} and follow it. " +
+            SetupPackage.MESSAGE_LINE + " " +
             "My pair:\nURL: $url\nToken: $token"
     }
 }
