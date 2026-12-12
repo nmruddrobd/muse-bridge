@@ -127,6 +127,49 @@ class WizardActivity : Activity() {
         toolRow("Tool · Shell commands (power)", "tool_shell", false)
 
         section = newSection()
+        // Power tabs (owner's design): Shizuku | ADB side by
+        // side on top, active one coloured, one test at a time.
+        val powerTabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        section.addView(powerTabs)
+        val shizukuBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL }
+        val adbBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL }
+        val tabShizuku = android.widget.Button(this).apply {
+            text = "6 · Shizuku"; isAllCaps = false; textSize = 15f
+            layoutParams = LinearLayout.LayoutParams(0,
+                Ui.dp(this@WizardActivity, 48), 1f)
+        }
+        val tabAdb = android.widget.Button(this).apply {
+            text = "7 · ADB"; isAllCaps = false; textSize = 15f
+            layoutParams = LinearLayout.LayoutParams(0,
+                Ui.dp(this@WizardActivity, 48), 1f)
+        }
+        fun showPower(which: Int) {
+            val p = Ui.palette(this)
+            shizukuBox.visibility = if (which == 0)
+                android.view.View.VISIBLE else android.view.View.GONE
+            adbBox.visibility = if (which == 1)
+                android.view.View.VISIBLE else android.view.View.GONE
+            listOf(tabShizuku, tabAdb).forEachIndexed { i, b ->
+                if (i == which) {
+                    b.setTextColor(p.onAccent)
+                    b.background = Ui.rounded(this, p.accent, 14)
+                } else {
+                    b.setTextColor(p.textDim)
+                    b.background = Ui.rounded(this, p.surface, 14,
+                        p.surfaceStroke)
+                }
+            }
+            refreshStates()
+        }
+        tabShizuku.setOnClickListener { showPower(0) }
+        tabAdb.setOnClickListener { showPower(1) }
+        powerTabs.addView(tabShizuku); powerTabs.addView(tabAdb)
+        section.addView(shizukuBox); section.addView(adbBox)
+        section = shizukuBox
         row("6 · Power mode: Shizuku (optional)",
             "Shell-level help if you use Shizuku. State: " +
                 PowerMode.shizukuState(this) +
@@ -155,6 +198,7 @@ class WizardActivity : Activity() {
                 else -> PowerMode.requestShizuku()
             }
         }
+        section = adbBox
         row("7 · Power mode: ADB (optional)",
             "Pair with this phone's wireless debugging inside the app — " +
                 "no PC, no Shizuku. Developer options → Wireless debugging → " +
@@ -170,10 +214,12 @@ class WizardActivity : Activity() {
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
             }
             Ui.dialog(this, "ADB pairing",
-                "Start pairing dile notification asbe. Wireless debugging " +
-                    "→ Pair device with pairing code khule 6-digit code-ta " +
-                    "notification-e bosalei pair+connect hobe. " +
-                    "Manual: port,code ba connect,port likhe Manual chap dao.",
+                "Start pairing and a notification appears. Open " +
+                    "Wireless debugging → Pair device with pairing " +
+                    "code, put the 6-digit code in the notification " +
+                    "— pairing and connecting happen by themselves. " +
+                    "Manual: type port,code or connect,port, then " +
+                    "tap Manual.",
                 "Start pairing (notification)", {
                     AdbPairing.start(this)
                 }, "Manual port,code", {
@@ -197,14 +243,29 @@ class WizardActivity : Activity() {
                 }, input)
         }
 
-        Ui.primaryButton(body, "Check Shizuku / ADB status") {
+        // One test at a time, inside its own tab.
+        section = shizukuBox
+        Ui.primaryButton(section, "Test Shizuku") {
             refreshStates()
             val msg = "Shizuku: ${PowerMode.shizukuState(this)}" +
                 (if (PowerMode.shizukuGranted())
-                    " (uid ${PowerMode.shizukuUid()})" else "") +
-                "\nADB: ${Store.get(this, Store.K_ADB_STATE) ?: "not connected"}"
-            Ui.dialog(this, "Power mode status", msg, "OK", null)
+                    " — connected, shell ready (uid " +
+                        "${PowerMode.shizukuUid()})"
+                 else " — not connected yet")
+            Ui.dialog(this, "Shizuku test", msg, "OK", null)
         }
+        section = adbBox
+        Ui.primaryButton(section, "Test ADB") {
+            refreshStates()
+            val msg = "ADB: " +
+                (Store.get(this, Store.K_ADB_STATE)
+                    ?: "not connected") +
+                if (Store.get(this, Store.K_ADB_STATE) == "connected")
+                    " — shell ready" else " — not connected yet"
+            Ui.dialog(this, "ADB test", msg, "OK", null)
+        }
+        showPower(if (PowerMode.shizukuGranted() ||
+            Store.get(this, Store.K_ADB_STATE) != "connected") 0 else 1)
         Ui.primaryButton(body, "Done — back to Home") {
             Store.put(this, Store.K_WIZARD_DONE, "1")
             finish()
