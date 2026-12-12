@@ -301,6 +301,7 @@ class BridgeService : Service() {
 
     private fun loop() {
         var lastPresenceWrite = 0L
+        var lastHealthProbe = 0L
         while (running) {
             try {
                 val scriptUrl = Store.get(this, Store.K_SCRIPT_URL)
@@ -334,6 +335,15 @@ class BridgeService : Service() {
                 if (nowMs - lastPresenceWrite > 30000) {
                     writeFirebasePresence(fb, token)
                     lastPresenceWrite = nowMs
+                    // Health on the presence cycle (plan step 2):
+                    // cheap local checks every cycle, transition
+                    // ok->broken notifies even with app closed.
+                    try { HealthCheck.checkTransitions(this) }
+                    catch (e: Exception) { }
+                }
+                if (nowMs - lastHealthProbe > 300000) {
+                    lastHealthProbe = nowMs
+                    healthProbes(scriptUrl, token)
                 }
                 if (sessionId == null) {
                     // Firebase only: requests polled there every
@@ -370,6 +380,31 @@ class BridgeService : Service() {
         }
     }
 
+    /** Throttled network probes for HealthCheck (plan step 2):
+     *  script ping + Termux banner every 5 minutes. Offline
+     *  records unknown, never a false broken. */
+    private fun healthProbes(scriptUrl: String, token: String) {
+        try {
+            if (!HealthCheck.internetOn(this)) {
+                HealthCheck.recordProbe(this, HealthCheck.SCRIPT,
+                    null, "no internet")
+            } else {
+                val alive = try {
+                    BridgeClient.ping(scriptUrl, token)
+                        .optBoolean("ok")
+                } catch (e: Exception) { false }
+                HealthCheck.recordProbe(this, HealthCheck.SCRIPT,
+                    alive, if (alive) "sheet + script ok"
+                    else "not answering")
+            }
+            val banner = SshCheck.banner()
+            HealthCheck.recordProbe(this, HealthCheck.TERMUX,
+                banner != null,
+                if (banner != null) "sshd awake" else "sshd asleep")
+            HealthCheck.checkTransitions(this)
+        } catch (e: Exception) { /* next cycle */ }
+    }
+
     /** Live presence in Firebase: s/<token-hash>/presence.json.
      *  Callers read this to know the phone is awake — no Sheet. */
     private fun writeFirebasePresence(fb: String, token: String) {
@@ -382,12 +417,29 @@ class BridgeService : Service() {
                 .toString()
             val ok = httpJson("PUT", "$fb/s/$space/presence.json",
                 body) != null
-            if (ok) Store.remove(this, Store.K_FB_ERROR)
-            else Store.put(this, Store.K_FB_ERROR,
-                "Firebase refused presence — check rules (step 6.5)")
+            if (ok) {
+                Store.remove(this, Store.K_FB_ERROR)
+                HealthCheck.recordProbe(this, HealthCheck.FIREBASE,
+                    true, "database ok")
+            } else if (!HealthCheck.internetOn(this)) {
+                HealthCheck.recordProbe(this, HealthCheck.FIREBASE,
+                    null, "no internet")
+            } else {
+                Store.put(this, Store.K_FB_ERROR,
+                    "Firebase refused presence — check rules (step 6.5)")
+                HealthCheck.recordProbe(this, HealthCheck.FIREBASE,
+                    false, "Firebase refused — check rules (step 6.5)")
+            }
         } catch (e: Exception) {
-            Store.put(this, Store.K_FB_ERROR,
-                "Firebase unreachable: ${e.message?.take(60)}")
+            if (!HealthCheck.internetOn(this)) {
+                HealthCheck.recordProbe(this, HealthCheck.FIREBASE,
+                    null, "no internet")
+            } else {
+                Store.put(this, Store.K_FB_ERROR,
+                    "Firebase unreachable: ${e.message?.take(60)}")
+                HealthCheck.recordProbe(this, HealthCheck.FIREBASE,
+                    false, "Firebase unreachable")
+            }
         }
     }
 

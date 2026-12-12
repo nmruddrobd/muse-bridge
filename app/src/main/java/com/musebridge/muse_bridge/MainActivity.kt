@@ -757,6 +757,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Health first (plan step 2): detect what broke since
+        // last time and notify, THEN self-heal below.
+        try { HealthCheck.checkTransitions(this) }
+        catch (e: Exception) { }
         // Self-heal: bridge ON but service dead (update/kill) -> restart.
         if (Store.get(this, Store.K_BRIDGE_ON) == "1" && Store.isSetUp(this)) {
             BridgeService.start(this)
@@ -859,6 +863,8 @@ class MainActivity : Activity() {
                 if (banner != null) "sshd awake" else "sshd asleep")
             runOnUiThread {
                 sshAwake = banner != null
+                try { HealthCheck.checkTransitions(this) }
+                catch (e: Exception) { }
                 refreshMap()
             }
         }
@@ -889,7 +895,11 @@ class MainActivity : Activity() {
                 if (firebaseOk == true)
                     Store.remove(this, Store.K_FB_ERROR)
             }
-            runOnUiThread { refreshMap() }
+            runOnUiThread {
+                try { HealthCheck.checkTransitions(this) }
+                catch (e: Exception) { }
+                refreshMap()
+            }
         }
         thread {
             val url = Store.get(this, Store.K_SCRIPT_URL)
