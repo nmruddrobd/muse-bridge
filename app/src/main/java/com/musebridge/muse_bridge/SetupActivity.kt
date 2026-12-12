@@ -50,6 +50,7 @@ class SetupActivity : Activity() {
     @Volatile private var lastFailedUrl: String? = null
     private var lastErrorNotified: String? = null
     private var lastHintNotified: String? = null
+    private var lastRescueAt: Long = 0L
     private var waitStatus: TextView? = null
     private var waitStartedAt: Long = 0L
     private var lastCheckText: String =
@@ -68,6 +69,19 @@ class SetupActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Control-path gate (owner's design): one of
+        // Accessibility / ADB / Shizuku must be set up first —
+        // without it the app cannot watch or tap, so setup
+        // does not start.
+        if (!PowerMode.controlReady(this)) {
+            Toast.makeText(this,
+                "Choose and set up a control path first — " +
+                    "Accessibility, ADB or Shizuku.",
+                Toast.LENGTH_LONG).show()
+            startActivity(Intent(this, MainActivity::class.java))
+            finish()
+            return
+        }
         val root = Ui.screen(this, "Setup", "Your bridge, in your account")
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(body)
@@ -194,6 +208,28 @@ class SetupActivity : Activity() {
             StepNotify.show(this, "Next tap", deployHint,
                 SetupActivity::class.java, autoCancel = true)
         } else if (deployHint == null) lastHintNotified = null
+
+        // Rescue (owner's design): the "unable to open the
+        // file" detour must not strand the user — the app
+        // itself takes them back to the right place: script
+        // home under the picked Gmail, where their project
+        // sits and Deploy can be tapped again. Cooldown stops
+        // any loop; once deployed it never fires.
+        val unableOpen = screen.contains("unable to open the file", true)
+        if (unableOpen && !st.done(SetupState.STEP_DEPLOYED) &&
+            System.currentTimeMillis() - lastRescueAt > 90_000) {
+            lastRescueAt = System.currentTimeMillis()
+            lastCheckText = "that error page appeared — taking " +
+                "you back to your script project"
+            StepNotify.show(this, "Taking you back",
+                "That error is harmless. Opening your script " +
+                    "project under your Gmail — tap it, then " +
+                    "Deploy again. No duplicate is created.",
+                SetupActivity::class.java, autoCancel = true)
+            try {
+                EmailPicker.open(this, "https://script.google.com/home")
+            } catch (e: Exception) { /* notification still tells them */ }
+        }
 
         val fbRulesSeen = screen.contains("Rules published") ||
             screen.contains("rules have been published", true) ||

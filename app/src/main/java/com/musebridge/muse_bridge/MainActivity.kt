@@ -35,6 +35,9 @@ class MainActivity : Activity() {
     private lateinit var updateBtn: Button
     private lateinit var fastBtn: Button
     private lateinit var reauthBtn: Button
+    private var controlCard: LinearLayout? = null
+    private var controlStatus: TextView? = null
+    private val controlBtns = mutableMapOf<String, Button>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,9 +77,64 @@ class MainActivity : Activity() {
             "Just this phone and the callers you name.", 14f).apply { gravity = Gravity.CENTER }
         legendLine = Ui.text(hero, "", 13f).apply { gravity = Gravity.CENTER }
 
+        // — Control path gate (owner's design): all three paths
+        // together at the start; one must be chosen and set up,
+        // otherwise the app does not proceed. Accessibility is
+        // the mandatory baseline; ADB/Shizuku switch it on by
+        // themselves once connected.
+        val cc = Ui.card(root)
+        controlCard = cc
+        Ui.text(cc, "How Muse controls this phone", 16f, p.text, bold = true)
+        Ui.text(cc, "Choose ONE path and set it up — the app " +
+            "cannot run without one. Accessibility is the " +
+            "baseline every phone has; ADB or Shizuku also " +
+            "switch it on for you.", 13.5f)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        cc.addView(row)
+        fun pathBtn(label: String, path: String, open: () -> Unit) {
+            val b = Button(this).apply {
+                text = label; isAllCaps = false; textSize = 13.5f
+                typeface = android.graphics.Typeface.create(
+                    "sans-serif-medium", android.graphics.Typeface.BOLD)
+                setOnClickListener {
+                    Store.put(this@MainActivity, "control_path", path)
+                    open(); refreshControlGate()
+                }
+            }
+            controlBtns[path] = b
+            row.addView(b, LinearLayout.LayoutParams(
+                0, Ui.dp(this, 48), 1f).apply {
+                setMargins(Ui.dp(this@MainActivity, 3), Ui.dp(this@MainActivity, 8),
+                    Ui.dp(this@MainActivity, 3), Ui.dp(this@MainActivity, 4)) })
+        }
+        pathBtn("Accessibility", PowerMode.PATH_ACCESSIBILITY) {
+            try {
+                startActivity(Intent(
+                    android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (e: Exception) { /* settings manually */ }
+        }
+        pathBtn("ADB", PowerMode.PATH_ADB) {
+            startActivity(Intent(this, WizardActivity::class.java)
+                .putExtra("section", 2).putExtra("power", 1))
+        }
+        pathBtn("Shizuku", PowerMode.PATH_SHIZUKU) {
+            startActivity(Intent(this, WizardActivity::class.java)
+                .putExtra("section", 2).putExtra("power", 0))
+        }
+        controlStatus = Ui.text(cc, "", 13.5f)
+
         // — Primary action (follows sign-in / setup state) —
         primaryBtn = Ui.primaryButton(root, "Pick my Gmail") {
             when {
+                !PowerMode.controlReady(this) -> Ui.dialog(this,
+                    "Choose a control path first",
+                    "Pick Accessibility, ADB or Shizuku above and " +
+                        "finish its setup. Without one, Muse " +
+                        "cannot see or tap this phone, so the " +
+                        "app does not go further.",
+                    "OK", {})
                 !Store.hasEmail(this) -> {
                     // No permission dialog before the first job:
                     // notifications are asked later, when the
@@ -96,6 +154,33 @@ class MainActivity : Activity() {
     }
 
 
+
+    /** Gate card truth: chosen path coloured, live path ticked;
+     *  card hides once a path is truly set up. */
+    private fun refreshControlGate() {
+        val ready = PowerMode.controlReady(this)
+        controlCard?.visibility =
+            if (ready) android.view.View.GONE else android.view.View.VISIBLE
+        val chosen = Store.get(this, "control_path")
+        val live = PowerMode.livePath(this)
+        val p = Ui.palette(this)
+        for ((path, b) in controlBtns) {
+            val active = path == chosen || path == live
+            b.setTextColor(if (active) p.onAccent else p.accent)
+            b.background = if (active)
+                android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(p.accentDeep, p.accent))
+                    .apply { cornerRadius = Ui.dp(this@MainActivity, 14).toFloat() }
+            else Ui.rounded(this, android.graphics.Color.TRANSPARENT, 14, p.accent)
+        }
+        controlStatus?.text = when {
+            ready -> "✓ Control path ready"
+            chosen == null -> "○ None chosen yet — pick one above."
+            else -> "○ ${chosen.replaceFirstChar { it.uppercase() }} " +
+                "chosen — finish its setup to continue."
+        }
+    }
 
     /** With Shizuku/ADB power, turn our own Accessibility service
      *  on by itself (preserving other services) — no manual step. */
@@ -635,6 +720,7 @@ class MainActivity : Activity() {
                         .put("key", "fb_url").put("value", fbLocal))
             } catch (e: Exception) { /* retry next resume */ }
         }
+        refreshControlGate()
         val p = Ui.palette(this)
         val signedIn = Store.hasEmail(this)
         val setUp = Store.isSetUp(this)
@@ -772,6 +858,15 @@ class MainActivity : Activity() {
     }
 
     private fun toggleBridge() {
+        if (!PowerMode.controlReady(this) &&
+            !BridgeService.isOn(this)) {
+            android.widget.Toast.makeText(this,
+                "Choose and set up a control path first — " +
+                    "Accessibility, ADB or Shizuku.",
+                android.widget.Toast.LENGTH_LONG).show()
+            refreshControlGate()
+            return
+        }
         if (!Store.isSetUp(this)) {
             android.widget.Toast.makeText(this,
                 "Finish setup first, then the bridge can turn on.",

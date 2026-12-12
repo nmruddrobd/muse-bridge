@@ -4,10 +4,34 @@ import android.content.Context
 import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
 
-/** Optional power tiers: Shizuku (shell/root via its app) and the
- *  app's own ADB client. Neither is required; Accessibility is the
- *  baseline. Root is never requested. */
+/** Control paths (owner's design): at the very start the user
+ *  sees all three together — Accessibility (the mandatory
+ *  baseline), ADB, Shizuku — and must choose and set up ONE of
+ *  them; without one the app does not proceed. ADB/Shizuku also
+ *  switch Accessibility on by themselves, so the baseline ends
+ *  up covered either way. Root is never requested. */
 object PowerMode {
+
+    const val PATH_ACCESSIBILITY = "accessibility"
+    const val PATH_ADB = "adb"
+    const val PATH_SHIZUKU = "shizuku"
+
+    fun accessibilityOn(): Boolean = UiTreeService.instance != null
+
+    fun adbConnected(ctx: Context): Boolean =
+        Store.get(ctx, Store.K_ADB_STATE) == "connected"
+
+    /** One control path is truly set up. */
+    fun controlReady(ctx: Context): Boolean =
+        accessibilityOn() || adbConnected(ctx) || shizukuGranted()
+
+    /** Which path is live right now, for honest labels. */
+    fun livePath(ctx: Context): String? = when {
+        accessibilityOn() -> PATH_ACCESSIBILITY
+        shizukuGranted() -> PATH_SHIZUKU
+        adbConnected(ctx) -> PATH_ADB
+        else -> null
+    }
 
     fun shizukuInstalled(ctx: Context): Boolean = try {
         ctx.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0); true

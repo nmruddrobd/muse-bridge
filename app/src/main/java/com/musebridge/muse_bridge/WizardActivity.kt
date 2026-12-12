@@ -108,7 +108,7 @@ class WizardActivity : Activity() {
         }
 
         section = newSection()
-        row("5 · UI control (Accessibility)",
+        row("5 · Control path: Accessibility (baseline)",
             "Lets Muse read the screen as a list and tap for you. " +
                 "If blocked: App info → ⋮ → Allow restricted settings, then here.",
             { UiTreeService.instance != null }) {
@@ -178,7 +178,7 @@ class WizardActivity : Activity() {
         powerTabs.addView(tabShizuku); powerTabs.addView(tabAdb)
         section.addView(shizukuBox); section.addView(adbBox)
         section = shizukuBox
-        row("6 · Power mode: Shizuku (optional)",
+        row("6 · Control path: Shizuku",
             "Shell-level help if you use Shizuku. State: " +
                 PowerMode.shizukuState(this) +
                 ". Tap to connect — Allow puts Muse Bridge in Shizuku's list.",
@@ -207,7 +207,7 @@ class WizardActivity : Activity() {
             }
         }
         section = adbBox
-        row("7 · Power mode: ADB (optional)",
+        row("7 · Control path: ADB",
             "Pair with this phone's wireless debugging inside the app — " +
                 "no PC, no Shizuku. Developer options → Wireless debugging → " +
                 "Pair device with pairing code, then tap here and enter " +
@@ -272,8 +272,9 @@ class WizardActivity : Activity() {
                 }
             }
         }
-        showPower(if (PowerMode.shizukuGranted() ||
-            Store.get(this, Store.K_ADB_STATE) != "connected") 0 else 1)
+        showPower(intent.getIntExtra("power",
+            if (PowerMode.shizukuGranted() ||
+                Store.get(this, Store.K_ADB_STATE) != "connected") 0 else 1))
         Ui.primaryButton(body, "Done — back to Home") {
             Store.put(this, Store.K_WIZARD_DONE, "1")
             finish()
@@ -283,7 +284,8 @@ class WizardActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        showSection(0)
+        // Gate card sends the user straight to the chosen path.
+        showSection(intent.getIntExtra("section", 0))
         refreshStates()
     }
 
