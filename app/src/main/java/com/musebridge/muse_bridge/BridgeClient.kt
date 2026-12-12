@@ -157,11 +157,21 @@ object BridgeClient {
             "/database/${fbInstance(fbUrl)}/rules"
     }
 
-    /** Rules the user pastes into their Firebase console: only the
-     *  space named by their token hash is readable/writable. */
-    fun fbRules(tokenHash: String): String =
-        "{\n  \"rules\": {\n    \"s\": {\n      \"$tokenHash\": {\n" +
-            "        \".read\": true,\n        \".write\": true\n" +
+    /** One-time Firebase rules. They intentionally contain no token
+     *  or token hash: each token's SHA-256 is its secret space name,
+     *  so Recover/New token changes the space without another rules
+     *  edit. Root and s grant nothing, therefore spaces cannot be
+     *  listed; a caller must already know the exact 64-hex address. */
+    fun fbRules(): String =
+        "{\n  \"rules\": {\n" +
+            "    \".read\": false,\n    \".write\": false,\n" +
+            "    \"s\": {\n" +
+            "      \".read\": false,\n      \".write\": false,\n" +
+            "      \"\$hash\": {\n" +
+            "        \".read\": \"\$hash.length === 64 && " +
+            "\$hash.matches(/^[0-9a-f]{64}$/)\",\n" +
+            "        \".write\": \"\$hash.length === 64 && " +
+            "\$hash.matches(/^[0-9a-f]{64}$/)\"\n" +
             "      }\n    }\n  }\n}"
 
     /* ---------------- calls ---------------- */

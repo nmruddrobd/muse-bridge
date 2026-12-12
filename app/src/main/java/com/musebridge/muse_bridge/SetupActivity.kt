@@ -1273,7 +1273,10 @@ class SetupActivity : Activity() {
                     "and opens your database's Rules edit page " +
                     "directly — nothing to hunt for. On that page: " +
                     "tap inside the rules box, select all, delete, " +
-                    "paste, then tap Publish. Without this the " +
+                    "paste, then tap Publish. Publish these " +
+                    "rules only once: they contain no token, so " +
+                    "Recover or New token later never needs " +
+                    "another rules edit. Without this the " +
                     "database refuses everyone, including you. " +
                     "The app tests again by itself after this.")
                 guideImage(card, R.drawable.guide_fb_rules,
@@ -1281,9 +1284,7 @@ class SetupActivity : Activity() {
                     "box, then tap Publish — the red-circled button.")
                 Ui.primaryButton(card,
                     "Copy rules + open Rules edit page") {
-                    val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-                    copy("Firebase rules",
-                        BridgeClient.fbRules(BridgeClient.sha256Hex(token)))
+                    copy("Firebase rules", BridgeClient.fbRules())
                     openConsole(BridgeClient.fbRulesLink(st.fbUrl))
                 }
                 Ui.ghostButton(card, "Open Rules edit page only") {

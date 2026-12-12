@@ -34,6 +34,11 @@ when done.
 If fb_url is missing, Firebase setup (step 6) is not finished —
 do not fall back to the Sheet. Tell the user to finish step 6.
 
+The Firebase rules are published once during step 6.5 and contain
+no token/hash. The token hash is the secret space address, so a
+Recover/New token changes only that address; never ask the user to
+edit or republish Firebase rules for a token change.
+
 ## 3. Phone control (UI tree)
 On the phone, POST plain text to http://127.0.0.1:8766 with header
 X-Bridge-Token: <token>. Commands: capabilities, ui_tree,
