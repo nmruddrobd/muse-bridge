@@ -167,8 +167,9 @@ class MainActivity : Activity() {
             },
             BridgeMapView.Node.NOTIF to if (notifOn) D else M,
             BridgeMapView.Node.BATTERY to if (batteryOk) D else M,
-            BridgeMapView.Node.AUTOSTART to
-                if (Store.get(this, Store.K_AUTOSTART_SEEN) == "1") D else O,
+            // MIUI never lets apps read the Autostart toggle:
+            // optional grey forever, never a false green.
+            BridgeMapView.Node.AUTOSTART to O,
             BridgeMapView.Node.UICONTROL to when {
                 UiTreeService.instance != null -> D
                 powerCovered -> N
@@ -409,20 +410,20 @@ class MainActivity : Activity() {
         }
         val avatar = TextView(this).apply {
             text = "M"
-            textSize = 22f
+            textSize = 18f
             setTextColor(p.bgTop)
             gravity = Gravity.CENTER
             typeface = android.graphics.Typeface.create(
                 "sans-serif-medium", android.graphics.Typeface.BOLD)
-            background = Ui.rounded(this@MainActivity, p.accent, 28)
+            background = Ui.rounded(this@MainActivity, p.accent, 22)
         }
         head.addView(avatar, LinearLayout.LayoutParams(
-            Ui.dp(this, 56), Ui.dp(this, 56)))
+            Ui.dp(this, 44), Ui.dp(this, 44)))
         val headTexts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(Ui.dp(this@MainActivity, 14), 0, 0, 0)
         }
-        Ui.text(headTexts, "Muse Bridge", 20f, p.text, bold = true)
+        Ui.text(headTexts, "Muse Bridge", 18f, p.text, bold = true)
         drawerEmail = Ui.text(headTexts,
             Store.get(this, Store.K_EMAIL) ?: "No Gmail picked", 13f)
         head.addView(headTexts)
@@ -432,22 +433,22 @@ class MainActivity : Activity() {
             v.setBackgroundColor(p.surfaceStroke)
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 1))
-            lp.setMargins(0, Ui.dp(this, 18), 0, Ui.dp(this, 18))
+            lp.setMargins(0, Ui.dp(this, 10), 0, Ui.dp(this, 10))
             side.addView(v, lp)
         }
         divider()
         fun item(label: String, iconRes: Int, selected: Boolean = false,
                  action: () -> Unit) {
-            val tv = Ui.text(side, label, 17f,
+            val tv = Ui.text(side, label, 15.5f,
                 if (selected) p.bgTop else p.text, bold = selected)
-            tv.setPadding(Ui.dp(this, 16), Ui.dp(this, 14),
-                Ui.dp(this, 16), Ui.dp(this, 14))
+            tv.setPadding(Ui.dp(this, 12), Ui.dp(this, 9),
+                Ui.dp(this, 12), Ui.dp(this, 9))
             if (selected) tv.background = Ui.rounded(this, p.accent, 16)
             val icon = getDrawable(iconRes)?.mutate()
             icon?.setTint(if (selected) p.bgTop else p.accent)
-            icon?.setBounds(0, 0, Ui.dp(this, 24), Ui.dp(this, 24))
+            icon?.setBounds(0, 0, Ui.dp(this, 20), Ui.dp(this, 20))
             tv.setCompoundDrawables(icon, null, null, null)
-            tv.compoundDrawablePadding = Ui.dp(this, 14)
+            tv.compoundDrawablePadding = Ui.dp(this, 10)
             tv.setOnClickListener {
                 drawerLayout.closeDrawers()
                 action()
@@ -465,20 +466,20 @@ class MainActivity : Activity() {
         divider()
         Ui.label(side, "Status")
         val fb = SetupState.firebaseReady(this)
-        drawerStatus = Ui.text(side, "", 14.5f)
+        drawerStatus = Ui.text(side, "", 13.5f)
         updateDrawerStatus()
         Ui.text(side, (if (UiTreeService.instance != null) "●" else "○") +
             " UI control   " +
             (if (PowerMode.shizukuGranted()) "●" else "○") + " Shizuku   " +
             (if (Store.get(this, Store.K_ADB_STATE) == "connected") "●" else "○") +
-            " ADB", 14.5f)
+            " ADB", 13.5f)
         // Bridge toggle row
         val toggleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, Ui.dp(this@MainActivity, 14), 0, 0)
+            setPadding(0, Ui.dp(this@MainActivity, 8), 0, 0)
         }
-        Ui.text(toggleRow, "Bridge", 16f, p.text, bold = true).apply {
+        Ui.text(toggleRow, "Bridge", 15f, p.text, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -509,6 +510,15 @@ class MainActivity : Activity() {
             drawerLayout.closeDrawers(); setupFirebase() }
         reauthBtn = Ui.ghostButton(side, "Change Gmail") {
             drawerLayout.closeDrawers(); EmailPicker.pick(this) }
+        listOf(updateBtn, fastBtn, reauthBtn).forEach { b ->
+            b.textSize = 13.5f
+            b.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, 42)).apply {
+                setMargins(0, Ui.dp(this@MainActivity, 3), 0,
+                    Ui.dp(this@MainActivity, 3))
+            }
+        }
         val spacer = android.view.View(this)
         side.addView(spacer, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))

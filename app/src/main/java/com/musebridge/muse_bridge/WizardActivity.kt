@@ -21,7 +21,8 @@ class WizardActivity : Activity() {
     private lateinit var section: LinearLayout
     private val sections = mutableListOf<LinearLayout>()
     private val tabViews = mutableListOf<android.widget.TextView>()
-    private val stateViews = mutableListOf<Pair<TextView, () -> Boolean>>()
+    private val stateViews =
+        mutableListOf<Pair<TextView, () -> String>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,9 +71,11 @@ class WizardActivity : Activity() {
             }
         }
         row("3 · Autostart (MIUI)",
-            "Lets the bridge come back after a reboot or a kill.",
-            { Store.get(this, Store.K_AUTOSTART_SEEN) == "1" }) {
-            Store.put(this, Store.K_AUTOSTART_SEEN, "1")
+            "Lets the bridge come back after a reboot or a kill. " +
+                "MIUI does not let apps read this toggle, so the " +
+                "app can never honestly say Done — check it " +
+                "yourself in the screen this opens.",
+            { "check" }) {
             val intents = listOf(
                 Intent().setComponent(ComponentName(
                     "com.miui.securitycenter",
@@ -89,9 +92,10 @@ class WizardActivity : Activity() {
             if (!opened) openAppDetails()
         }
         row("4 · Lock in Recents (optional)",
-            "Open Recents, long-press Muse Bridge, tap the lock. Extra safety.",
-            { Store.get(this, Store.K_RECENTS_SEEN) == "1" }) {
-            Store.put(this, Store.K_RECENTS_SEEN, "1")
+            "Open Recents, long-press Muse Bridge, tap the lock. " +
+                "Extra safety. The app cannot verify the lock, " +
+                "so it never claims Done for this.",
+            { "check" }) {
             refreshStates()
         }
 
@@ -248,7 +252,7 @@ class WizardActivity : Activity() {
 
     private val statusViews = mutableListOf<Pair<android.widget.TextView, () -> String>>()
 
-    private fun row(title: String, sub: String, done: () -> Boolean,
+    private fun row(title: String, sub: String, done: () -> Any,
                     status: (() -> String)? = null, onTap: () -> Unit) {
         val card = Ui.card(section)
         Ui.text(card, title, 16f, Ui.palette(this).text, bold = true)
@@ -259,16 +263,30 @@ class WizardActivity : Activity() {
             statusViews.add(st to status)
         }
         val state = Ui.text(card, "", 13.5f)
-        stateViews.add(state to done)
+        stateViews.add(state to {
+            when (val v = done()) {
+                is String -> v
+                true -> "done"
+                else -> "todo"
+            }
+        })
         card.setOnClickListener { onTap() }
     }
 
     private fun refreshStates() {
         val p = Ui.palette(this)
         for ((view, done) in stateViews) {
-            val ok = try { done() } catch (e: Exception) { false }
-            view.text = if (ok) "● Done" else "○ Tap to open settings"
-            view.setTextColor(if (ok) p.success else p.accent)
+            val state = try { done() } catch (e: Exception) { "todo" }
+            view.text = when (state) {
+                "done" -> "● Done — verified"
+                "check" -> "◐ Check it yourself — app cannot verify"
+                else -> "○ Tap to open settings"
+            }
+            view.setTextColor(when (state) {
+                "done" -> p.success
+                "check" -> p.error
+                else -> p.accent
+            })
         }
         for ((view, status) in statusViews) {
             view.text = try { status() } catch (e: Exception) { "" }
