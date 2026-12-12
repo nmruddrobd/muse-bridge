@@ -143,9 +143,11 @@ class GuideActivity : Activity() {
         Ui.text(pair, "Muse token", 13f, p.text, bold = true)
         Ui.text(pair, token, 13f)
         Ui.ghostButton(pair, "Copy token") { copyText("Muse token", token) }
-        Ui.text(pair, "Connect Muse in 3 steps: ① Copy the message " +
-            "below  ② Paste it in your Muse  ③ Muse connects " +
-            "by itself.", 14f, p.text)
+        Ui.text(pair, "Give Muse BOTH — one alone is not " +
+            "enough: ① Download the setup package (zip) below " +
+            "and send the file  ② Copy the message and paste " +
+            "it with the zip  ③ Muse connects by itself.",
+            14f, p.text)
         Ui.primaryButton(pair, "Copy message for Muse") {
             copyText("Muse Bridge pair",
                 "Connect to my phone with Muse Bridge. First read the guide at " +

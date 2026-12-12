@@ -1028,6 +1028,18 @@ class SetupActivity : Activity() {
         Ui.label(card, "Muse token")
         Ui.text(card, token, 13f, p.text)
         Ui.ghostButton(card, "Copy token") { copy("Muse token", token) }
+        Ui.text(card, "Give Muse BOTH of these — one alone is " +
+            "not enough, setup stays incomplete without the " +
+            "other:", 15f, p.text, bold = true)
+        Ui.text(card, "1 · Download the setup package (zip) and " +
+            "send the file to Muse — it carries the rules, " +
+            "skill and helpers Muse needs to set itself up.",
+            14.5f, p.text)
+        Ui.ghostButton(card, "Download setup package for Muse") {
+            SetupPackage.download(this)
+        }
+        Ui.text(card, "2 · Copy the message below and paste it " +
+            "to Muse with the zip.", 14.5f, p.text)
         Ui.primaryButton(card, "Copy message for Muse") {
             copy("Muse Bridge pair", BridgeClient.pairMessage(this))
         }

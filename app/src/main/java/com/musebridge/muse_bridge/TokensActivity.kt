@@ -75,7 +75,9 @@ class TokensActivity : Activity() {
         Ui.ghostButton(card, "Copy pair only") {
             copyText("Muse Bridge pair", "$url\n$token")
         }
-        Ui.text(card, "New Muse? Download the setup package " +
+        Ui.text(card, "Give Muse BOTH: this message AND the setup " +
+            "package zip below — one alone is incomplete. " +
+            "Download the setup package " +
             "(skill, guide, Shizuku commands, helpers) and give " +
             "the zip to Muse with the message above — Muse " +
             "reads it and sets itself up.", 13.5f)
