@@ -28,7 +28,7 @@ object ScriptSource {
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.5.0';
+var BRIDGE_VERSION = '0.5.1';
 var SHEETS = {
   INFO: 'Info',
   TOKENS: 'Tokens',
@@ -61,6 +61,24 @@ function ss_() {
     props.setProperty('sheet_id', active.getId());
     return active;
   }
+  // No-duplicate rule: before ever creating a Sheet, search Drive
+  // for an existing "Muse Bridge" spreadsheet that already has a
+  // Tokens tab and adopt it. A new Sheet is created only when the
+  // account truly has none.
+  try {
+    var files = DriveApp.getFilesByName('Muse Bridge');
+    while (files.hasNext()) {
+      var f = files.next();
+      if (f.getMimeType() !== MimeType.GOOGLE_SHEETS) continue;
+      try {
+        var cand = SpreadsheetApp.openById(f.getId());
+        if (cand.getSheetByName('Tokens')) {
+          props.setProperty('sheet_id', cand.getId());
+          return cand;
+        }
+      } catch (e2) { /* not readable; keep looking */ }
+    }
+  } catch (e) { /* Drive search unavailable; fall through */ }
   return null;
 }
 

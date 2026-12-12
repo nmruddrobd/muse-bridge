@@ -159,7 +159,7 @@ class WizardActivity : Activity() {
             { Store.get(this, Store.K_ADB_STATE) == "connected" },
             { "ADB: " + when (Store.get(this, Store.K_ADB_STATE)) {
                 "connected" -> "● Connected (shell ready)"
-                "paired" -> "○ Paired, not connected — connect port দাও"
+                "paired" -> "○ Paired, not connected — enter the connect port"
                 else -> "○ Not connected — tap to pair" } }) {
             val input = android.widget.EditText(this).apply {
                 hint = "pairing port,code  e.g. 37123,123456"

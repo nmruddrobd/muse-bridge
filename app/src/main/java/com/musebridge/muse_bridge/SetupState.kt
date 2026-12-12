@@ -34,6 +34,8 @@ object SetupState {
         var fbProject: String? = null,
         var fbUrl: String? = null,
         var scriptHash: String? = null,
+        var createdAt: Long = 0L,
+        var updatedAt: Long = 0L,
         val steps: MutableSet<String> = mutableSetOf()
     ) {
         fun done(step: String) = steps.contains(step)
@@ -52,7 +54,8 @@ object SetupState {
         for (i in 0 until arr.length()) steps.add(arr.optString(i))
         fun s(k: String) = o.optString(k).ifEmpty { null }
         return State(email, s("sheetId"), s("scriptId"), s("scriptUrl"),
-            s("museToken"), s("fbProject"), s("fbUrl"), s("scriptHash"), steps)
+            s("museToken"), s("fbProject"), s("fbUrl"), s("scriptHash"),
+            o.optLong("createdAt"), o.optLong("updatedAt"), steps)
     }
 
     private fun toJson(st: State): JSONObject = JSONObject()
@@ -63,6 +66,8 @@ object SetupState {
         .put("fbProject", st.fbProject ?: "")
         .put("fbUrl", st.fbUrl ?: "")
         .put("scriptHash", st.scriptHash ?: "")
+        .put("createdAt", st.createdAt)
+        .put("updatedAt", st.updatedAt)
         .put("steps", JSONArray(st.steps.toList()))
 
     /** Current email's state. Migrates legacy single-value keys on
@@ -93,6 +98,9 @@ object SetupState {
 
     /** Persist [st] under its email and mirror it into the legacy keys. */
     fun save(ctx: Context, st: State) {
+        val now = System.currentTimeMillis()
+        if (st.createdAt == 0L) st.createdAt = now
+        st.updatedAt = now
         if (st.email.isNotEmpty()) {
             val map = loadMap(ctx)
             map.put(st.email.lowercase(), toJson(st))

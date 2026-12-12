@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.concurrent.thread
@@ -47,6 +48,9 @@ class SetupActivity : Activity() {
     @Volatile private var lastConnectError: String? = null
     @Volatile private var lastFailedUrl: String? = null
     private var lastErrorNotified: String? = null
+    private var waitStatus: TextView? = null
+    private var waitStartedAt: Long = 0L
+    private var lastCheckText: String = "not checked yet"
     private val autoCheck = object : Runnable {
         override fun run() {
             try { checkSteps() } catch (e: Exception) { /* keep watching */ }
@@ -77,6 +81,14 @@ class SetupActivity : Activity() {
 
     /** One auto-check pass over all six steps. */
     private fun checkSteps() {
+        // Waiting row: real elapsed time + last real result.
+        waitStatus?.let { tv ->
+            if (waitStartedAt == 0L)
+                waitStartedAt = System.currentTimeMillis()
+            val secs = (System.currentTimeMillis() - waitStartedAt) / 1000
+            tv.text = "Working — please wait… checking for " +
+                "${secs}s. Last check: $lastCheckText"
+        }
         val st = SetupState.load(this)
         val email = EmailPicker.current(this)
         val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
@@ -212,6 +224,33 @@ class SetupActivity : Activity() {
             if (done) p.success else p.text, bold = true)
     }
 
+    private fun fmtDate(ms: Long): String =
+        if (ms == 0L) "date not recorded (saved before dates were kept)"
+        else java.text.SimpleDateFormat("dd MMM yyyy, h:mm a",
+            java.util.Locale.US).format(java.util.Date(ms))
+
+    /** Real waiting state (owner's design): spinning progress +
+     *  "working, please wait" + how long checking has run + the
+     *  last check's real result. No fake countdown. */
+    private fun waitingRow(card: LinearLayout, what: String) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        row.addView(ProgressBar(this).apply {
+            isIndeterminate = true
+            layoutParams = LinearLayout.LayoutParams(64, 64)
+        })
+        if (waitStartedAt == 0L) waitStartedAt = System.currentTimeMillis()
+        waitStatus = TextView(this).apply {
+            textSize = 14.5f
+            text = "Working — $what. Please wait…"
+            setPadding(24, 0, 0, 0)
+        }
+        row.addView(waitStatus)
+        card.addView(row)
+    }
+
     private fun show() {
         body.removeAllViews()
         val p = Ui.palette(this)
@@ -225,6 +264,36 @@ class SetupActivity : Activity() {
             "steps in the browser, the app does the rest. Nothing is " +
             "created on anyone else's server, and re-running setup " +
             "never creates duplicates.", 14.5f)
+
+        // ---- No-duplicate rule: show the saved record first ----
+        // Before anything is created, the app reads its per-email
+        // record and shows, with dates, what already exists. Setup
+        // reuses all of it; a new file is made only when the record
+        // (and the user's account) truly has nothing.
+        if (st.scriptUrl != null || st.fbUrl != null ||
+            st.museToken != null || st.done(SetupState.STEP_SCRIPT)) {
+            val rec = Ui.card(body)
+            Ui.text(rec, "Existing setup found — reusing it", 16f,
+                p.text, bold = true)
+            Ui.text(rec, "Nothing new will be created. Saved record " +
+                "for ${st.email}:\n" +
+                "• First saved: ${fmtDate(st.createdAt)}\n" +
+                "• Last updated: ${fmtDate(st.updatedAt)}\n" +
+                "• Bridge script project: " +
+                (if (st.done(SetupState.STEP_SCRIPT) ||
+                    st.scriptUrl != null) "exists — reuse it, " +
+                    "do not create a new one" else "not yet") + "\n" +
+                "• Deployment link: " +
+                (if (st.scriptUrl != null) "saved ✓ (same link reused)"
+                 else "not saved yet") + "\n" +
+                "• Fast lane: " +
+                (if (st.fbUrl != null) "saved ✓ (same project reused)"
+                 else "not set up yet") + "\n" +
+                "If you ever see two files with the same name in " +
+                "Drive, the app never deletes anything — check the " +
+                "dates, keep the one in use, and delete the extra " +
+                "yourself only if you are sure.")
+        }
 
         // ---- Step 1: pick email ----
         val c1 = Ui.card(body)
@@ -304,6 +373,18 @@ class SetupActivity : Activity() {
                 copy("Muse Bridge script", ScriptSource.CODE_GS)
             }
         } else {
+            if (st.scriptUrl != null) {
+                Ui.text(cScript, "⚠ A deployment link is already " +
+                    "saved for this Gmail, so your bridge project " +
+                    "already exists. Open that existing " +
+                    "\"Muse Bridge\" project — do NOT create a " +
+                    "new one. Creating another would make a " +
+                    "duplicate.", 15f, p.error, bold = true)
+                guideImage(cScript, R.drawable.guide_project,
+                    "① Open your existing \"Muse Bridge\" project " +
+                    "row — never \"New project\" when this row " +
+                    "is already there.")
+            }
             Ui.text(cScript, "You make one small script project in " +
                 "your account and paste the bridge code into it:")
             val scriptSteps = listOf(
@@ -353,6 +434,7 @@ class SetupActivity : Activity() {
             Ui.text(c3, "Done — the bridge is deployed and answering.")
         } else {
             deployGuide(c3)
+            waitingRow(c3, "watching for your deployment link")
         }
 
         // ---- Step 4: paste URL ----
@@ -389,6 +471,8 @@ class SetupActivity : Activity() {
                     Toast.LENGTH_LONG).show()
                 else input.setText(text.trim())
             }
+            waitingRow(c4, "checking the link, claiming the " +
+                "bridge and testing ping")
             val status = Ui.text(c4, "", 14.5f)
             val connectBtn = Ui.primaryButton(c4, "Connect & test") {
                 connectUrl(input.text.toString(), status)
@@ -493,7 +577,7 @@ class SetupActivity : Activity() {
         // primary gradient; Back is the outlined ghost; a locked Next
         // falls back to the surface tone so disabled reads clearly.
         val back = android.widget.Button(this).apply {
-            text = "← আগেরটা (Back)"
+            text = "← Back"
             isAllCaps = false
             textSize = 14f
             typeface = android.graphics.Typeface.create(
@@ -517,8 +601,8 @@ class SetupActivity : Activity() {
                 Ui.dp(this@SetupActivity, 16), 1)
         }
         val next = android.widget.Button(this).apply {
-            text = if (currentStep == total - 1) "শেষ (Finish) ✓"
-                   else "পরবর্তী (Next) →"
+            text = if (currentStep == total - 1) "Finish ✓"
+                   else "Next →"
             isAllCaps = false
             textSize = 15f
             typeface = android.graphics.Typeface.create(
@@ -611,6 +695,7 @@ class SetupActivity : Activity() {
             return
         }
         netBusy = true
+        lastCheckText = "claim + ping running now"
         if (url == lastFailedUrl) lastFailedUrl = null // manual retry
         status?.text = "◐ Claiming the bridge and testing…"
         status?.setTextColor(p.accent)
@@ -632,6 +717,7 @@ class SetupActivity : Activity() {
             runOnUiThread {
                 when (result.state) {
                     BridgeClient.PingState.LIVE -> {
+                        lastCheckText = "bridge live ✓"
                         lastConnectError = null
                         lastFailedUrl = null
                         val s2 = SetupState.load(this)
@@ -659,6 +745,7 @@ class SetupActivity : Activity() {
      *  same link is not retried automatically until it changes or
      *  the user taps Connect & test — no silent loop, no quota burn. */
     private fun reportConnectError(url: String, detail: String) {
+        lastCheckText = "failed — see the error below"
         lastConnectError = detail
         lastFailedUrl = url
         val key = url + "|" + detail
