@@ -146,6 +146,10 @@ class MainActivity : Activity() {
                     BridgeMapView.State.BROKEN
                 Store.get(this, Store.K_MUSE_TOKEN) == null ||
                     !Store.isSetUp(this) -> BridgeMapView.State.BROKEN
+                // Muse is never green before Firebase is ready:
+                // a script ping alone is not a working bridge
+                // (owner's question). Yellow = setup incomplete.
+                !SetupState.firebaseReady(this) -> M
                 callerAlive == true -> D
                 else -> BridgeMapView.State.SLEEPING
             },
@@ -200,6 +204,9 @@ class MainActivity : Activity() {
                 BridgeClient.tokenExpiringSoon(this) ->
                     "token expires in " +
                         "${BridgeClient.tokenDaysLeft(this)}d"
+                !SetupState.firebaseReady(this) &&
+                    Store.isSetUp(this) ->
+                    "setup incomplete — step 6"
                 callerAlive == true -> "ping answered"
                 Store.isSetUp(this) -> "sleeping"
                 else -> "not set up"
@@ -221,8 +228,8 @@ class MainActivity : Activity() {
                 "● Script approval pending — tap the Google bridge box"
             !BridgeService.isOn(this) && Store.isSetUp(this) ->
                 "● Bridge is OFF — turn the switch on"
-            Store.isSetUp(this) && Store.get(this, Store.K_FB_URL) == null ->
-                "● Firebase not set up — finish setup step 6"
+            Store.isSetUp(this) && !SetupState.firebaseReady(this) ->
+                "● Setup incomplete — Firebase not ready, finish step 6"
             firebaseOk == false || Store.get(this, Store.K_FB_ERROR) != null ->
                 "● Firebase problem: " +
                     (Store.get(this, Store.K_FB_ERROR)
@@ -288,6 +295,16 @@ class MainActivity : Activity() {
                 startActivity(Intent(this, SetupActivity::class.java))
             else EmailPicker.pick(this)
             BridgeMapView.Node.CALLER -> when {
+                Store.isSetUp(this) &&
+                    !SetupState.firebaseReady(this) ->
+                    Ui.dialog(this, "Setup incomplete",
+                        "The bridge answers, but Firebase is not " +
+                        "ready yet, so Muse cannot work through " +
+                        "it and the pair is incomplete. Finish " +
+                        "setup step 6 (Firebase) — then this box " +
+                        "can turn green.", "Open setup",
+                        { startActivity(Intent(this,
+                            SetupActivity::class.java)) }, "Later", {})
                 mapView.states[node] == BridgeMapView.State.SLEEPING ->
                     Ui.dialog(this, "Muse is sleeping",
                         "Setup is complete, but Muse has not answered " +
@@ -355,7 +372,7 @@ class MainActivity : Activity() {
     private fun updateDrawerStatus() {
         val tv = drawerStatus ?: return
         val p = Ui.palette(this)
-        val fb = Store.get(this, Store.K_FB_URL) != null
+        val fb = SetupState.firebaseReady(this)
         val line = when {
             !Store.isSetUp(this) -> "○ Bridge not set up"
             sheetOk == false -> "● Bridge not answering"
@@ -366,11 +383,13 @@ class MainActivity : Activity() {
         tv.text = line + when {
             fb && Store.get(this, Store.K_FB_ERROR) == null ->
                 " · Firebase ready"
-            fb -> " · Firebase problem"
-            else -> " · Firebase not set up"
+            Store.get(this, Store.K_FB_ERROR) != null ->
+                " · Firebase problem"
+            else -> " · Firebase not ready — step 6"
         }
         tv.setTextColor(when {
-            sheetOk == true && tokenOk != false -> p.success
+            sheetOk == true && tokenOk != false && fb &&
+                Store.get(this, Store.K_FB_ERROR) == null -> p.success
             sheetOk == false || tokenOk == false -> p.error
             else -> p.textDim
         })
@@ -441,7 +460,7 @@ class MainActivity : Activity() {
             startActivity(Intent(this, GuideActivity::class.java)) }
         divider()
         Ui.label(side, "Status")
-        val fb = Store.get(this, Store.K_FB_URL) != null
+        val fb = SetupState.firebaseReady(this)
         drawerStatus = Ui.text(side, "", 14.5f)
         updateDrawerStatus()
         Ui.text(side, (if (UiTreeService.instance != null) "●" else "○") +
@@ -590,6 +609,8 @@ class MainActivity : Activity() {
         primaryBtn.text = when {
             !signedIn -> "Pick my Gmail"
             !setUp -> "Continue setup"
+            !SetupState.firebaseReady(this) ->
+                "Continue setup — step 6 · Firebase"
             else -> "Show my Muse token"
         }
         pasteBtn.visibility =
@@ -603,9 +624,9 @@ class MainActivity : Activity() {
             if (setUp) android.view.View.VISIBLE else android.view.View.GONE
         reauthBtn.visibility =
             if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
-        fastBtn.text = if (Store.get(this, Store.K_FB_URL) != null)
+        fastBtn.text = if (SetupState.firebaseReady(this))
             "Firebase ready ✓" else
-            "Set up Firebase"
+            "Set up Firebase (step 6)"
         drawerEmail?.text = email ?: "No Gmail picked"
         refreshToggle(setUp)
         if (!permPopupShown) {
@@ -688,7 +709,8 @@ class MainActivity : Activity() {
                 callerAlive = alive
                 if (Store.isSetUp(this)) sheetOk = alive
                 refreshMap()
-                if (alive && Store.get(this, "celebrated") == null) {
+                if (alive && SetupState.firebaseReady(this) &&
+                    Store.get(this, "celebrated") == null) {
                     Store.put(this, "celebrated", "1")
                     if (sshAwake == true) {
                         Ui.dialog(this, "🎉 Muse is connected!",
