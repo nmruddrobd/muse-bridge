@@ -1,12 +1,15 @@
 package com.musebridge.muse_bridge
 
-/** The Apps Script bridge source, embedded so setup can deploy it
- *  into the owner's account. Keep in sync with apps-script/Code.gs. */
+/** The Apps Script bridge source, embedded so setup can hand it to the
+ *  user to paste into their standalone script project. Keep in sync
+ *  with apps-script/Code.gs. */
 object ScriptSource {
     const val CODE_GS = """/**
  * Muse Bridge — Apps Script bridge (Step 1)
  *
- * Bound to the owner's "Muse Bridge" Google Sheet. Deployed as a web
+ * Standalone script project in the owner's account. On first claim
+ * it creates its own "Muse Bridge" Sheet and remembers its ID in
+ * script properties, so retries reuse the same Sheet. Deployed as a web
  * app that runs as the owner. External callers (e.g. Muse) hold only
  * this script's URL plus a personal token. The script:
  *   - validates the token (SHA-256 hash compared against the Tokens tab)
@@ -25,7 +28,7 @@ object ScriptSource {
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.4.0';
+var BRIDGE_VERSION = '0.5.0';
 var SHEETS = {
   INFO: 'Info',
   TOKENS: 'Tokens',
@@ -47,8 +50,32 @@ var REQUEST_TTL_MS = 5 * 60 * 1000;
 /* Setup — run once by the app (or manually) after deployment          */
 /* ------------------------------------------------------------------ */
 
+function ss_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('sheet_id');
+  if (id) {
+    try { return SpreadsheetApp.openById(id); } catch (e) { /* fall through */ }
+  }
+  var active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active) {
+    props.setProperty('sheet_id', active.getId());
+    return active;
+  }
+  return null;
+}
+
+function ensureSheet_() {
+  var ss = ss_();
+  if (!ss) {
+    ss = SpreadsheetApp.create('Muse Bridge');
+    PropertiesService.getScriptProperties()
+      .setProperty('sheet_id', ss.getId());
+  }
+  return ss;
+}
+
 function setup() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ensureSheet_();
   Object.keys(HEADERS).forEach(function (name) {
     var sh = ss.getSheetByName(name) || ss.insertSheet(name);
     if (sh.getLastRow() === 0) {
@@ -353,12 +380,12 @@ function doPost(e) {
  *  one claim writing the app's token hash, then locks forever.
  *  Re-claiming with the same hash is a no-op so retries are safe. */
 function claim_(body) {
-  setup();
   var hash = String(body.token_hash || '');
   var label = String(body.label || 'Muse');
   if (!/^[0-9a-f]{64}$/.test(hash)) {
     return json_({ ok: false, error: 'bad_hash' });
   }
+  setup(); // creates the Sheet once; retries reuse it via properties
   var rows = sheet_(SHEETS.TOKENS).getDataRange().getValues();
   for (var i = 1; i < rows.length; i++) {
     var revoked = rows[i][3] === true ||
@@ -388,7 +415,8 @@ function claim_(body) {
  *  past 200 rows, the oldest rows are deleted automatically.
  *  Usage Log is kept as history. */
 function cleanupOld_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ss_();
+  if (!ss) return;
   ['Stream', 'Requests'].forEach(function (name) {
     var sh = ss.getSheetByName(name);
     if (!sh) return;
@@ -399,7 +427,7 @@ function cleanupOld_() {
 
 /** Stream tab, created on first use (older bridges predate it). */
 function streamSheet_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ensureSheet_();
   var sh = ss.getSheetByName(SHEETS.STREAM);
   if (!sh) {
     sh = ss.insertSheet(SHEETS.STREAM);
@@ -415,6 +443,7 @@ function streamSheet_() {
 
 function authenticate_(plainToken) {
   if (!plainToken) return { ok: false, label: 'UNKNOWN', error: 'missing_token' };
+  if (!ss_()) return { ok: false, label: 'UNKNOWN', error: 'not_claimed' };
   var hash = sha256Hex_(plainToken);
   var rows = sheet_(SHEETS.TOKENS).getDataRange().getValues();
   for (var i = 1; i < rows.length; i++) {
@@ -445,11 +474,13 @@ function findRequest_(id) {
 }
 
 function log_(label, action, result) {
+  if (!ss_()) return;
   sheet_(SHEETS.LOG).appendRow([new Date().toISOString(), label, action, result]);
 }
 
 function sheet_(name) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ss_();
+  if (!ss) throw new Error('Bridge not claimed yet.');
   var sh = ss.getSheetByName(name);
   if (!sh) throw new Error('Missing sheet tab: ' + name + ' — run setup() first.');
   return sh;
@@ -490,9 +521,4 @@ function json_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 """
-
-    const val MANIFEST_JSON =
-        "{\"dependencies\":{},\"exceptionLogging\":\"STACKDRIVER\"," +
-        "\"runtimeVersion\":\"V8\",\"timeZone\":\"Asia/Dhaka\"," +
-        "\"webapp\":{\"access\":\"ANYONE_ANONYMOUS\",\"executeAs\":\"USER_DEPLOYING\"}}"
 }

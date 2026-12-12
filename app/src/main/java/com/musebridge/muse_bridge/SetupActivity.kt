@@ -15,8 +15,8 @@ import kotlin.concurrent.thread
 
 /** Guided setup (docs/NEW-DESIGN-PLAN.md).
  *
- *  Pick email -> copy template Sheet -> turn ON Apps Script API ->
- *  deploy (picture guide) ->
+ *  Pick email -> turn ON Apps Script API -> standalone script
+ *  project + paste bridge code -> deploy (picture guide) ->
  *  paste URL -> done. The app asks Google for no permission at all;
  *  every link opens under the picked email (?authuser=). State is
  *  saved per email (SetupState), so re-entering shows ticks and
@@ -87,55 +87,15 @@ class SetupActivity : Activity() {
         }
         if (email == null) return
 
-        // ---- Step 2: copy template ----
-        val c2 = Ui.card(body)
-        val copied = st.done(SetupState.STEP_COPIED) || live
-        stepHead(c2, copied, "2 · Copy the bridge Sheet")
-        if (copied) {
-            Ui.text(c2, "Done — your copy lives in your Drive. " +
-                "Setup will not copy it again.")
-        } else if (Config.TEMPLATE_SHEET_ID.isEmpty()) {
-            Ui.text(c2, "The public template is not published yet. " +
-                "Manual path: create a blank Sheet in your Drive, " +
-                "open Extensions → Apps Script, delete the sample " +
-                "code, paste the bridge code (button below), then " +
-                "continue to step 3 (Apps Script API), then deploy.", 14.5f, p.accent)
-            Ui.ghostButton(c2, "Copy bridge code") {
-                copy("Muse Bridge script", ScriptSource.CODE_GS)
-            }
-            Ui.primaryButton(c2, "Open Google Sheets") {
-                EmailPicker.open(this, "https://docs.google.com/spreadsheets/")
-            }
-            Ui.ghostButton(c2, "I made my Sheet ✓") {
-                val s2 = SetupState.load(this)
-                s2.mark(SetupState.STEP_COPIED); SetupState.save(this, s2)
-                show()
-            }
-        } else {
-            Ui.text(c2, "One tap opens the template under $email. " +
-                "Tap “Make a copy” — the Sheet and its bridge script " +
-                "become yours, in your Drive.")
-            Ui.primaryButton(c2, "Copy the template Sheet") {
-                EmailPicker.open(this,
-                    "https://docs.google.com/spreadsheets/d/" +
-                        Config.TEMPLATE_SHEET_ID + "/copy")
-            }
-            Ui.ghostButton(c2, "I made my copy ✓") {
-                val s2 = SetupState.load(this)
-                s2.mark(SetupState.STEP_COPIED); SetupState.save(this, s2)
-                show()
-            }
-        }
-
-        // ---- Step 3: turn ON Apps Script API ----
-        // Without this toggle Google refuses to create/open the bound
-        // script ("Sorry, unable to open the file at this time"), so
+        // ---- Step 2: turn ON Apps Script API ----
+        // Without this toggle Google refuses to create/open scripts
+        // ("Sorry, unable to open the file at this time"), so
         // it is a real setup step, not a footnote. The user does it
         // themselves under their picked Gmail; the app only opens the
         // right settings page and records their confirmation.
         val cApi = Ui.card(body)
         val apiOn = st.done(SetupState.STEP_SCRIPT_API) || live
-        stepHead(cApi, apiOn, "3 · Turn ON Apps Script API")
+        stepHead(cApi, apiOn, "2 · Turn ON Apps Script API")
         if (apiOn) {
             Ui.text(cApi, "Done — Google will let the bridge script " +
                 "open and deploy under $email.")
@@ -151,7 +111,7 @@ class SetupActivity : Activity() {
                 "Tap the button below — the settings page opens under $email.",
                 "Find the toggle labelled “Google Apps Script API”.",
                 "Tap the toggle so it turns ON (blue). Nothing else to save.",
-                "Come back here and tap “I turned it ON ✓”, then deploy."
+                "Come back here and tap “I turned it ON ✓”, then step 3."
             )
             apiSteps.forEachIndexed { i, t ->
                 Ui.text(cApi, "${i + 1}.  $t", 14.5f, p.text)
@@ -163,6 +123,48 @@ class SetupActivity : Activity() {
             Ui.ghostButton(cApi, "I turned it ON ✓") {
                 val s2 = SetupState.load(this)
                 s2.mark(SetupState.STEP_SCRIPT_API)
+                SetupState.save(this, s2)
+                show()
+            }
+        }
+
+        // ---- Step 3: standalone script project ----
+        // Bound scripts (Extensions -> Apps Script) fail on phones
+        // with several Google accounts, so the bridge is a standalone
+        // project: script.google.com home opens under the right
+        // account, the user pastes the code, and on claim the script
+        // creates its own Sheet once and reuses it on retries.
+        val cScript = Ui.card(body)
+        val scriptDone = st.done(SetupState.STEP_SCRIPT) || live
+        stepHead(cScript, scriptDone, "3 · Create the bridge script")
+        if (scriptDone) {
+            Ui.text(cScript, "Done — your bridge script project " +
+                "exists under $email. Setup will not make another.")
+            Ui.ghostButton(cScript, "Copy bridge code again") {
+                copy("Muse Bridge script", ScriptSource.CODE_GS)
+            }
+        } else {
+            Ui.text(cScript, "You make one small script project in " +
+                "your account and paste the bridge code into it:")
+            val scriptSteps = listOf(
+                "Tap “Copy bridge code” below.",
+                "Tap “Open Apps Script” — it opens under $email.",
+                "Tap “New project”.",
+                "Delete the sample code, paste the bridge code.",
+                "Tap the save icon (or Ctrl+S), then come back here."
+            )
+            scriptSteps.forEachIndexed { i, t ->
+                Ui.text(cScript, "${i + 1}.  $t", 14.5f, p.text)
+            }
+            Ui.primaryButton(cScript, "Copy bridge code") {
+                copy("Muse Bridge script", ScriptSource.CODE_GS)
+            }
+            Ui.primaryButton(cScript, "Open Apps Script") {
+                EmailPicker.open(this, "https://script.google.com/home")
+            }
+            Ui.ghostButton(cScript, "I pasted the code ✓") {
+                val s2 = SetupState.load(this)
+                s2.mark(SetupState.STEP_SCRIPT)
                 SetupState.save(this, s2)
                 show()
             }
@@ -218,8 +220,7 @@ class SetupActivity : Activity() {
     private fun deployGuide(card: LinearLayout) {
         val p = Ui.palette(this)
         val steps = listOf(
-            "Open your copied Sheet (Drive, under your Gmail).",
-            "Tap Extensions → Apps Script. The bridge code is already there.",
+            "Open your bridge script project (step 3, under your Gmail).",
             "Tap Deploy → New deployment.",
             "Gear icon → choose “Web app”.",
             "Execute as: Me.  Who has access: Anyone.",
@@ -231,10 +232,11 @@ class SetupActivity : Activity() {
         }
         Ui.text(card, "Why “Anyone”? Callers reach the script with your " +
             "secret token; without the token it answers nothing. The " +
-            "token is made in step 5 and lives only in your Sheet, " +
+            "token is made in step 5 and lives only in the Sheet the " +
+            "script creates for itself, " +
             "this app, and the pair you hand to Muse.", 13.5f)
-        Ui.primaryButton(card, "Open my Drive") {
-            EmailPicker.open(this, "https://drive.google.com/drive/my-drive")
+        Ui.primaryButton(card, "Open Apps Script") {
+            EmailPicker.open(this, "https://script.google.com/home")
         }
     }
 
@@ -268,7 +270,7 @@ class SetupActivity : Activity() {
                 when (result.state) {
                     BridgeClient.PingState.LIVE -> {
                         val s2 = SetupState.load(this)
-                        s2.mark(SetupState.STEP_COPIED)
+                        s2.mark(SetupState.STEP_SCRIPT)
                         s2.mark(SetupState.STEP_SCRIPT_API)
                         s2.mark(SetupState.STEP_DEPLOYED)
                         s2.mark(SetupState.STEP_PING)

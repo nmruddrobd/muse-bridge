@@ -165,3 +165,19 @@ Pending: annotated deploy screenshots, fresh-account test.
   Next design question: standalone script project (editor home
   works) that creates/owns its Sheet on claim, avoiding the bound
   Extensions path entirely — needs user decision.
+
+## Status — 2026-12-12 night (v0.12.0, standalone script)
+- User decision: standalone script path; bound script/template copy
+  dropped. New flow: pick Gmail -> turn ON Apps Script API ->
+  standalone project at script.google.com/home (authuser link) ->
+  paste bridge code (copy button in app) -> deploy -> paste URL ->
+  claim. On claim the script creates its own "Muse Bridge" Sheet
+  once (Info/Tokens/Requests/Log/Stream), stores the sheet ID in
+  script properties, and retries reuse the same Sheet — no
+  duplicates. Script version 0.5.0; unclaimed ping answers
+  not_claimed instead of erroring.
+- Template copy step and Config.TEMPLATE_SHEET_ID removed. The
+  template Sheet in musebridgeapp@gmail.com is now unnecessary; it
+  was NOT deleted — the owner can remove it if they wish (that
+  account then holds nothing). The incomplete copy in the test
+  account is likewise left for the owner to remove.

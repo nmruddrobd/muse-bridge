@@ -121,7 +121,8 @@ object BridgeClient {
                 res.optBoolean("ok") -> PingResult(PingState.LIVE,
                     "Bridge answered as “${res.optString("label", "Muse")}”.")
                 res.optString("error") == "bad_token" ||
-                    res.optString("error") == "missing_token" ->
+                    res.optString("error") == "missing_token" ||
+                    res.optString("error") == "not_claimed" ->
                     PingResult(PingState.BAD_TOKEN,
                         "The bridge answered but does not know this token yet.")
                 res.optString("error") == "token_revoked" ->
@@ -161,7 +162,7 @@ object BridgeClient {
                     PingResult(PingState.ALREADY_CLAIMED,
                         "This bridge already has a token. If it is yours, " +
                             "paste that pair instead; if not, deploy a " +
-                            "fresh copy of the template.")
+                            "fresh script project (setup step 3).")
                 else -> PingResult(PingState.WRONG_URL,
                     "Claim refused: ${res.optString("error", "unknown")}")
             }
