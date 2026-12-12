@@ -139,13 +139,15 @@ class MainActivity : Activity() {
                     Ui.dp(this@MainActivity, 4)) })
             Ui.text(card, body, 13.5f)
         }
-        option("Own server — Firebase",
+        option("Own server",
             "In your own Google account. Most private. " +
                 "Setup step 6 builds it (free).", "own")
-        option("Other server — free MQTT",
-            "Borrowed free public broker (HiveMQ / EMQX). " +
-                "No account, one click ready. Data travels " +
-                "encrypted with your token.", "other")
+        option("Other server — not safe",
+            "A free public server anyone can use. No " +
+                "account, ready in one click — but it is NOT " +
+                "safe like your own: other people share the " +
+                "same server. Your data is encrypted, yet " +
+                "Own server is the safe choice.", "other")
         dlg = android.app.AlertDialog.Builder(this)
             .setView(card).create()
         dlg.window?.setBackgroundDrawable(

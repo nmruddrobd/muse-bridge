@@ -68,7 +68,7 @@ class ServerActivity : Activity() {
 
         // ---- Own server: Firebase ----
         val own = Ui.card(ownBox)
-        Ui.text(own, "Own server — Firebase", 17f, p.text, bold = true)
+        Ui.text(own, "Own server", 17f, p.text, bold = true)
         Ui.text(own, "Your own Firebase Realtime Database, inside " +
             "your own Google account. Nobody else is in between — " +
             "the safest choice, and the one setup step 6 builds. " +
@@ -90,17 +90,16 @@ class ServerActivity : Activity() {
 
         // ---- Other server: free public MQTT broker ----
         val other = Ui.card(otherBox)
-        Ui.text(other, "Other server — free MQTT broker", 17f,
+        Ui.text(other, "Other server — not safe", 17f,
             p.text, bold = true)
-        Ui.text(other, "A borrowed free server: the public MQTT " +
-            "brokers of HiveMQ (broker.hivemq.com) and EMQX " +
-            "(broker.emqx.io). No account, no signup — ready in " +
-            "one click. Your private space is a secret topic " +
-            "name made from your token; nobody can guess it.")
-        Ui.text(other, "⚠ Honest warning: it is a public server " +
-            "other people also use, so everything must travel " +
-            "encrypted with your token. Own server (Firebase) " +
-            "is more private; Other server is easier.", 14.5f,
+        Ui.text(other, "A free public server anyone can use. " +
+            "No account, no signup — ready in one click. Your " +
+            "private space is a secret name made from your " +
+            "token; nobody can guess it.")
+        Ui.text(other, "⚠ Not safe: other people share this " +
+            "same server. Your data travels encrypted with " +
+            "your token, but it is still a borrowed public " +
+            "place — Own server is the safe choice.", 14.5f,
             p.error, bold = true)
         Ui.primaryButton(other,
             if (chosen() == "other") "✓ Other server chosen"
