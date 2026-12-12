@@ -343,12 +343,28 @@ class SetupActivity : Activity() {
             setPadding(0, Ui.dp(this@SetupActivity, 10), 0,
                 Ui.dp(this@SetupActivity, 16))
         }
+        // Back/Next in the app's own button language (Ui.ghostButton /
+        // Ui.primaryButton): same corner, type, colours. Next is the
+        // primary gradient; Back is the outlined ghost; a locked Next
+        // falls back to the surface tone so disabled reads clearly.
         val back = android.widget.Button(this).apply {
             text = "← আগেরটা (Back)"
+            isAllCaps = false
+            textSize = 14f
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium", android.graphics.Typeface.BOLD)
             isEnabled = currentStep > 0
-            alpha = if (isEnabled) 1f else 0.35f
+            if (isEnabled) {
+                setTextColor(p.accent)
+                background = Ui.rounded(this@SetupActivity,
+                    android.graphics.Color.TRANSPARENT, 14, p.accent)
+            } else {
+                setTextColor(p.textDim)
+                background = Ui.rounded(this@SetupActivity,
+                    p.surface, 14, p.surfaceStroke)
+            }
             layoutParams = LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                Ui.dp(this@SetupActivity, 54), 1f)
             setOnClickListener { currentStep--; show() }
         }
         val spacer = android.view.View(this).apply {
@@ -358,10 +374,25 @@ class SetupActivity : Activity() {
         val next = android.widget.Button(this).apply {
             text = if (currentStep == total - 1) "শেষ (Finish) ✓"
                    else "পরবর্তী (Next) →"
+            isAllCaps = false
+            textSize = 15f
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium", android.graphics.Typeface.BOLD)
             isEnabled = complete
-            alpha = if (complete) 1f else 0.35f
+            if (complete) {
+                setTextColor(p.onAccent)
+                background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(p.accentDeep, p.accent)
+                ).apply { cornerRadius = Ui.dp(this@SetupActivity, 14).toFloat() }
+                elevation = Ui.dp(this@SetupActivity, 4).toFloat()
+            } else {
+                setTextColor(p.textDim)
+                background = Ui.rounded(this@SetupActivity,
+                    p.surface, 14, p.surfaceStroke)
+            }
             layoutParams = LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                Ui.dp(this@SetupActivity, 54), 1f)
             setOnClickListener {
                 if (currentStep == total - 1) finish()
                 else { currentStep++; show() }
