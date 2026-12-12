@@ -49,6 +49,7 @@ class SetupActivity : Activity() {
     @Volatile private var lastConnectError: String? = null
     @Volatile private var lastFailedUrl: String? = null
     private var lastErrorNotified: String? = null
+    private var lastHintNotified: String? = null
     private var waitStatus: TextView? = null
     private var waitStartedAt: Long = 0L
     private var lastCheckText: String =
@@ -170,6 +171,30 @@ class SetupActivity : Activity() {
         val fbDatabaseSeen = anyFbUrl != null ||
             (screen.contains("Realtime Database") &&
                 screen.contains("Rules") && screen.contains("Data"))
+        // Deploy detours a new user cannot guess: tell them the
+        // next tap the moment the screen appears (once per screen).
+        val deployHint = when {
+            screen.contains("unable to open the file", true) ->
+                "That error is harmless — go back and tap Deploy " +
+                    "again. No duplicate is created."
+            screen.contains("hasn't verified this app", true) ||
+                screen.contains("hasn’t verified this app", true) ->
+                "Normal for your own script — tap the red-box link " +
+                    "\"Go to … project (unsafe)\" to continue."
+            screen.contains("Select what") &&
+                screen.contains("can access") ->
+                "Tick \"Select all\", then tap Continue."
+            screen.contains("Authorize access") ->
+                "Tap \"Authorize access\", pick your account, Allow."
+            else -> null
+        }
+        if (deployHint != null && deployHint != lastHintNotified) {
+            lastHintNotified = deployHint
+            lastCheckText = deployHint
+            StepNotify.show(this, "Next tap", deployHint,
+                SetupActivity::class.java, autoCancel = true)
+        } else if (deployHint == null) lastHintNotified = null
+
         val fbRulesSeen = screen.contains("Rules published") ||
             screen.contains("rules have been published", true) ||
             screen.contains("Your rules have been updated", true)
@@ -800,6 +825,7 @@ class SetupActivity : Activity() {
             "Tap Deploy. An “Authorize access” prompt is normal " +
                 "the first time — tap it, pick your account, Allow. " +
                 "It comes only once.",
+            "If “unable to open the file” appears, go back and tap Deploy again — no duplicate is created.",
             "Copy the Web app URL it shows (ends in /exec), then step 5."
         )
         steps.forEachIndexed { i, s ->
@@ -824,6 +850,17 @@ class SetupActivity : Activity() {
             "⑥ “Authorize access” is normal — it comes only " +
             "the first time. Tap it, pick your account, then " +
             "Allow. Nothing is wrong.")
+        guideImage(card, R.drawable.guide_unverified,
+            "⑥a “Google hasn't verified this app” is normal for " +
+            "your own script. Tap the red-box link “Go to … " +
+            "project (unsafe)” — not “Back to safety”.")
+        guideImage(card, R.drawable.guide_select_access,
+            "⑥b Tick “Select all” at the top, then tap " +
+            "“Continue” at the bottom.")
+        guideImage(card, R.drawable.guide_unable_open,
+            "⑥c “Sorry, unable to open the file” — nothing is " +
+            "wrong and nothing is lost. Go back and tap Deploy " +
+            "again. No duplicate is created.")
         guideImage(card, R.drawable.guide_url_copy,
             "⑦ Tap “Copy” under the Web app URL. The app catches " +
             "the link by itself and moves to the next step.")
