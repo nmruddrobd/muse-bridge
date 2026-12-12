@@ -196,3 +196,30 @@ Pending: annotated deploy screenshots, fresh-account test.
 - Remaining guide pictures to capture during that finish:
   New deployment menu, Web app/Anyone choice, Authorize/Allow,
   deployment URL copy, app URL paste.
+
+## Evaluation — "Run only, no deploy?" (2026-12-12, owner idea)
+- Current design: all traffic enters via doGet/doPost, which only exist
+  at a deployed Web app URL. Run alone creates no URL, so neither the
+  phone app nor Muse can reach the script. Deploy is what mints the URL.
+- Alternative: Run once to authorize + setup() creates the Sheet, then a
+  time-driven trigger polls the Sheet queue. But without a URL, nothing
+  outside can write requests into that Sheet: the phone app has no Google
+  permission (by design), and Muse has no access to the user's Sheet.
+  A trigger alone cannot receive anything — some inbound door is still
+  needed (deployed URL, or a shared Sheet/Firebase both sides can write).
+- Trigger limits if used as the engine: minimum interval 1 minute,
+  consumer quota ~90 min trigger runtime/day; latency would be up to
+  ~1 min per hop vs seconds for the deployed URL + Firebase fast lane.
+- Verdict: deploy step stays; it is one guided step with pictures.
+  Run-only would trade that one step for ~minute-scale latency and
+  still needs an inbound channel. Decision remains the owner's.
+
+## Status — 2026-12-12 late (v0.12.2 installed, wizard verified)
+- v0.12.2 installed via Termux (no browser download); wizard verified
+  on screen: steps 1-6 on top, 1-2 ticked green, 3 highlighted,
+  Back left / Next right, Next locked with reason until step done.
+- Deploy menu opened in the editor; owner took the phone back before
+  New deployment could be tapped. Deploy -> URL paste -> claim ->
+  ping, remaining guide pictures, no-waste reuse and fast-lane
+  verification still pending. Phone restored: timeout 30s,
+  rotation OFF, Muse app in front.
