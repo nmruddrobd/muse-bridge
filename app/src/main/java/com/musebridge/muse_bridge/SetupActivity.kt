@@ -25,6 +25,7 @@ import kotlin.concurrent.thread
 class SetupActivity : Activity() {
 
     private lateinit var body: LinearLayout
+    private var currentStep = -1 // -1 = first unfinished step
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -105,7 +106,11 @@ class SetupActivity : Activity() {
             Ui.text(c1, email, 15f, p.text, bold = true)
             Ui.ghostButton(c1, "Use a different Gmail") { EmailPicker.pick(this) }
         }
-        if (email == null) return
+        if (email == null) {
+            finishShow(listOf(c1),
+                listOf(false, false, false, false, false, false))
+            return
+        }
 
         // ---- Step 2: turn ON Apps Script API ----
         // Without this toggle Google refuses to create/open scripts
@@ -210,7 +215,8 @@ class SetupActivity : Activity() {
 
         // ---- Step 4: deploy guide ----
         val c3 = Ui.card(body)
-        stepHead(c3, live, "4 · Deploy the bridge (one manual step)")
+        val deployDone = st.done(SetupState.STEP_DEPLOYED) || live
+        stepHead(c3, deployDone, "4 · Deploy the bridge (one manual step)")
         if (live) {
             Ui.text(c3, "Done — the bridge is deployed and answering.")
         } else {
@@ -247,9 +253,122 @@ class SetupActivity : Activity() {
             }
         }
 
-        // ---- Step 5: fast lane (optional) ----
-        if (live) fastLaneCard()
+        // ---- Step 6: fast lane (optional) ----
+        val cFast: LinearLayout
+        if (live) {
+            val before = body.childCount
+            fastLaneCard()
+            cFast = body.getChildAt(before) as LinearLayout
+        } else {
+            cFast = Ui.card(body)
+            stepHead(cFast, false, "6 · Fast lane (optional, your Firebase)")
+            Ui.text(cFast, "Locked until the bridge is live (step 5). " +
+                "The bridge works without this — it only adds speed.")
+        }
+        finishShow(listOf(c1, cApi, cScript, c3, c4, cFast),
+            listOf(true, apiOn, scriptDone, deployDone, live,
+                st.fbUrl != null))
+    }
 
+    /** Wizard frame (owner's design): all step numbers on top, the
+     *  current one highlighted, finished ones ticked; only the
+     *  current step on screen; Back bottom-left, Next bottom-right;
+     *  Next stays disabled until this step is complete, with the
+     *  reason shown. Sequential: 1 -> 2 -> 3, no confusion. */
+    private fun finishShow(cards: List<LinearLayout>, done: List<Boolean>) {
+        val p = Ui.palette(this)
+        val total = 6
+        if (currentStep < 0)
+            currentStep = done.indexOfFirst { !it }.let { if (it < 0) 5 else it }
+        currentStep = currentStep.coerceIn(0, total - 1)
+        // Never jump past an unfinished step.
+        val firstOpen = done.indexOfFirst { !it }
+        if (firstOpen >= 0 && currentStep > firstOpen) currentStep = firstOpen
+
+        // Indicator row: 1 2 3 4 5 6, current highlighted.
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, Ui.dp(this@SetupActivity, 4), 0,
+                Ui.dp(this@SetupActivity, 12))
+        }
+        for (i in 0 until total) {
+            val tv = TextView(this).apply {
+                text = if (done[i] && i != currentStep) "✓" else "${i + 1}"
+                textSize = 16f
+                gravity = Gravity.CENTER
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                val size = Ui.dp(this@SetupActivity, 42)
+                layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                    setMargins(Ui.dp(this@SetupActivity, 5), 0,
+                        Ui.dp(this@SetupActivity, 5), 0)
+                }
+                background = Ui.rounded(this@SetupActivity,
+                    when {
+                        i == currentStep -> p.accent
+                        done[i] -> p.success
+                        else -> p.surface
+                    }, 21,
+                    if (i == currentStep || done[i]) null else p.surfaceStroke)
+                setTextColor(
+                    if (i == currentStep || done[i]) p.onAccent else p.textDim)
+                if (done[i] && i < currentStep) setOnClickListener {
+                    currentStep = i; show()
+                }
+            }
+            row.addView(tv)
+        }
+        body.addView(row, 1) // after intro
+
+        // Only the current step's card is visible.
+        cards.forEachIndexed { i, c ->
+            c.visibility = if (i == currentStep)
+                android.view.View.VISIBLE else android.view.View.GONE
+        }
+        if (cards.size < total) { /* email not picked yet: step 1 only */ }
+
+        val reasons = listOf(
+            "Pick your Gmail first — then Next opens.",
+            "Turn the API ON and tap “I turned it ON ✓” — then Next opens.",
+            "Paste the code and tap “I pasted the code ✓” — then Next opens.",
+            "Deploy and tap “I deployed ✓” — then Next opens.",
+            "Paste the URL and connect — then Next opens.",
+            "Optional — finish whenever you like.")
+        val complete = done[currentStep] || currentStep == 5
+        if (!complete) Ui.text(body, "🔒 " + reasons[currentStep], 14f, p.text)
+            .apply { gravity = Gravity.CENTER }
+
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, Ui.dp(this@SetupActivity, 10), 0,
+                Ui.dp(this@SetupActivity, 16))
+        }
+        val back = android.widget.Button(this).apply {
+            text = "← আগেরটা (Back)"
+            isEnabled = currentStep > 0
+            alpha = if (isEnabled) 1f else 0.35f
+            layoutParams = LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { currentStep--; show() }
+        }
+        val spacer = android.view.View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@SetupActivity, 16), 1)
+        }
+        val next = android.widget.Button(this).apply {
+            text = if (currentStep == total - 1) "শেষ (Finish) ✓"
+                   else "পরবর্তী (Next) →"
+            isEnabled = complete
+            alpha = if (complete) 1f else 0.35f
+            layoutParams = LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                if (currentStep == total - 1) finish()
+                else { currentStep++; show() }
+            }
+        }
+        nav.addView(back); nav.addView(spacer); nav.addView(next)
+        body.addView(nav)
         Ui.ghostButton(body, "Back to home") { finish() }
     }
 
@@ -280,6 +399,12 @@ class SetupActivity : Activity() {
             "this app, and the pair you hand to Muse.", 13.5f)
         Ui.primaryButton(card, "Open Apps Script") {
             EmailPicker.open(this, "https://script.google.com/home")
+        }
+        Ui.ghostButton(card, "I deployed ✓") {
+            val s2 = SetupState.load(this)
+            s2.mark(SetupState.STEP_DEPLOYED)
+            SetupState.save(this, s2)
+            show()
         }
     }
 
