@@ -46,6 +46,19 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug assembleRelease --no-daemon
 
+      # Certificate identity only (owner's request 2026-12-12):
+      # DN, alias, validity, SHA-256 — never any password/secret.
+      - name: Print signing certificate identity
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          keytool -list -v -keystore "$RUNNER_TEMP/muse-bridge.jks" \
+            -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" \
+            | grep -E "Alias name|Owner:|Issuer:|Valid from|SHA256:" || true
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify \
+            --print-certs app/build/outputs/apk/release/*.apk || true
+
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
