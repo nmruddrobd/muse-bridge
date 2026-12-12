@@ -217,6 +217,81 @@ class UiTreeService : AccessibilityService() {
     }
     override fun onInterrupt() {}
 
+    private var banner: android.view.View? = null
+
+    /** Step done while the user is in the browser: background
+     *  startActivity is blocked and a full-screen intent only
+     *  heads-up while the screen is in use (both live-verified
+     *  2026-12-13), so the user sat on the "On" page. An
+     *  accessibility overlay needs no extra permission and is
+     *  unmissable: big OK banner over the browser, one tap
+     *  returns to the wizard (the tap itself permits the
+     *  launch). Auto-dismisses so it never traps the screen. */
+    fun showReturnBanner(title: String) {
+        apiHandler.post {
+            try {
+                hideReturnBanner()
+                val wm = getSystemService(WINDOW_SERVICE)
+                    as android.view.WindowManager
+                val tv = android.widget.TextView(this).apply {
+                    text = "$title\nTap here to return to setup →"
+                    textSize = 19f
+                    setTextColor(android.graphics.Color.WHITE)
+                    gravity = android.view.Gravity.CENTER
+                    setPadding(48, 40, 48, 40)
+                    background = android.graphics.drawable
+                        .GradientDrawable(
+                            android.graphics.drawable.GradientDrawable
+                                .Orientation.LEFT_RIGHT,
+                            intArrayOf(
+                                android.graphics.Color.rgb(13, 148, 136),
+                                android.graphics.Color.rgb(45, 212, 191))
+                        ).apply { cornerRadius = 36f }
+                    setOnClickListener {
+                        hideReturnBanner()
+                        try {
+                            startActivity(android.content.Intent(
+                                this@UiTreeService,
+                                SetupActivity::class.java)
+                                .addFlags(
+                                    android.content.Intent
+                                        .FLAG_ACTIVITY_NEW_TASK or
+                                    android.content.Intent
+                                        .FLAG_ACTIVITY_SINGLE_TOP or
+                                    android.content.Intent
+                                        .FLAG_ACTIVITY_CLEAR_TOP))
+                        } catch (e: Exception) { /* notification remains */ }
+                    }
+                }
+                val lp = android.view.WindowManager.LayoutParams(
+                    android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                    android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                    android.view.WindowManager.LayoutParams
+                        .TYPE_ACCESSIBILITY_OVERLAY,
+                    android.view.WindowManager.LayoutParams
+                        .FLAG_NOT_FOCUSABLE,
+                    android.graphics.PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = android.view.Gravity.TOP
+                    y = 140
+                }
+                wm.addView(tv, lp)
+                banner = tv
+                apiHandler.postDelayed({ hideReturnBanner() }, 20000)
+            } catch (e: Exception) { /* notification remains */ }
+        }
+    }
+
+    private fun hideReturnBanner() {
+        try {
+            banner?.let {
+                (getSystemService(WINDOW_SERVICE)
+                    as android.view.WindowManager).removeView(it)
+            }
+        } catch (e: Exception) { /* already gone */ }
+        banner = null
+    }
+
     private fun bridgeOn(): Boolean =
         Store.get(this, Store.K_BRIDGE_ON) == "1"
 

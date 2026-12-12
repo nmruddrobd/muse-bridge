@@ -399,12 +399,16 @@ class SetupActivity : Activity() {
                 // a notification alone left them sitting there
                 // wondering why nothing happened (owner,
                 // 2026-12-13). Bring the wizard back ourselves.
-                if (!resumed) try {
+                if (!resumed) {
+                    UiTreeService.instance?.showReturnBanner(
+                        "OK ✓ Step done")
+                    try {
                     startActivity(Intent(this, SetupActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
                             Intent.FLAG_ACTIVITY_SINGLE_TOP or
                             Intent.FLAG_ACTIVITY_CLEAR_TOP))
-                } catch (e: Exception) { /* notification remains */ }
+                    } catch (e: Exception) { /* notification remains */ }
+                }
             }
         }
 
