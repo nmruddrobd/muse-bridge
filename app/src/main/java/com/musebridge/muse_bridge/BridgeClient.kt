@@ -1,0 +1,179 @@
+package com.musebridge.muse_bridge
+
+import android.content.Context
+import android.util.Base64
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Talks to the user's deployed Apps Script bridge.
+ *
+ *  New design: the app holds no Google permission at all. Everything
+ *  goes through the script URL + the Muse token — ping, first-run
+ *  claim, phone-side poll/answer, token list, usage log. The script
+ *  runs as the user, inside the user's own account. */
+object BridgeClient {
+
+    class BridgeException(val code: Int, val body: String) :
+        Exception("HTTP $code: ${body.take(200)}")
+
+    /* ---------------- tokens ---------------- */
+
+    fun newToken(): String {
+        val buf = ByteArray(32)
+        SecureRandom().nextBytes(buf)
+        return Base64.encodeToString(buf,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    }
+
+    fun sha256Hex(text: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    fun nowIso(): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+        fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+        return fmt.format(Date())
+    }
+
+    /* ---------------- URL shapes ---------------- */
+
+    private val SCRIPT_URL = Regex(
+        """^https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec$""")
+
+    /** Accepts the pasted deployment URL (with or without query
+     *  noise); returns the clean /exec URL or null if it is not one. */
+    fun cleanScriptUrl(raw: String): String? {
+        val s = raw.trim().substringBefore("?").trimEnd('/')
+        return if (SCRIPT_URL.matches(s)) s else null
+    }
+
+    private val FB_URL = Regex(
+        """^https://[a-z0-9-]+(-default-rtdb)?\.(firebaseio\.com|[a-z0-9-]+\.firebasedatabase\.app)$""")
+
+    fun cleanFbUrl(raw: String): String? {
+        val s = raw.trim().trimEnd('/').substringBefore("?")
+        return if (FB_URL.matches(s)) s else null
+    }
+
+    /** Rules the user pastes into their Firebase console: only the
+     *  lane named by their token hash is readable/writable. */
+    fun fbRules(tokenHash: String): String =
+        "{\n  \"rules\": {\n    \"s\": {\n      \"$tokenHash\": {\n" +
+            "        \".read\": true,\n        \".write\": true\n" +
+            "      }\n    }\n  }\n}"
+
+    /* ---------------- calls ---------------- */
+
+    fun call(scriptUrl: String, token: String, action: String,
+             extra: JSONObject = JSONObject()): JSONObject {
+        val body = JSONObject(extra.toString())
+            .put("token", token).put("action", action)
+        val conn = URL(scriptUrl).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream
+            else conn.errorStream)?.bufferedReader()?.readText() ?: ""
+        if (code !in 200..299) throw BridgeException(code, text)
+        return try { JSONObject(text) }
+        catch (e: Exception) { throw BridgeException(code, text) }
+    }
+
+    fun ping(scriptUrl: String, token: String): JSONObject =
+        call(scriptUrl, token, "ping")
+
+    /** First-run claim: writes the Muse token hash into a fresh
+     *  bridge. The script accepts exactly one claim, then locks;
+     *  claiming again with the same hash is a no-op (idempotent). */
+    fun claim(scriptUrl: String, token: String): JSONObject =
+        call(scriptUrl, "", "claim", JSONObject()
+            .put("token_hash", sha256Hex(token))
+            .put("label", "Muse"))
+
+    enum class PingState { LIVE, WAITING_APPROVAL, BAD_TOKEN,
+        ALREADY_CLAIMED, WRONG_URL, UNREACHABLE }
+
+    data class PingResult(val state: PingState, val detail: String)
+
+    /** Truthful ping classification — never a false green. */
+    fun checkBridge(scriptUrl: String, token: String): PingResult {
+        return try {
+            val res = ping(scriptUrl, token)
+            when {
+                res.optBoolean("ok") -> PingResult(PingState.LIVE,
+                    "Bridge answered as “${res.optString("label", "Muse")}”.")
+                res.optString("error") == "bad_token" ||
+                    res.optString("error") == "missing_token" ->
+                    PingResult(PingState.BAD_TOKEN,
+                        "The bridge answered but does not know this token yet.")
+                res.optString("error") == "token_revoked" ->
+                    PingResult(PingState.BAD_TOKEN,
+                        "This token was revoked in the sheet.")
+                else -> PingResult(PingState.WRONG_URL,
+                    "Unexpected answer: ${res.optString("error", "unknown")}")
+            }
+        } catch (e: BridgeException) {
+            when (e.code) {
+                401, 403 -> PingResult(PingState.WAITING_APPROVAL,
+                    "Google is blocking callers — the script approval " +
+                        "(Deploy → Authorize → Allow) is not finished.")
+                404 -> PingResult(PingState.WRONG_URL,
+                    "Nothing at this URL (404). Copy the Web app URL " +
+                        "from Deploy → Manage deployments.")
+                else -> PingResult(PingState.UNREACHABLE,
+                    "HTTP ${e.code} — check the URL and your connection.")
+            }
+        } catch (e: Exception) {
+            PingResult(PingState.UNREACHABLE,
+                e.message ?: "Network error.")
+        }
+    }
+
+    /** Claim-then-ping, the paste-URL finish line. */
+    fun claimAndCheck(scriptUrl: String, token: String): PingResult {
+        val first = checkBridge(scriptUrl, token)
+        if (first.state == PingState.LIVE) return first
+        if (first.state != PingState.BAD_TOKEN) return first
+        // Bridge is up but unclaimed (or claimed by someone else).
+        return try {
+            val res = claim(scriptUrl, token)
+            when {
+                res.optBoolean("ok") -> checkBridge(scriptUrl, token)
+                res.optString("error") == "already_claimed" ->
+                    PingResult(PingState.ALREADY_CLAIMED,
+                        "This bridge already has a token. If it is yours, " +
+                            "paste that pair instead; if not, deploy a " +
+                            "fresh copy of the template.")
+                else -> PingResult(PingState.WRONG_URL,
+                    "Claim refused: ${res.optString("error", "unknown")}")
+            }
+        } catch (e: BridgeException) {
+            if (e.code == 401 || e.code == 403)
+                PingResult(PingState.WAITING_APPROVAL,
+                    "Google is blocking callers — finish Deploy → " +
+                        "Authorize → Allow, then test again.")
+            else PingResult(PingState.UNREACHABLE, "HTTP ${e.code}.")
+        } catch (e: Exception) {
+            PingResult(PingState.UNREACHABLE, e.message ?: "Network error.")
+        }
+    }
+
+    fun pairMessage(ctx: Context): String {
+        val url = Store.get(ctx, Store.K_SCRIPT_URL) ?: ""
+        val token = Store.get(ctx, Store.K_MUSE_TOKEN) ?: ""
+        return "Connect to my phone with Muse Bridge. First read the " +
+            "guide at ${Config.CONNECT_GUIDE_URL} and follow it. " +
+            "My pair:\nURL: $url\nToken: $token"
+    }
+}

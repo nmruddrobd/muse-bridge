@@ -72,22 +72,22 @@ class MainActivity : Activity() {
         legendLine = Ui.text(hero, "", 13f).apply { gravity = Gravity.CENTER }
 
         // — Primary action (follows sign-in / setup state) —
-        primaryBtn = Ui.primaryButton(root, "Sign in with Google") {
+        primaryBtn = Ui.primaryButton(root, "Pick my Gmail") {
             when {
-                !Store.isSignedIn(this) -> {
+                !Store.hasEmail(this) -> {
                     if (android.os.Build.VERSION.SDK_INT >= 33) {
                         requestPermissions(
                             arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
                     }
-                    Auth.startSignInNative(this)
+                    EmailPicker.pick(this)
                 }
                 !Store.isSetUp(this) ->
                     startActivity(Intent(this, SetupActivity::class.java))
                 else -> showToken()
             }
         }
-        pasteBtn = Ui.ghostButton(root, "Browser didn't come back? Paste the link") {
-            askPasteLink()
+        pasteBtn = Ui.ghostButton(root, "Type my Gmail instead") {
+            EmailPicker.askManually(this)
         }
         Ui.animateIn(root)
     }
@@ -175,12 +175,12 @@ class MainActivity : Activity() {
         )
         mapView.notes = mapOf(
             BridgeMapView.Node.BRIDGE to when {
-                sheetOk == false -> "sheet missing"
+                sheetOk == false -> "not answering"
                 tokenOk == false -> "token mismatch"
                 else -> "sheet + script ok"
             },
             BridgeMapView.Node.FASTLANE to when {
-                Store.get(this, Store.K_FB_URL) == null -> "terms pending"
+                Store.get(this, Store.K_FB_URL) == null -> "optional"
                 laneOk == false -> "lane blocked"
                 laneOk == true -> "lane ok"
                 else -> "checking"
@@ -197,16 +197,10 @@ class MainActivity : Activity() {
         mapView.fastLane = Store.get(this, Store.K_FB_URL) != null
         mapView.invalidate()
         val missing = mapView.states.values.count { it == M || it == BridgeMapView.State.BROKEN }
-        // Sign-in expiry must be visible, never silent green.
-        val exp = Store.get(this, Store.K_ACCESS_EXP)?.toLongOrNull() ?: 0
-        val signInExpired = Store.isSignedIn(this) &&
-            System.currentTimeMillis() / 1000 >= exp
         legendLine.text = when {
-            !Store.isSignedIn(this) -> "Sign in and the map goes live"
-            signInExpired ->
-                "● Sign-in expired — open the menu and tap Re-authorize"
+            !Store.hasEmail(this) -> "Pick your Gmail and the map goes live"
             sheetOk == false ->
-                "● Bridge sheet missing — tap the Google bridge box"
+                "● Bridge not answering — tap the Google bridge box"
             tokenOk == false ->
                 "● Script approval pending — tap the Google bridge box"
             !BridgeService.isOn(this) && Store.isSetUp(this) ->
@@ -214,7 +208,7 @@ class MainActivity : Activity() {
             laneOk == false ->
                 "● Fast lane blocked — tap the Fast lane box"
             Store.isSetUp(this) && Store.get(this, Store.K_FB_URL) == null ->
-                "● Fast lane pending — open the menu, tap Set up fast lane"
+                "● Fast lane optional — open the menu, tap Set up fast lane"
             callerAlive != true && Store.isSetUp(this) ->
                 "● Muse is sleeping — send the pair from Connect Muse"
             sshAwake != true && Store.isSetUp(this) ->
@@ -261,25 +255,16 @@ class MainActivity : Activity() {
                     (Store.get(this, Store.K_EMAIL) ?: ""), "OK", {})
             else if (sheetOk == false || tokenOk == false)
                 Ui.dialog(this, "Bridge problem",
-                    if (sheetOk == false)
-                        "The bridge sheet is missing from Drive. " +
-                        "Run setup again to rebuild it."
-                    else "Google wants you to approve the script once " +
-                        "(Run → Review → Allow). The link opens in " +
-                        "your signed-in account.",
-                    "Approve now", {
-                        val sid = Store.get(this, Store.K_SCRIPT_ID) ?: ""
-                        startActivity(Intent(Intent.ACTION_VIEW,
-                            android.net.Uri.parse(
-                                "https://accounts.google.com/AccountChooser?Email=" +
-                                    android.net.Uri.encode(
-                                        Store.get(this, Store.K_EMAIL) ?: "") +
-                                    "&continue=" + android.net.Uri.encode(
-                                        "https://script.google.com/home/projects/$sid/edit"))))
+                    "The bridge is not answering. Open setup — it " +
+                        "shows the exact state (waiting for approval, " +
+                        "wrong URL, or unreachable) and the next step. " +
+                        "Nothing is recreated.",
+                    "Open setup", {
+                        startActivity(Intent(this, SetupActivity::class.java))
                     }, "Later", {})
-            else if (Store.isSignedIn(this))
+            else if (Store.hasEmail(this))
                 startActivity(Intent(this, SetupActivity::class.java))
-            else Auth.startSignInNative(this)
+            else EmailPicker.pick(this)
             BridgeMapView.Node.CALLER -> when {
                 mapView.states[node] == BridgeMapView.State.SLEEPING ->
                     Ui.dialog(this, "Muse is sleeping",
@@ -292,9 +277,9 @@ class MainActivity : Activity() {
                         (Store.get(this, "last_session") ?: "none yet") +
                         "\nThe pair stays in Connect Muse, always.",
                     "Show my pair", { showToken() }, "OK", {})
-                Store.isSignedIn(this) ->
+                Store.hasEmail(this) ->
                     startActivity(Intent(this, SetupActivity::class.java))
-                else -> Auth.startSignInNative(this)
+                else -> EmailPicker.pick(this)
             }
             BridgeMapView.Node.FASTLANE -> if (done)
                 Ui.dialog(this, "Fast lane ready ✓",
@@ -302,8 +287,9 @@ class MainActivity : Activity() {
             else if (laneOk == false)
                 Ui.dialog(this, "Fast lane blocked",
                     "Your Firebase lane refused the app's own test. " +
-                    "Fix re-writes the lane rules with your token.",
-                    "Fix it", { setupFastLane() }, "Later", {})
+                        "Open setup step 5 — copy the rules again, " +
+                        "Publish in the console, then test.",
+                    "Open setup", { setupFastLane() }, "Later", {})
             else setupFastLane()
             BridgeMapView.Node.NOTIF -> if (done)
                 Ui.dialog(this, "Notifications on ✓",
@@ -365,7 +351,7 @@ class MainActivity : Activity() {
         }
         Ui.text(headTexts, "Muse Bridge", 20f, p.text, bold = true)
         drawerEmail = Ui.text(headTexts,
-            Store.get(this, Store.K_EMAIL) ?: "Not signed in", 13f)
+            Store.get(this, Store.K_EMAIL) ?: "No Gmail picked", 13f)
         head.addView(headTexts)
         side.addView(head)
         fun divider() {
@@ -448,8 +434,8 @@ class MainActivity : Activity() {
             drawerLayout.closeDrawers(); updateBridge() }
         fastBtn = Ui.ghostButton(side, "Set up fast lane (your Firebase)") {
             drawerLayout.closeDrawers(); setupFastLane() }
-        reauthBtn = Ui.ghostButton(side, "Re-authorize (new permissions)") {
-            drawerLayout.closeDrawers(); Auth.startSignInNative(this) }
+        reauthBtn = Ui.ghostButton(side, "Change Gmail") {
+            drawerLayout.closeDrawers(); EmailPicker.pick(this) }
         val spacer = android.view.View(this)
         side.addView(spacer, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -457,7 +443,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
-        signOutBtn = Ui.ghostButton(signOutRow, "Sign out ⏻") {
+        signOutBtn = Ui.ghostButton(signOutRow, "Forget Gmail ⏻") {
             drawerLayout.closeDrawers(); confirmSignOut() }
         side.addView(signOutRow)
         Ui.text(side, "Muse Bridge v" + Config.APP_VERSION, 12.5f)
@@ -521,10 +507,10 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == Auth.REQ_AUTH) {
-            Auth.handleAuthResult(this, data)
-            drawerEmail?.text = Store.get(this, Store.K_EMAIL) ?: "Not signed in"
-            if (!Store.isSetUp(this) && Store.isSignedIn(this)) {
+        if (requestCode == EmailPicker.REQ_PICK_EMAIL) {
+            EmailPicker.handleResult(this, resultCode, data)
+            drawerEmail?.text = Store.get(this, Store.K_EMAIL) ?: "No Gmail picked"
+            if (!Store.isSetUp(this) && Store.hasEmail(this)) {
                 startActivity(Intent(this, SetupActivity::class.java))
             }
         }
@@ -536,61 +522,30 @@ class MainActivity : Activity() {
         if (Store.get(this, Store.K_BRIDGE_ON) == "1" && Store.isSetUp(this)) {
             BridgeService.start(this)
         }
-        // Fast lane exists locally but caller learns it from the
-        // sheet — re-sync fb_url there whenever sign-in works.
+        // Fast lane exists locally but Muse learns it from the
+        // bridge — re-sync fb_url there through the script.
         val fbLocal = Store.get(this, Store.K_FB_URL)
         if (fbLocal != null && Store.isSetUp(this)) thread {
             try {
-                val access = Auth.accessToken(this) ?: return@thread
-                val sheetId = Store.get(this, Store.K_SHEET_ID)
-                    ?: return@thread
-                val rows = GoogleApi.readRange(access, sheetId, "Info!A:B")
-                FirebaseSetup.refreshRules(access, fbLocal,
-                    GoogleApi.sha256Hex(
-                        Store.get(this, Store.K_MUSE_TOKEN) ?: ""))
-                if (rows.none { it.firstOrNull() == "fb_url" }) {
-                    GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                        listOf("fb_url", fbLocal))
-                    BridgeLog.add(this, "fb_url synced to sheet")
-                }
+                BridgeClient.call(
+                    Store.get(this, Store.K_SCRIPT_URL) ?: "",
+                    Store.get(this, Store.K_MUSE_TOKEN) ?: "",
+                    "set_info", org.json.JSONObject()
+                        .put("key", "fb_url").put("value", fbLocal))
             } catch (e: Exception) { /* retry next resume */ }
         }
-        // Sheet deleted in Drive? Warn calmly; setup recreates it.
-        if (Store.isSetUp(this)) thread {
-            try {
-            val access = Auth.accessToken(this) ?: return@thread
-            val sheetId = Store.get(this, Store.K_SHEET_ID) ?: return@thread
-            if (!GoogleApi.sheetExists(access, sheetId)) {
-                BridgeLog.add(this, "Bridge sheet missing in Drive")
-                runOnUiThread {
-                    legendLine.text =
-                        "● Bridge sheet was deleted — tap Continue setup to rebuild"
-                }
-            }
-            } catch (e: Exception) { /* expired sign-in: legend says so */ }
-        }
         val p = Ui.palette(this)
-        val signedIn = Store.isSignedIn(this)
+        val signedIn = Store.hasEmail(this)
         val setUp = Store.isSetUp(this)
         val email = Store.get(this, Store.K_EMAIL)
         primaryBtn.text = when {
-            !signedIn -> "Sign in with Google"
+            !signedIn -> "Pick my Gmail"
             !setUp -> "Continue setup"
             else -> "Show my Muse token"
         }
-        // A sign-in is pending: revive the loopback listener in case
-        // it died while the browser was in front, so reloading the
-        // browser tab can still land the redirect.
-        if (Store.get(this, Store.K_OAUTH_STATE) != null) {
-            try {
-                startForegroundService(Intent(this, BridgeService::class.java)
-                    .setAction(BridgeService.ACTION_SIGNIN_LISTEN))
-            } catch (e: Exception) { /* paste rescue remains */ }
-        }
-        // Rescue path: a sign-in was started but never landed.
         pasteBtn.visibility =
-            if (Store.get(this, Store.K_OAUTH_STATE) != null)
-                android.view.View.VISIBLE else android.view.View.GONE
+            if (!signedIn) android.view.View.VISIBLE
+            else android.view.View.GONE
         signOutBtn.visibility =
             if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
         updateBtn.visibility =
@@ -598,10 +553,11 @@ class MainActivity : Activity() {
         fastBtn.visibility =
             if (setUp) android.view.View.VISIBLE else android.view.View.GONE
         reauthBtn.visibility =
-            if (setUp) android.view.View.VISIBLE else android.view.View.GONE
+            if (signedIn) android.view.View.VISIBLE else android.view.View.GONE
         fastBtn.text = if (Store.get(this, Store.K_FB_URL) != null)
-            "Fast lane ready ✓ (tap to redo)" else
+            "Fast lane ready ✓" else
             "Set up fast lane (your Firebase)"
+        drawerEmail?.text = email ?: "No Gmail picked"
         refreshToggle(setUp)
         if (!permPopupShown) {
             permPopupShown = true
@@ -611,7 +567,7 @@ class MainActivity : Activity() {
         // (e.g. after force-stop, opening the app restores it).
         if (setUp && BridgeService.isOn(this)) BridgeService.start(this)
         if (signedIn) {
-            signOutBtn.text = "Sign out" +
+            signOutBtn.text = "Forget Gmail" +
                 (if (email != null) " ($email)" else "")
         }
 
@@ -623,7 +579,7 @@ class MainActivity : Activity() {
                 val fb = Store.get(this, Store.K_FB_URL)
                 val tok = Store.get(this, Store.K_MUSE_TOKEN)
                 if (fb != null && tok != null) {
-                    val lane = GoogleApi.sha256Hex(tok)
+                    val lane = BridgeClient.sha256Hex(tok)
                     val day = System.currentTimeMillis() / 86400000
                     val last = Store.get(this, "fb_sweep_day")?.toLongOrNull() ?: 0
                     if (day > last) {
@@ -656,7 +612,7 @@ class MainActivity : Activity() {
             val fb = Store.get(this, Store.K_FB_URL)
             val tok = Store.get(this, Store.K_MUSE_TOKEN)
             laneOk = if (fb != null && tok != null) try {
-                val lane = GoogleApi.sha256Hex(tok)
+                val lane = BridgeClient.sha256Hex(tok)
                 val u = java.net.URL("$fb/s/$lane/selftest.json")
                 val c = u.openConnection() as java.net.HttpURLConnection
                 c.requestMethod = "PUT"; c.doOutput = true
@@ -670,27 +626,18 @@ class MainActivity : Activity() {
             runOnUiThread { refreshMap() }
         }
         thread {
-            // Sheet + token truth, never silent green.
-            try {
-                val access = Auth.accessToken(this)
-                val sheetId = Store.get(this, Store.K_SHEET_ID)
-                if (access != null && sheetId != null)
-                    sheetOk = GoogleApi.sheetExists(access, sheetId)
-            } catch (e: Exception) { /* keep unknown */ }
-            runOnUiThread { refreshMap() }
-        }
-        thread {
             val url = Store.get(this, Store.K_SCRIPT_URL)
             val token = Store.get(this, Store.K_MUSE_TOKEN)
             val alive = if (url != null && token != null) try {
                 tokenOk = true
-                GoogleApi.bridgePing(url, token).optBoolean("ok")
+                BridgeClient.ping(url, token).optBoolean("ok")
             } catch (e: Exception) {
                 if ((e.message ?: "").contains("403")) tokenOk = false
                 false
             } else false
             runOnUiThread {
                 callerAlive = alive
+                if (Store.isSetUp(this)) sheetOk = alive
                 refreshMap()
                 if (alive && Store.get(this, "celebrated") == null) {
                     Store.put(this, "celebrated", "1")
@@ -751,70 +698,32 @@ class MainActivity : Activity() {
         bridgeToggleLabel.setTextColor(if (on) p.success else p.textDim)
     }
 
+    /** Fast lane is guided manual now (plan step 5): setup step 5
+     *  walks the console, saves per email, never creates twice. */
     private fun setupFastLane() {
-        BridgeLog.add(this, "Fast lane setup tapped")
-        android.widget.Toast.makeText(this, "Setting up fast lane…",
-            android.widget.Toast.LENGTH_SHORT).show()
-        fastBtn.isEnabled = false
-        fastBtn.text = "Setting up fast lane…"
-        kotlin.concurrent.thread {
-            try {
-                val access = Auth.accessToken(this)
-                    ?: throw IllegalStateException(
-                        "Sign in again first — new permissions are needed.")
-                val tokenHash = GoogleApi.sha256Hex(
-                    Store.get(this, Store.K_MUSE_TOKEN) ?: "")
-                // Guarded entry point: reuses/resumes, never duplicates.
-                val res = FirebaseSetup.ensureFastLane(this, access, tokenHash) { msg ->
-                    runOnUiThread { fastBtn.text = msg }
-                }
-                BridgeLog.add(this, "Fast lane ready: ${res.projectId}" +
-                    if (res.reused) " (reused)" else "")
-                runOnUiThread {
-                    fastBtn.isEnabled = true
-                    onResume()
-                    android.widget.Toast.makeText(this,
-                        "Fast lane ready: ${res.databaseUrl}",
-                        android.widget.Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                BridgeLog.add(this, "Fast lane setup failed: ${e.message}")
-                runOnUiThread {
-                    fastBtn.isEnabled = true
-                    fastBtn.text = "Set up fast lane (your Firebase)"
-                    Ui.dialog(this, "Fast lane failed",
-                        e.message ?: "unknown error", "OK", null)
-                }
-            }
-        }
+        startActivity(Intent(this, SetupActivity::class.java))
     }
 
+    /** Script updates are manual in the new design: copy the new
+     *  code, paste over the old in Apps Script, Deploy -> Manage
+     *  deployments -> Edit -> New version. Same URL, same token. */
     private fun updateBridge() {
-        android.widget.Toast.makeText(
-            this, "Updating bridge script…", android.widget.Toast.LENGTH_SHORT).show()
-        thread {
-            val msg = try {
-                val access = Auth.accessToken(this)
-                    ?: throw IllegalStateException("signed out")
-                val scriptId = Store.get(this, Store.K_SCRIPT_ID)
-                    ?: throw IllegalStateException("no script yet")
-                val changed = GoogleApi.updateBridgeScript(access, scriptId,
-                    Store.get(this, Store.K_SCRIPT_URL),
-                    Store.get(this, Store.K_SCRIPT_HASH))
-                if (changed) {
-                    val st = SetupState.load(this)
-                    st.scriptHash = GoogleApi.scriptSourceHash()
-                    SetupState.save(this, st)
-                    "Bridge script updated — same URL, same token"
-                } else "Bridge script already up to date — nothing created"
-            } catch (e: Exception) {
-                "Update failed: ${e.message}"
-            }
-            runOnUiThread {
-                android.widget.Toast.makeText(
-                    this, msg, android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
+        Ui.dialog(this, "Update bridge script",
+            "1. Tap Copy code below.\n" +
+                "2. Open your Sheet -> Extensions -> Apps Script.\n" +
+                "3. Select all, paste, save.\n" +
+                "4. Deploy -> Manage deployments -> Edit (pencil) -> " +
+                "Version: New version -> Deploy.\n\n" +
+                "Same URL, same token — nothing is recreated.",
+            "Copy code", {
+                val cm = getSystemService(
+                    android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData
+                    .newPlainText("Muse Bridge script", ScriptSource.CODE_GS))
+                android.widget.Toast.makeText(this, "Code copied",
+                    android.widget.Toast.LENGTH_SHORT).show()
+                EmailPicker.open(this, "https://drive.google.com/drive/my-drive")
+            }, "Cancel", null)
     }
 
     private fun showToken() {
@@ -833,47 +742,18 @@ class MainActivity : Activity() {
 
     private fun confirmSignOut() {
         val email = Store.get(this, Store.K_EMAIL)
-        Ui.dialog(this, "Sign out?",
-            "This removes " + (email ?: "your account") + " from this phone " +
-                "and revokes the app's Google permission.\n\n" +
-                "The bridge Sheet and Script stay in that Google account, " +
-                "and signing back in reuses them — nothing is recreated.",
-            "Sign out", {
-                thread {
-                    Auth.signOut(this)
-                    runOnUiThread {
-                        android.widget.Toast.makeText(
-                            this, "Signed out", android.widget.Toast.LENGTH_SHORT).show()
-                        drawerEmail?.text = "Not signed in"
-                        onResume()
-                    }
-                }
+        Ui.dialog(this, "Forget this Gmail?",
+            "This forgets " + (email ?: "the picked Gmail") + " on this " +
+                "phone only.\n\nThe bridge Sheet and Script stay in " +
+                "that Google account, and picking the same Gmail " +
+                "again reuses them — nothing is recreated.",
+            "Forget", {
+                EmailPicker.forget(this)
+                android.widget.Toast.makeText(
+                    this, "Gmail forgotten", android.widget.Toast.LENGTH_SHORT).show()
+                drawerEmail?.text = "No Gmail picked"
+                onResume()
             }, "Cancel", null)
-    }
-
-    private fun askPasteLink() {
-        val input = android.widget.EditText(this).apply {
-            hint = "http://127.0.0.1:8765/oauth2redirect?code=…"
-        }
-        Ui.dialog(this, "Paste the redirect link",
-            "In the browser, copy the whole 127.0.0.1 address " +
-                "(it contains your sign-in code) and paste it here.",
-            "Finish sign-in", {
-                val pasted = input.text.toString()
-                thread {
-                    val error = Auth.exchangePasted(this, pasted)
-                    runOnUiThread {
-                        if (error != null) {
-                            android.widget.Toast.makeText(
-                                this, error, android.widget.Toast.LENGTH_LONG).show()
-                        } else if (!Store.isSetUp(this)) {
-                            startActivity(Intent(this, SetupActivity::class.java))
-                        } else {
-                            onResume()
-                        }
-                    }
-                }
-            }, "Cancel", null, input)
     }
 
 }

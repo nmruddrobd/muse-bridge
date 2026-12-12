@@ -119,3 +119,12 @@ User journey in one line: **pick email → copy Sheet → deploy → paste URL �
 - [ ] Wrong URL / skipped approval shows truthful state + next action
 - [ ] No consent screen anywhere; no owner email visible anywhere
 - [ ] APK size checked; single signing signature kept
+
+## Implementation status — v0.11.0 (2026-12-12)
+Implemented: email picker + authuser links, guided setup (template
+copy step, deploy guide, paste URL with claim+ping truthful states,
+token rotate), guided fast lane, script phone_* actions + one-time
+claim, OAuth/auto-provisioning code and Config secret removed.
+Pending: template Sheet creation in musebridgeapp@gmail.com (ID goes
+in Config.TEMPLATE_SHEET_ID; until then the app offers the manual
+script-paste path), annotated deploy screenshots, fresh-account test.

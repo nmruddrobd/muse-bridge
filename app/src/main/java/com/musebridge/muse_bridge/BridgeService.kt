@@ -21,7 +21,7 @@ import kotlin.concurrent.thread
  * the owner's Sheet for connection requests (7s idle, faster during a
  * session). A session bridges bytes between the Sheet's Stream tab
  * (base64 chunks of SSH ciphertext, written by the token-authenticated
- * Apps Script for callers, by this app via the Sheets API for the
+ * Apps Script for callers, by this app through the script for the
  * phone) and Termux sshd at 127.0.0.1:8022.
  *
  * Why the Sheet carries data: Muse's VM network is proxy-only (no UDP,
@@ -46,7 +46,6 @@ class BridgeService : Service() {
     private val outBuffer = ByteArrayOutputStream()
     @Volatile private var socketAlive = false
     @Volatile private var lastActivityMs = 0L
-    @Volatile private var signInListening = false
     @Volatile private var fastLane: String? = null  // RTDB base for session
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -62,26 +61,6 @@ class BridgeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_SIGNIN_LISTEN) {
-            // The sign-in loopback listener lives in THIS service:
-            // a separate SignInService got "Stop FGS timeout" from
-            // Android/MIUI after ~50s (2026-12-11), so the browser
-            // redirect found no server. BridgeService stays alive.
-            if (!signInListening) {
-                signInListening = true
-                thread(name = "signin-listen", isDaemon = true) {
-                    try {
-                        Auth.runLoopbackServer(applicationContext,
-                            "http://127.0.0.1:${Config.LOOPBACK_PORT}/oauth2redirect")
-                    } finally {
-                        signInListening = false
-                    }
-                }
-            }
-            if (!running) return START_STICKY
-            refreshNotification()
-            return START_STICKY
-        }
         if (intent?.action == ACTION_STOP) {
             Store.put(this, Store.K_BRIDGE_ON, "0")
             BridgeLog.add(this, "Bridge OFF")
@@ -119,10 +98,11 @@ class BridgeService : Service() {
         closeSession()
         thread {
             try {
-                val access = Auth.accessToken(this)
-                val sheetId = Store.get(this, Store.K_SHEET_ID)
-                if (access != null && sheetId != null) {
-                    GoogleApi.writeCell(access, sheetId, "Info!B3", "offline")
+                val url = Store.get(this, Store.K_SCRIPT_URL)
+                val token = Store.get(this, Store.K_MUSE_TOKEN)
+                if (url != null && token != null) {
+                    BridgeClient.call(url, token, "phone_status",
+                        JSONObject().put("status", "offline"))
                 }
             } catch (e: Exception) { /* best effort */ }
         }
@@ -203,7 +183,7 @@ class BridgeService : Service() {
             "doctor" -> {
                 val sb = StringBuilder()
                 sb.append("bridge_on=").append(isOn(this)).append("\n")
-                sb.append("signed_in=").append(Store.isSignedIn(this)).append("\n")
+                sb.append("email_picked=").append(Store.hasEmail(this)).append("\n")
                 sb.append("set_up=").append(Store.isSetUp(this)).append("\n")
                 sb.append("ui_control=").append(svc != null).append("\n")
                 sb.append("shizuku=").append(PowerMode.shizukuState(this)).append("\n")
@@ -319,15 +299,15 @@ class BridgeService : Service() {
         var lastInfoWrite = 0L
         while (running) {
             try {
-                val access = Auth.accessToken(this)
-                val sheetId = Store.get(this, Store.K_SHEET_ID)
-                if (access == null || sheetId == null) {
-                    setState("Signed out — open the app")
+                val scriptUrl = Store.get(this, Store.K_SCRIPT_URL)
+                val token = Store.get(this, Store.K_MUSE_TOKEN)
+                if (scriptUrl == null || token == null) {
+                    setState("Setup not finished — open the app")
                     Thread.sleep(15000)
                     continue
                 }
                 if (System.currentTimeMillis() - lastInfoWrite > 60000) {
-                    writeInfo(access, sheetId)
+                    writeInfo(scriptUrl, token)
                     lastInfoWrite = System.currentTimeMillis()
                 }
                 if (sessionId == null) {
@@ -337,7 +317,7 @@ class BridgeService : Service() {
                     if (fb != null && pollFirebaseRequest(fb)) {
                         // session opened
                     } else {
-                        pollRequests(access, sheetId)
+                        pollRequests(scriptUrl, token)
                         Thread.sleep(if (fb != null) 1000 else 7000)
                     }
                 } else {
@@ -355,8 +335,8 @@ class BridgeService : Service() {
                         }
                         Thread.sleep(250)
                     } else {
-                        pollStream(access, sheetId)
-                        flushOut(access, sheetId)
+                        pollStream(scriptUrl, token)
+                        flushOut(scriptUrl, token)
                         if (!socketAlive) {
                             setState("Session ended")
                             closeSession()
@@ -373,23 +353,10 @@ class BridgeService : Service() {
         }
     }
 
-    private fun writeInfo(access: String, sheetId: String) {
-        // Info rows: 1 header, 2 version, 3 status, 4 last_seen, 5 device
+    private fun writeInfo(scriptUrl: String, token: String) {
         try {
-            val rows = GoogleApi.readRange(access, sheetId, "Info!A1:B20")
-            fun rowOf(key: String): Int {
-                for (i in rows.indices) if (rows[i].getOrNull(0) == key) return i + 1
-                return -1
-            }
-            var r = rowOf("status")
-            if (r < 0) {
-                GoogleApi.appendRow(access, sheetId, "Info!A:B", listOf("status", "online"))
-            } else GoogleApi.writeCell(access, sheetId, "Info!B$r", "online")
-            r = rowOf("last_seen")
-            if (r < 0) {
-                GoogleApi.appendRow(access, sheetId, "Info!A:B",
-                    listOf("last_seen", GoogleApi.nowIso()))
-            } else GoogleApi.writeCell(access, sheetId, "Info!B$r", GoogleApi.nowIso())
+            BridgeClient.call(scriptUrl, token, "phone_status",
+                JSONObject().put("status", "online"))
         } catch (e: Exception) { /* status is best effort */ }
     }
 
@@ -398,7 +365,7 @@ class BridgeService : Service() {
     private fun pollFirebaseRequest(fb: String): Boolean {
         return try {
             val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return false
-            val lane = GoogleApi.sha256Hex(token)
+            val lane = BridgeClient.sha256Hex(token)
             val u = java.net.URL("$fb/s/$lane/request.json")
             val c = u.openConnection() as java.net.HttpURLConnection
             c.connectTimeout = 4000; c.readTimeout = 4000
@@ -429,35 +396,39 @@ class BridgeService : Service() {
         } catch (e: Exception) { false }
     }
 
-    private fun pollRequests(access: String, sheetId: String) {
-        val rows = GoogleApi.readRange(access, sheetId, "Requests!A2:G100")
-        for ((idx, row) in rows.withIndex()) {
-            if (row.size < 6) continue
-            val status = row[4]
-            if (status != "pending") continue
-            val payload = try { JSONObject(row[5]) } catch (e: Exception) { JSONObject() }
+    private fun pollRequests(scriptUrl: String, token: String) {
+        val res = BridgeClient.call(scriptUrl, token, "phone_poll")
+        val pending = res.optJSONArray("pending") ?: return
+        for (i in 0 until pending.length()) {
+            val row = pending.getJSONObject(i)
+            val payload = try { JSONObject(row.optString("payload")) }
+                catch (e: Exception) { JSONObject() }
             val session = payload.optString("session")
             if (session.isEmpty()) continue
-            // Answer: connect to sshd, then mark answered.
+            val requestId = row.optString("id")
             if (openSshSocket()) {
                 sessionId = session
                 fastLane = if (payload.optString("transport") == "fast") {
                     val fb = Store.get(this, Store.K_FB_URL)
-                    val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-                    if (fb != null) "$fb/s/${GoogleApi.sha256Hex(token)}/$session"
+                    if (fb != null) "$fb/s/${BridgeClient.sha256Hex(token)}/$session"
                     else null
                 } else null
                 lastActivityMs = System.currentTimeMillis()
-                sessionLabel = row.getOrNull(2) ?: "caller"
+                sessionLabel = row.optString("label", "caller")
                 lastCallerSeq = 0
                 phoneSeq = 0
-                GoogleApi.writeCell(access, sheetId, "Requests!E${idx + 2}", "answered")
-                GoogleApi.writeCell(access, sheetId, "Requests!G${idx + 2}",
-                    JSONObject().put("transport", if (fastLane != null) "fast" else "sheet-stream").toString())
+                BridgeClient.call(scriptUrl, token, "phone_answer",
+                    JSONObject().put("request_id", requestId)
+                        .put("status", "answered")
+                        .put("answer", JSONObject().put("transport",
+                            if (fastLane != null) "fast" else "sheet-stream")
+                            .toString()))
                 setState("Connected: $sessionLabel")
                 BridgeLog.add(this, "Session started: $sessionLabel")
             } else {
-                GoogleApi.writeCell(access, sheetId, "Requests!E${idx + 2}", "ssh_asleep")
+                BridgeClient.call(scriptUrl, token, "phone_answer",
+                    JSONObject().put("request_id", requestId)
+                        .put("status", "ssh_asleep").put("answer", ""))
                 setState("SSH asleep — open Termux")
             }
             return
@@ -492,31 +463,30 @@ class BridgeService : Service() {
         }
     }
 
-    private fun pollStream(access: String, sheetId: String) {
+    private fun pollStream(scriptUrl: String, token: String) {
         val session = sessionId ?: return
-        val rows = GoogleApi.readRange(access, sheetId, "Stream!A2:E1200")
-        val fresh = rows.filter {
-            it.size >= 4 && it[0] == session && it[2] == "caller" &&
-                (it[1].toIntOrNull() ?: 0) > lastCallerSeq
-        }.sortedBy { it[1].toIntOrNull() ?: 0 }
-        for (row in fresh) {
-            val seq = row[1].toIntOrNull() ?: continue
-            if (seq <= lastCallerSeq) continue
-            lastActivityMs = System.currentTimeMillis()
-            val bytes = Base64.decode(row[3], Base64.DEFAULT)
-            socket?.getOutputStream()?.apply { write(bytes); flush() }
-            lastCallerSeq = seq
+        val res = BridgeClient.call(scriptUrl, token, "phone_chunks",
+            JSONObject().put("session", session)
+                .put("after", lastCallerSeq))
+        val chunks = res.optJSONArray("chunks")
+        if (chunks != null) {
+            for (i in 0 until chunks.length()) {
+                val row = chunks.getJSONObject(i)
+                val seq = row.optInt("seq")
+                if (seq <= lastCallerSeq) continue
+                lastActivityMs = System.currentTimeMillis()
+                val bytes = Base64.decode(row.optString("data"), Base64.DEFAULT)
+                socket?.getOutputStream()?.apply { write(bytes); flush() }
+                lastCallerSeq = seq
+            }
         }
-        // Session closed by caller?
-        val reqs = GoogleApi.readRange(access, sheetId, "Requests!A2:G100")
-        val mine = reqs.firstOrNull { it.size >= 6 && it[5].contains(session) }
-        if (mine != null && mine[4] == "closed") {
+        if (res.optString("request_status") == "closed") {
             setState("Session ended")
             closeSession()
         }
     }
 
-    private fun flushOut(access: String, sheetId: String) {
+    private fun flushOut(scriptUrl: String, token: String) {
         val session = sessionId ?: return
         val bytes: ByteArray
         synchronized(outBuffer) {
@@ -528,10 +498,11 @@ class BridgeService : Service() {
         while (off < bytes.size) {
             val end = minOf(off + 12000, bytes.size)
             phoneSeq++
-            GoogleApi.appendRow(access, sheetId, "Stream!A:E", listOf(
-                session, phoneSeq.toString(), "phone",
-                Base64.encodeToString(bytes.copyOfRange(off, end), Base64.NO_WRAP),
-                GoogleApi.nowIso()))
+            BridgeClient.call(scriptUrl, token, "phone_send",
+                JSONObject().put("session", session)
+                    .put("seq", phoneSeq)
+                    .put("data", Base64.encodeToString(
+                        bytes.copyOfRange(off, end), Base64.NO_WRAP)))
             off = end
         }
     }
@@ -663,7 +634,6 @@ class BridgeService : Service() {
         const val CHANNEL = "bridge"
         const val NOTIF_ID = 42
         const val ACTION_STOP = "com.musebridge.STOP"
-        const val ACTION_SIGNIN_LISTEN = "com.musebridge.SIGNIN_LISTEN"
 
         fun start(ctx: Context) {
             ctx.startForegroundService(Intent(ctx, BridgeService::class.java))

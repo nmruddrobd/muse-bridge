@@ -41,6 +41,15 @@ class WizardActivity : Activity() {
         }
         section = newSection()
 
+        row("Gmail (identity only)",
+            "Links open under this account. No password, no Google " +
+                "permission. Tap to change; each Gmail keeps its own " +
+                "bridge, nothing is recreated.",
+            { Store.hasEmail(this) },
+            { Store.get(this, Store.K_EMAIL) ?: "No Gmail picked" }) {
+            EmailPicker.pick(this)
+        }
+
         row("1 · Notifications",
             "The bridge's face and remote control: ON/OFF and live state.",
             { notificationsOn() }) {
@@ -203,6 +212,15 @@ class WizardActivity : Activity() {
         super.onResume()
         showSection(0)
         refreshStates()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int,
+                                  data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == EmailPicker.REQ_PICK_EMAIL) {
+            EmailPicker.handleResult(this, resultCode, data)
+            recreate()
+        }
     }
 
     private fun newSection(): LinearLayout {

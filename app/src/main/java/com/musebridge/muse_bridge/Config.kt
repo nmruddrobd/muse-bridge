@@ -1,29 +1,21 @@
 package com.musebridge.muse_bridge
 
-/** Step 3 configuration. Project: owner's Google Cloud project
- *  "Muse Bridge" (muse-bridge-517310).
- *
- *  Sign-in uses a *Desktop app* OAuth client with a loopback redirect
- *  (http://127.0.0.1:8765/...): Google blocks custom-scheme redirects
- *  for Android clients (Error 400 invalid_request, seen 2026-12-10),
- *  and the loopback flow needs no libraries, keeping the APK tiny.
- *  Per Google's own docs, an installed app's client secret is not
- *  treated as confidential — PKCE is what protects the code exchange. */
+/** App-wide constants. New design (docs/NEW-DESIGN-PLAN.md): no OAuth
+ *  client, no secret, no owner account anywhere in the app. Each user
+ *  builds the bridge inside their own Google account. */
 object Config {
-    const val CLIENT_ID =
-        "291511281788-tsq85crsudgfksh84benon87gcmd9psh.apps.googleusercontent.com"
-    const val CLIENT_SECRET = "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"
-    const val LOOPBACK_PORT = 8765
-    const val DONE_URI = "com.musebridge.muse_bridge://done"
-    val SCOPES = listOf(
-        "openid",
-        "email",
-        "https://www.googleapis.com/auth/drive.file",
-        "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/script.projects",
-        "https://www.googleapis.com/auth/script.deployments",
-        "https://www.googleapis.com/auth/cloud-platform",
-        "https://www.googleapis.com/auth/firebase"
-    )
-    const val APP_VERSION = "0.10.31"
+
+    const val APP_VERSION = "0.11.0"
+
+    /** Public template Sheet (tabs + bound Apps Script). Lives in
+     *  musebridgeapp@gmail.com, which holds ONLY this template.
+     *  TODO(owner): create the template there, share it as
+     *  "anyone with the link can view", and paste its ID here.
+     *  Empty = not created yet; the app says so honestly and offers
+     *  the manual script-paste path instead of a broken link. */
+    const val TEMPLATE_SHEET_ID = ""
+
+    /** Public guide Muse reads when handed the pair. */
+    const val CONNECT_GUIDE_URL =
+        "https://gist.github.com/nmruddrobd/475e1c95d347bf0c5c25f55670e39aaf"
 }

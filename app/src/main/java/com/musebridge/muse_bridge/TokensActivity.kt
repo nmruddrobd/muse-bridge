@@ -54,13 +54,20 @@ class TokensActivity : Activity() {
             return
         }
         val loading = Ui.card(body)
-        Ui.text(loading, "Loading tokens from your sheet…", 14.5f)
+        Ui.text(loading, "Loading tokens from your bridge…", 14.5f)
         thread {
             try {
-                val access = Auth.accessToken(this)
-                    ?: throw IllegalStateException("Sign-in expired — sign in again from Home.")
-                val sheetId = Store.get(this, Store.K_SHEET_ID)!!
-                val rows = GoogleApi.readRange(access, sheetId, "Tokens!A2:D200")
+                val url = Store.get(this, Store.K_SCRIPT_URL)!!
+                val token = Store.get(this, Store.K_MUSE_TOKEN)!!
+                val res = BridgeClient.call(url, token, "tokens_list")
+                val arr = res.optJSONArray("tokens")
+                val rows = mutableListOf<List<String>>()
+                if (arr != null) for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    rows.add(listOf(o.optString("label"), "",
+                        o.optString("created"),
+                        if (o.optBoolean("revoked")) "TRUE" else "FALSE"))
+                }
                 runOnUiThread { showRows(rows) }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -79,7 +86,7 @@ class TokensActivity : Activity() {
         val p = Ui.palette(this)
         if (rows.isEmpty()) {
             val card = Ui.card(body)
-            Ui.text(card, "No tokens in the sheet.", 15f, p.text, bold = true)
+            Ui.text(card, "No tokens in the bridge.", 15f, p.text, bold = true)
         }
         rows.forEachIndexed { i, row ->
             val label = row.getOrElse(0) { "" }
@@ -97,7 +104,7 @@ class TokensActivity : Activity() {
             Ui.text(card, "Created $created", 13f)
             if (!revoked) {
                 Ui.ghostButton(card, "Revoke this token") {
-                    confirmRevoke(label, i + 2) // sheet row (header is row 1)
+                    confirmRevoke(label, i + 2)
                 }
             }
         }
@@ -114,9 +121,10 @@ class TokensActivity : Activity() {
                 "Other tokens keep working.", "Revoke", {
                 thread {
                     try {
-                        val access = Auth.accessToken(this) ?: return@thread
-                        val sheetId = Store.get(this, Store.K_SHEET_ID) ?: return@thread
-                        GoogleApi.writeCell(access, sheetId, "Tokens!D$sheetRow", "TRUE")
+                        val url = Store.get(this, Store.K_SCRIPT_URL) ?: return@thread
+                        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return@thread
+                        BridgeClient.call(url, token, "token_revoke",
+                            org.json.JSONObject().put("label", label))
                         runOnUiThread { load() }
                     } catch (e: Exception) {
                         runOnUiThread {
@@ -174,12 +182,14 @@ class TokensActivity : Activity() {
     private fun createToken(label: String) {
         thread {
             try {
-                val access = Auth.accessToken(this)
-                    ?: throw IllegalStateException("Sign-in expired — sign in again from Home.")
-                val sheetId = Store.get(this, Store.K_SHEET_ID)!!
-                val token = GoogleApi.newToken()
-                GoogleApi.appendRow(access, sheetId, "Tokens!A:D", listOf(
-                    label, GoogleApi.sha256Hex(token), GoogleApi.nowIso(), "FALSE"))
+                val url = Store.get(this, Store.K_SCRIPT_URL)!!
+                val mine = Store.get(this, Store.K_MUSE_TOKEN)!!
+                val token = BridgeClient.newToken()
+                val res = BridgeClient.call(url, mine, "token_add",
+                    org.json.JSONObject().put("label", label)
+                        .put("token_hash", BridgeClient.sha256Hex(token)))
+                if (!res.optBoolean("ok")) throw IllegalStateException(
+                    res.optString("error", "token_add refused"))
                 runOnUiThread {
                     Ui.dialog(this, "Token for “$label”",
                         "Copy it now — it is shown only once:\n\n$token",

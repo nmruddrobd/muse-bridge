@@ -11,8 +11,8 @@ android {
         applicationId = "com.musebridge.muse_bridge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 88
-        versionName = "0.10.31"
+        versionCode = 89
+        versionName = "0.11.0"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -61,10 +61,6 @@ dependencies {
     // Google Play services AuthorizationClient: native account picker
     // + consent inside the app. No browser, no loopback server page
     // on the user's screen (owner's demand, 2026-12-11).
-    implementation("com.google.android.gms:play-services-auth:22.0.0")
-    implementation("androidx.credentials:credentials:1.5.0")
-    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
-    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("androidx.drawerlayout:drawerlayout:1.2.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")

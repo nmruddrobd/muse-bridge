@@ -5,432 +5,256 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.concurrent.thread
 
-/** Step 3 setup wizard: creates the Sheet, the Apps Script bridge and
- *  the first ("Muse") token inside the owner's own Google account,
- *  then proves the bridge answers with a real ping. */
+/** Guided setup (docs/NEW-DESIGN-PLAN.md).
+ *
+ *  Pick email -> copy template Sheet -> deploy (picture guide) ->
+ *  paste URL -> done. The app asks Google for no permission at all;
+ *  every link opens under the picked email (?authuser=). State is
+ *  saved per email (SetupState), so re-entering shows ticks and
+ *  never creates anything twice. */
 class SetupActivity : Activity() {
 
     private lateinit var body: LinearLayout
-
-    // (label, how) — how = AUTO (app does it) or MANUAL (user tap)
-    private val stepLabels = listOf(
-        "Create the Muse Bridge sheet in your Drive" to "AUTO",
-        "Write tabs, headers and the Muse token hash" to "AUTO",
-        "Create the Apps Script bridge project" to "AUTO",
-        "Upload the bridge code" to "AUTO",
-        "Deploy it as a web app" to "AUTO",
-        "Ping the bridge with the Muse token" to "AUTO",
-        "Approve the script once in the browser" to "MANUAL · 1 tap",
-        "Set up the fast lane (your own Firebase)" to "AUTO"
-    )
-    private val stepViews = mutableListOf<TextView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = Ui.screen(this, "Setup", "Your bridge, in your account")
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(body)
-        if (Store.isSetUp(this)) showDone() else showIntro()
+        show()
         Ui.animateIn(root)
     }
 
-    private fun clearBody() {
+    override fun onResume() {
+        super.onResume()
+        show()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == EmailPicker.REQ_PICK_EMAIL) {
+            EmailPicker.handleResult(this, resultCode, data)
+            show()
+        }
+    }
+
+    private fun copy(label: String, value: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun stepHead(card: LinearLayout, done: Boolean, title: String) {
+        val p = Ui.palette(this)
+        Ui.text(card, (if (done) "●  " else "○  ") + title, 17f,
+            if (done) p.success else p.text, bold = true)
+    }
+
+    private fun show() {
         body.removeAllViews()
-        stepViews.clear()
-    }
-
-    private fun showIntro() {
-        clearBody()
         val p = Ui.palette(this)
-        val card = Ui.card(body)
-        Ui.label(card, "One-time setup")
-        val email = Store.get(this, Store.K_EMAIL)
-        Ui.text(card, "Signed in" + (if (email != null) " as $email" else "") + ".", 15f, p.text, bold = true)
-        Ui.text(card, "Setup creates, inside your own Google account: a Sheet " +
-            "(the bridge's notice board), an Apps Script web app (the bridge " +
-            "itself), and a token labelled “Muse” to hand to your assistant. " +
-            "Nothing is created on anyone else's server. If a previous " +
-            "setup already exists in this account, it is found and " +
-            "reused — setup never creates duplicates.")
-        Ui.primaryButton(body, "Start setup") { runSetup() }
-    }
+        val email = EmailPicker.current(this)
+        val st = SetupState.load(this)
+        val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
 
-    private fun showSteps() {
-        clearBody()
-        val card = Ui.card(body)
-        Ui.label(card, "Setting up — 7 auto · 1 manual")
-        for ((label, how) in stepLabels) {
-            stepViews.add(Ui.text(card, "○  $label  [$how]", 15f))
+        val intro = Ui.card(body)
+        Ui.text(intro, "Build your bridge in your own Google account. " +
+            "The app asks for no Google permission — you do 3 small " +
+            "steps in the browser, the app does the rest. Nothing is " +
+            "created on anyone else's server, and re-running setup " +
+            "never creates duplicates.", 14.5f)
+
+        // ---- Step 1: pick email ----
+        val c1 = Ui.card(body)
+        stepHead(c1, email != null, "1 · Pick your Gmail")
+        if (email == null) {
+            Ui.text(c1, "Only the address is remembered, so links open " +
+                "under the right account. No password, no permission.")
+            Ui.primaryButton(c1, "Pick my Gmail") { EmailPicker.pick(this) }
+            Ui.ghostButton(c1, "Type it instead") { EmailPicker.askManually(this) }
+        } else {
+            Ui.text(c1, email, 15f, p.text, bold = true)
+            Ui.ghostButton(c1, "Use a different Gmail") { EmailPicker.pick(this) }
         }
-    }
+        if (email == null) return
 
-    private fun setStep(index: Int, mark: String, color: Int) {
-        runOnUiThread {
-            if (index in stepViews.indices) {
-                val (label, how) = stepLabels[index]
-                stepViews[index].text = "$mark  $label  [$how]"
-                stepViews[index].setTextColor(color)
+        // ---- Step 2: copy template ----
+        val c2 = Ui.card(body)
+        val copied = st.done(SetupState.STEP_COPIED) || live
+        stepHead(c2, copied, "2 · Copy the bridge Sheet")
+        if (copied) {
+            Ui.text(c2, "Done — your copy lives in your Drive. " +
+                "Setup will not copy it again.")
+        } else if (Config.TEMPLATE_SHEET_ID.isEmpty()) {
+            Ui.text(c2, "The public template is not published yet. " +
+                "Manual path: create a blank Sheet in your Drive, " +
+                "open Extensions → Apps Script, delete the sample " +
+                "code, paste the bridge code (button below), then " +
+                "continue to step 3.", 14.5f, p.accent)
+            Ui.ghostButton(c2, "Copy bridge code") {
+                copy("Muse Bridge script", ScriptSource.CODE_GS)
+            }
+            Ui.primaryButton(c2, "Open Google Sheets") {
+                EmailPicker.open(this, "https://docs.google.com/spreadsheets/")
+            }
+            Ui.ghostButton(c2, "I made my Sheet ✓") {
+                val s2 = SetupState.load(this)
+                s2.mark(SetupState.STEP_COPIED); SetupState.save(this, s2)
+                show()
+            }
+        } else {
+            Ui.text(c2, "One tap opens the template under $email. " +
+                "Tap “Make a copy” — the Sheet and its bridge script " +
+                "become yours, in your Drive.")
+            Ui.primaryButton(c2, "Copy the template Sheet") {
+                EmailPicker.open(this,
+                    "https://docs.google.com/spreadsheets/d/" +
+                        Config.TEMPLATE_SHEET_ID + "/copy")
+            }
+            Ui.ghostButton(c2, "I made my copy ✓") {
+                val s2 = SetupState.load(this)
+                s2.mark(SetupState.STEP_COPIED); SetupState.save(this, s2)
+                show()
             }
         }
-    }
 
-    /** Resume-capable setup (docs/NO-WASTE-FIX-PLAN.md): every ID is
-     *  saved the moment it exists, existing resources are searched
-     *  for and reused, and a retry continues from the first
-     *  unfinished step. Tapping setup any number of times creates
-     *  nothing twice. */
-    private fun runSetup() {
-        val p = Ui.palette(this)
-        showSteps()
-        thread {
-            var step = 0
-            try {
-                val access = Auth.accessToken(this)
-                    ?: throw IllegalStateException("Sign-in expired — go back and sign in again.")
-                val st = SetupState.load(this)
+        // ---- Step 3: deploy guide ----
+        val c3 = Ui.card(body)
+        stepHead(c3, live, "3 · Deploy the bridge (one manual step)")
+        if (live) {
+            Ui.text(c3, "Done — the bridge is deployed and answering.")
+        } else {
+            deployGuide(c3)
+        }
 
-                // 1) Sheet: saved -> Drive search -> create.
-                setStep(step, "◐", p.accent)
-                var sheetId = st.sheetId
-                if (sheetId != null && !GoogleApi.sheetExists(access, sheetId)) {
-                    BridgeLog.add(this, "Saved sheet is gone; searching Drive before creating")
-                    sheetId = null
-                    st.sheetId = null; st.scriptId = null; st.scriptUrl = null
-                    st.unmark(SetupState.STEP_SHEET, SetupState.STEP_SEEDED,
-                        SetupState.STEP_SCRIPT, SetupState.STEP_UPLOADED,
-                        SetupState.STEP_DEPLOYED, SetupState.STEP_PING)
-                    SetupState.save(this, st)
-                }
-                if (sheetId == null) {
-                    sheetId = GoogleApi.findBridgeSheet(access)
-                    if (sheetId != null) {
-                        BridgeLog.add(this, "Found existing Muse Bridge sheet — reusing it")
-                        GoogleApi.ensureSheetTabs(access, sheetId)
-                    } else {
-                        sheetId = GoogleApi.createSheet(access)
-                    }
-                    st.sheetId = sheetId
-                    st.mark(SetupState.STEP_SHEET)
-                    SetupState.save(this, st) // record immediately
-                }
-                setStep(step++, "●", p.success)
-
-                // 2) Token + seed (skip when already seeded).
-                setStep(step, "◐", p.accent)
-                var museToken = st.museToken
-                if (museToken == null) {
-                    museToken = GoogleApi.newToken()
-                    st.museToken = museToken
-                    SetupState.save(this, st) // before seeding, not after
-                    st.unmark(SetupState.STEP_SEEDED)
-                }
-                if (!st.done(SetupState.STEP_SEEDED)) {
-                    GoogleApi.ensureSheetTabs(access, sheetId)
-                    GoogleApi.seedSheet(access, sheetId, GoogleApi.sha256Hex(museToken))
-                    st.mark(SetupState.STEP_SEEDED)
-                    SetupState.save(this, st)
-                }
-                setStep(step++, "●", p.success)
-
-                // 3) Script: saved -> bound-script search -> create.
-                setStep(step, "◐", p.accent)
-                var scriptId = st.scriptId
-                if (scriptId != null && !GoogleApi.scriptExists(access, scriptId)) {
-                    BridgeLog.add(this, "Saved script is gone; searching before creating")
-                    scriptId = null
-                    st.scriptId = null; st.scriptUrl = null; st.scriptHash = null
-                    st.unmark(SetupState.STEP_SCRIPT, SetupState.STEP_UPLOADED,
-                        SetupState.STEP_DEPLOYED, SetupState.STEP_PING)
-                    SetupState.save(this, st)
-                }
-                if (scriptId == null) {
-                    scriptId = GoogleApi.findBoundScript(access, sheetId)
-                        ?: GoogleApi.createScriptProject(access, sheetId)
-                    st.scriptId = scriptId
-                    st.mark(SetupState.STEP_SCRIPT)
-                    SetupState.save(this, st) // record immediately
-                }
-                setStep(step++, "●", p.success)
-
-                // 4) Upload only when the code actually changed.
-                setStep(step, "◐", p.accent)
-                if (st.scriptHash != GoogleApi.scriptSourceHash()) {
-                    GoogleApi.uploadScript(access, scriptId)
-                    st.scriptHash = GoogleApi.scriptSourceHash()
-                    st.mark(SetupState.STEP_UPLOADED)
-                    SetupState.save(this, st)
-                }
-                setStep(step++, "●", p.success)
-
-                // 5) Deploy: reuses the live deployment when present.
-                setStep(step, "◐", p.accent)
-                var scriptUrl = st.scriptUrl
-                if (scriptUrl == null) {
-                    scriptUrl = GoogleApi.deployScript(access, scriptId)
-                    st.scriptUrl = scriptUrl
-                    st.mark(SetupState.STEP_DEPLOYED)
-                    SetupState.save(this, st) // record immediately
-                }
-                setStep(step++, "●", p.success)
-
-                // 6) Ping the same bridge (never a new one).
-                setStep(step, "◐", p.accent)
-                val pingError = pingWithRetries(scriptUrl, museToken)
-                if (pingError != null) {
-                    setStep(step, "✕", p.error)
-                    runOnUiThread { showPingHelp(pingError) }
-                    return@thread
-                }
-                st.mark(SetupState.STEP_PING)
-                SetupState.save(this, st)
-                setStep(step++, "●", p.success)
-                setStep(step++, "●", p.success) // manual approve: ping answered
-
-                // 7) Fast lane through the one guarded entry point.
-                setStep(step, "◐", p.accent)
-                if (runFastLane(access, museToken)) setStep(step, "●", p.success)
-                else setStep(step, "○", p.accent)
-                runOnUiThread { showDone() }
-            } catch (e: Exception) {
-                setStep(step, "✕", p.error)
-                val msg = e.message ?: "Setup failed."
-                val needsToggle = msg.contains("Apps Script API", ignoreCase = true) ||
-                    msg.contains("script.googleapis.com", ignoreCase = true) && msg.contains("403")
-                runOnUiThread { showError(msg, needsToggle) }
+        // ---- Step 4: paste URL ----
+        val c4 = Ui.card(body)
+        stepHead(c4, live, "4 · Paste the Web app URL")
+        if (live) {
+            pairCard(c4)
+        } else {
+            Ui.text(c4, "After Deploy, Google shows a Web app URL " +
+                "ending in /exec. Copy it, come back, paste it here — " +
+                "the app claims the bridge, makes your Muse token " +
+                "and proves it answers.")
+            val input = EditText(this).apply {
+                hint = "https://script.google.com/macros/s/…/exec"
+                textSize = 13f
+            }
+            c4.addView(input)
+            Ui.ghostButton(c4, "Paste from clipboard") {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE)
+                    as ClipboardManager
+                val text = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
+                if (text.isEmpty()) Toast.makeText(this,
+                    "Clipboard is empty — copy the URL in the browser first.",
+                    Toast.LENGTH_LONG).show()
+                else input.setText(text.trim())
+            }
+            val status = Ui.text(c4, "", 14.5f)
+            Ui.primaryButton(c4, "Connect & test") {
+                connectUrl(input.text.toString(), status)
             }
         }
-    }
 
-    /** Fast lane via the guarded entry point; false = pending, the
-     *  bridge itself still works and a retry resumes the same project. */
-    private fun runFastLane(access: String, token: String): Boolean {
-        return try {
-            FirebaseSetup.ensureFastLane(this, access,
-                GoogleApi.sha256Hex(token)) { }
-            true
-        } catch (e: Exception) {
-            BridgeLog.add(this, "Fast lane pending (will resume): ${e.message}")
-            false
-        }
-    }
+        // ---- Step 5: fast lane (optional) ----
+        if (live) fastLaneCard()
 
-    /** Returns null on success, else a human-readable error. */
-    private fun pingWithRetries(scriptUrl: String, token: String): String? {
-        var lastError = "unknown"
-        for (attempt in 1..6) {
-            try {
-                val res = GoogleApi.bridgePing(scriptUrl, token)
-                if (res.optBoolean("ok")) return null
-                lastError = res.optString("error", "unknown")
-            } catch (e: GoogleApi.ApiException) {
-                lastError = if (e.code == 403) "HTTP 403 (authorization needed)"
-                            else "HTTP ${e.code}"
-            } catch (e: Exception) {
-                lastError = e.message ?: "network"
-            }
-            Thread.sleep(4000)
-        }
-        return lastError
-    }
-
-    /** The deployed script needs its owner's one-time authorization
-     *  before anonymous token calls work. Guide the user through it,
-     *  then re-test the same bridge (no re-setup). */
-    private fun showPingHelp(error: String) {
-        val p = Ui.palette(this)
-        val card = Ui.card(body)
-        Ui.label(card, "One Google approval needed")
-        Ui.text(card, "Your bridge is built and deployed, but Google wants " +
-            "you to approve the script once before it answers callers " +
-            "($error). Tap below, choose the same account, approve, " +
-            "come back and test again.", 14.5f)
-        val guide = android.widget.ImageView(this).apply {
-            setImageResource(R.drawable.approve_guide)
-            adjustViewBounds = true
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-        }
-        card.addView(guide, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT))
-        Ui.text(card, "1. Click the ▶ Run button at the top.\n" +
-            "2. Review permissions → choose your account → Allow.\n" +
-            "3. When the Execution log says \"Execution completed\", " +
-            "you are done — come back to this app. It checks by itself " +
-            "every few seconds and will tell you when the bridge answers.",
-            14.5f, p.text, bold = true)
-        Ui.primaryButton(card, "Approve bridge in browser") {
-            val scriptId = Store.get(this, Store.K_SCRIPT_ID) ?: ""
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
-                "https://accounts.google.com/AccountChooser?Email=" +
-                    Uri.encode(Store.get(this, Store.K_EMAIL) ?: "") +
-                    "&continue=" + Uri.encode(
-                        "https://script.google.com/home/projects/$scriptId/edit"))))
-        }
-        // Auto-check: the moment approval lands, say so — the user
-        // should not have to guess whether Run worked.
-        thread {
-            val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
-            val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-            repeat(60) {
-                Thread.sleep(5000)
-                if (isFinishing) return@thread
-                if (try { GoogleApi.bridgePing(url, token); true } catch (e: Exception) { false }) {
-                    StepNotify.show(this, "Bridge approved ✓",
-                        "Tap OK to continue setup — the app finishes " +
-                            "the rest by itself.")
-                    runOnUiThread { autoAdvance() }
-                    return@thread
-                }
-            }
-        }
-        Ui.ghostButton(card, "Test ping again") {
-            val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
-            val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-            // Same page: steps stay, marks update live, copy pair
-            // appears below when done — no separate copy page.
-            showSteps()
-            for (i in 0..4) setStep(i, "●", p.success)
-            setStep(5, "◐", p.accent)
-            thread {
-                val err = pingWithRetries(url, token)
-                if (err != null) {
-                    setStep(5, "✕", p.error)
-                    runOnUiThread { showPingHelp(err) }
-                    return@thread
-                }
-                setStep(5, "●", p.success)
-                setStep(6, "●", p.success)
-                if (Store.get(this, Store.K_FB_URL) == null) {
-                    setStep(7, "◐", p.accent)
-                    try {
-                        val access = Auth.accessToken(this)
-                        if (access != null) {
-                            if (!runFastLane(access, token)) throw IllegalStateException("fast lane pending")
-                            setStep(7, "●", p.success)
-                        } else setStep(7, "○", p.accent)
-                    } catch (e: Exception) {
-                        setStep(7, "○", p.accent)
-                        BridgeLog.add(this,
-                            "Fast lane after approval failed: ${e.message}")
-                    }
-                } else setStep(7, "●", p.success)
-                runOnUiThread { appendPairAndFinish() }
-            }
-        }
         Ui.ghostButton(body, "Back to home") { finish() }
     }
 
-    /** Approval landed by itself: mark steps, run fast lane, show pair. */
-    private fun autoAdvance() {
+    /** Step-by-step deploy guide. Annotated screenshots slot in here
+     *  (guide_deploy_* drawables) when captured on a real account. */
+    private fun deployGuide(card: LinearLayout) {
         val p = Ui.palette(this)
-        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-        showSteps()
-        for (i in 0..6) setStep(i, "\u25CF", p.success)
+        val steps = listOf(
+            "Open your copied Sheet (Drive, under your Gmail).",
+            "Tap Extensions → Apps Script. The bridge code is already there.",
+            "Tap Deploy → New deployment.",
+            "Gear icon → choose “Web app”.",
+            "Execute as: Me.  Who has access: Anyone.",
+            "Tap Deploy → Authorize access → pick your account → Allow.",
+            "Copy the Web app URL it shows (ends in /exec), then step 4."
+        )
+        steps.forEachIndexed { i, s ->
+            Ui.text(card, "${i + 1}.  $s", 14.5f, p.text)
+        }
+        Ui.text(card, "Why “Anyone”? Callers reach the script with your " +
+            "secret token; without the token it answers nothing. The " +
+            "token is made in step 4 and lives only in your Sheet, " +
+            "this app, and the pair you hand to Muse.", 13.5f)
+        Ui.primaryButton(card, "Open my Drive") {
+            EmailPicker.open(this, "https://drive.google.com/drive/my-drive")
+        }
+    }
+
+    private fun connectUrl(raw: String, status: TextView) {
+        val p = Ui.palette(this)
+        val url = BridgeClient.cleanScriptUrl(raw)
+        if (url == null) {
+            status.text = "✕ That is not a Web app URL. It must look like " +
+                "https://script.google.com/macros/s/…/exec — copy it from " +
+                "Deploy → Manage deployments."
+            status.setTextColor(p.error)
+            return
+        }
+        status.text = "◐ Claiming the bridge and testing…"
+        status.setTextColor(p.accent)
         thread {
-            if (Store.get(this, Store.K_FB_URL) == null) {
-                setStep(7, "\u25D0", p.accent)
-                try {
-                    val access = Auth.accessToken(this)
-                    if (access != null) {
-                        if (!runFastLane(access, token)) throw IllegalStateException("fast lane pending")
-                        setStep(7, "\u25CF", p.success)
-                        StepNotify.show(this, "Fast lane ready ✓",
-                            "Tap OK — your bridge is fully live.")
-                    } else setStep(7, "\u25CB", p.accent)
-                } catch (e: Exception) {
-                    setStep(7, "\u25CB", p.accent)
-                    BridgeLog.add(this, "Fast lane auto failed: ${e.message}")
-                }
-            } else setStep(7, "\u25CF", p.success)
-            runOnUiThread { appendPairAndFinish() }
-        }
-    }
-
-    private fun showError(message: String, needsToggle: Boolean) {
-        val p = Ui.palette(this)
-        val card = Ui.card(body)
-        Ui.label(card, "Setup stopped")
-        val scopeMissing = message.contains("insufficient", true) ||
-            message.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT", true)
-        if (scopeMissing) {
-            Ui.text(card, "Some Google permissions were not ticked. " +
-                "Sign in again and tick Select all on the consent " +
-                "screen — the bridge needs every box.", 14.5f, p.error)
-            Ui.primaryButton(card, "Sign in again") {
-                Auth.signOut(this)
-                finish()
+            val st = SetupState.load(this)
+            // Reuse the saved token on retry — never mint a second one
+            // for the same bridge (no-waste).
+            val token = st.museToken ?: BridgeClient.newToken().also {
+                st.museToken = it
+                st.scriptUrl = url
+                SetupState.save(this, st) // record immediately
             }
-        } else {
-            Ui.text(card, message, 14.5f, p.error)
-        }
-        if (needsToggle) {
-            Ui.text(card, "One switch is needed in your Google account: " +
-                "“Google Apps Script API” must be ON. The link opens in " +
-                "your signed-in account — tap the switch in the picture, " +
-                "come back and retry.")
-            val guide = android.widget.ImageView(this).apply {
-                setImageResource(R.drawable.guide_script_api)
-                adjustViewBounds = true
-                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            if (st.scriptUrl != url) {
+                st.scriptUrl = url
+                SetupState.save(this, st)
             }
-            card.addView(guide, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT))
-            Ui.ghostButton(card, "Open Apps Script settings") {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
-                    "https://accounts.google.com/AccountChooser?Email=" +
-                        Uri.encode(Store.get(this, Store.K_EMAIL) ?: "") +
-                        "&continue=" + Uri.encode(
-                            "https://script.google.com/home/usersettings"))))
-            }
-        }
-        // Confess half-finished state: it is saved and Retry resumes
-        // it; deleting it is the user's explicit choice, never silent.
-        val st = SetupState.load(this)
-        if (st.sheetId != null && !st.done(SetupState.STEP_PING)) {
-            Ui.text(card, "Your half-finished setup is saved — Retry " +
-                "resumes the same Sheet and Script, it does not create " +
-                "new ones.", 14.5f, p.accent)
-            Ui.ghostButton(card, "Delete incomplete setup & start fresh") {
-                thread {
-                    try {
-                        val access = Auth.accessToken(this)
-                        if (access != null) {
-                            st.sheetId?.let { GoogleApi.trashDriveFile(access, it) }
-                            st.scriptId?.let { GoogleApi.trashDriveFile(access, it) }
-                            st.fbProject?.let {
-                                if (!st.done(SetupState.STEP_FAST_LANE))
-                                    FirebaseSetup.deleteProject(access, it)
-                            }
-                        }
-                    } catch (e: Exception) {
-                        BridgeLog.add(this, "Incomplete-setup delete failed: ${e.message}")
+            val result = BridgeClient.claimAndCheck(url, token)
+            runOnUiThread {
+                when (result.state) {
+                    BridgeClient.PingState.LIVE -> {
+                        val s2 = SetupState.load(this)
+                        s2.mark(SetupState.STEP_COPIED)
+                        s2.mark(SetupState.STEP_DEPLOYED)
+                        s2.mark(SetupState.STEP_PING)
+                        SetupState.save(this, s2)
+                        BridgeLog.add(this, "Bridge live via guided setup")
+                        show()
                     }
-                    SetupState.forget(this, st.email)
-                    runOnUiThread { showIntro() }
+                    BridgeClient.PingState.WAITING_APPROVAL -> {
+                        status.text = "◐ Waiting for approval. " +
+                            result.detail + " Then tap Connect & test again."
+                        status.setTextColor(p.accent)
+                    }
+                    else -> {
+                        status.text = "✕ " + result.detail
+                        status.setTextColor(p.error)
+                    }
                 }
             }
         }
-        Ui.primaryButton(body, "Retry setup (resumes)") { runSetup() }
     }
 
-    private fun appendPairAndFinish() {
+    private fun pairCard(card: LinearLayout) {
         val p = Ui.palette(this)
         val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-        val card = Ui.card(body)
-        Ui.text(card, "Your bridge is live", 19f, p.text, bold = true)
+        Ui.text(card, "Your bridge is live ✓", 17f, p.success, bold = true)
             .apply { gravity = Gravity.CENTER }
         Ui.text(card, "Hand this pair to Muse — it is the only key to " +
-            "your bridge. It also stays in Tokens, always.", 14f)
+            "your bridge. It also stays in Connect Muse, always.", 14f)
             .apply { gravity = Gravity.CENTER }
         Ui.label(card, "Bridge URL")
         Ui.text(card, url, 13f, p.text)
@@ -438,121 +262,142 @@ class SetupActivity : Activity() {
         Ui.label(card, "Muse token")
         Ui.text(card, token, 13f, p.text)
         Ui.ghostButton(card, "Copy token") { copy("Muse token", token) }
-        Ui.text(card, "Connect Muse in 3 steps: ① Copy the message " +
-            "below  ② Paste it in your Muse  ③ Muse connects " +
-            "by itself.", 14f, p.text)
         Ui.primaryButton(card, "Copy message for Muse") {
-            copy("Muse Bridge pair", "Connect to my phone with Muse Bridge. First read the guide at https://gist.github.com/nmruddrobd/475e1c95d347bf0c5c25f55670e39aaf and follow it. My pair:\nURL: $url\nToken: $token")
+            copy("Muse Bridge pair", BridgeClient.pairMessage(this))
         }
-        if (Store.get(this, Store.K_FB_URL) == null) {
-            Ui.text(card, "Fast lane pending — one Firebase terms tick " +
-                "is needed. You do not build a project; the app does. " +
-                "Tap the box in the picture, accept the terms, then " +
-                "retry from Home.", 14f, p.accent)
-            val fbGuide = android.widget.ImageView(this).apply {
-                setImageResource(R.drawable.guide_firebase)
-                adjustViewBounds = true
-                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            }
-            card.addView(fbGuide, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT))
-            Ui.ghostButton(card, "Open Firebase console") {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
-                    "https://accounts.google.com/AccountChooser?Email=" +
-                        Uri.encode(Store.get(this, Store.K_EMAIL) ?: "") +
-                        "&continue=" + Uri.encode(
-                            "https://console.firebase.google.com/"))))
-            }
+        Ui.ghostButton(card, "Rotate token (old one dies)") {
+            rotateToken()
         }
-        Ui.ghostButton(body, "Back to home") { finish() }
     }
 
-    private fun showDone() {
-        clearBody()
-        val p = Ui.palette(this)
-        val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
-        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-
-        val summary = Ui.card(body)
-        Ui.label(summary, "Setup steps — 7 auto · 1 manual")
-        val fbDone = Store.get(this, Store.K_FB_URL) != null
-        for ((i, pairLabel) in stepLabels.withIndex()) {
-            val (label, how) = pairLabel
-            val done = i < 7 || fbDone
-            Ui.text(summary,
-                (if (done) "●  " else "○  ") + label + "  [$how]" +
-                    (if (!done) " — pending, retry below" else ""),
-                14.5f, if (done) p.success else p.accent)
-        }
-        val card = Ui.card(body)
-        card.addView(BridgeArtView(this), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 110)))
-        Ui.text(card, "Your bridge is live", 19f, p.text, bold = true)
-            .apply { gravity = Gravity.CENTER }
-        Ui.text(card, "Hand this pair to Muse — it is the only key to your " +
-            "bridge, and every use will appear in Usage under the name “Muse”.",
-            14f).apply { gravity = Gravity.CENTER }
-
-        val pair = Ui.card(body)
-        Ui.label(pair, "Bridge URL")
-        Ui.text(pair, url, 13f, p.text)
-        Ui.ghostButton(pair, "Copy URL") { copy("Bridge URL", url) }
-        Ui.label(pair, "Muse token")
-        Ui.text(pair, token, 13f, p.text)
-        Ui.ghostButton(pair, "Copy token") { copy("Muse token", token) }
-        Ui.text(pair, "Connect Muse in 3 steps: ① Copy the message " +
-            "below  ② Paste it in your Muse  ③ Muse connects " +
-            "by itself.", 14f, p.text)
-        Ui.primaryButton(pair, "Copy message for Muse") {
-            copy("Muse Bridge pair", "Connect to my phone with Muse Bridge. First read the guide at https://gist.github.com/nmruddrobd/475e1c95d347bf0c5c25f55670e39aaf and follow it. My pair:\nURL: $url\nToken: $token")
-        }
-
-        if (Store.get(this, Store.K_FB_URL) == null) {
-            val fb = Ui.card(body)
-            Ui.label(fb, "Fast lane — one approval may be needed")
-            Ui.text(fb, "The bridge works already. For the fast lane, " +
-                "Google may ask you to accept the Firebase Terms once " +
-                "in your account. Open the console, accept, come back " +
-                "and retry — everything else is automatic.")
-            Ui.primaryButton(fb, "Open Firebase console (accept terms)") {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
-                    "https://accounts.google.com/AccountChooser?Email=" +
-                        Uri.encode(Store.get(this, Store.K_EMAIL) ?: "") +
-                        "&continue=" + Uri.encode(
-                            "https://console.firebase.google.com/"))))
-            }
-            Ui.ghostButton(fb, "Retry fast lane setup") {
-                Toast.makeText(this, "Setting up fast lane…",
-                    Toast.LENGTH_SHORT).show()
+    private fun rotateToken() {
+        Ui.dialog(this, "Rotate token?",
+            "A new Muse token is made and the old one stops working " +
+                "immediately. You will need to hand Muse the new pair.",
+            "Rotate", {
                 thread {
-                    val ok = try {
-                        val access = Auth.accessToken(this)
-                        if (access == null) false else {
-                            if (!runFastLane(access, token)) throw IllegalStateException("fast lane pending")
-                            true
+                    try {
+                        val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
+                        val old = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+                        val fresh = BridgeClient.newToken()
+                        val res = BridgeClient.call(url, old, "rotate_token",
+                            org.json.JSONObject().put("token_hash",
+                                BridgeClient.sha256Hex(fresh)))
+                        if (!res.optBoolean("ok")) throw IllegalStateException(
+                            res.optString("error", "rotate refused"))
+                        val st = SetupState.load(this)
+                        st.museToken = fresh
+                        SetupState.save(this, st)
+                        runOnUiThread {
+                            Toast.makeText(this, "Token rotated ✓",
+                                Toast.LENGTH_SHORT).show()
+                            show()
                         }
                     } catch (e: Exception) {
-                        BridgeLog.add(this, "Fast lane retry failed: ${e.message}")
-                        false
+                        runOnUiThread {
+                            Toast.makeText(this,
+                                "Rotate failed: ${e.message}",
+                                Toast.LENGTH_LONG).show()
+                        }
                     }
-                    runOnUiThread {
-                        Toast.makeText(this,
-                            if (ok) "Fast lane ready ✓"
-                            else "Still blocked — accept Firebase terms first",
-                            Toast.LENGTH_LONG).show()
-                        if (ok) showDone()
+                }
+            }, "Cancel", null)
+    }
+
+    /** Optional fast lane, guided manual (plan step 5). Saved per
+     *  email; re-entering shows ✓ and never creates a second project. */
+    private fun fastLaneCard() {
+        val p = Ui.palette(this)
+        val st = SetupState.load(this)
+        val card = Ui.card(body)
+        val done = st.fbUrl != null
+        stepHead(card, done, "5 · Fast lane (optional, your Firebase)")
+        if (done) {
+            Ui.text(card, "Ready: ${st.fbUrl}")
+            Ui.text(card, "Data travels through your own Firebase. " +
+                "Setup will not create another project.")
+            return
+        }
+        Ui.text(card, "The bridge works already. For speed, add your " +
+            "own Firebase Realtime Database — free, in your account:")
+        val steps = listOf(
+            "Open the Firebase console (button below, your Gmail).",
+            "Create ONE project named muse-bridge (skip Analytics).",
+            "Build → Realtime Database → Create database → Start in locked mode.",
+            "Copy the database URL (…firebaseio.com) and paste it below.",
+            "In the console Rules tab, paste the rules (copy button) and Publish."
+        )
+        steps.forEachIndexed { i, s -> Ui.text(card, "${i + 1}.  $s", 14.5f, p.text) }
+        Ui.primaryButton(card, "Open Firebase console") {
+            EmailPicker.open(this, "https://console.firebase.google.com/")
+        }
+        Ui.ghostButton(card, "Copy database rules") {
+            val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+            copy("Firebase rules",
+                BridgeClient.fbRules(BridgeClient.sha256Hex(token)))
+        }
+        val input = EditText(this).apply {
+            hint = "https://…-default-rtdb.firebaseio.com"
+            textSize = 13f
+        }
+        card.addView(input)
+        val status = Ui.text(card, "", 14.5f)
+        Ui.ghostButton(card, "Paste from clipboard") {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE)
+                as ClipboardManager
+            input.setText(cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim() ?: "")
+        }
+        Ui.primaryButton(card, "Save & test fast lane") {
+            val fb = BridgeClient.cleanFbUrl(input.text.toString())
+            if (fb == null) {
+                status.text = "✕ That is not a Realtime Database URL."
+                status.setTextColor(p.error)
+                return@primaryButton
+            }
+            status.text = "◐ Testing your lane…"
+            status.setTextColor(p.accent)
+            thread {
+                val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+                val lane = BridgeClient.sha256Hex(token)
+                val ok = try {
+                    val u = java.net.URL("$fb/s/$lane/selftest.json")
+                    val c = u.openConnection() as java.net.HttpURLConnection
+                    c.requestMethod = "PUT"; c.doOutput = true
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    c.outputStream.use { it.write("\"ok\"".toByteArray()) }
+                    val good = c.responseCode in 200..299
+                    if (good) {
+                        val d = java.net.URL("$fb/s/$lane/selftest.json")
+                            .openConnection() as java.net.HttpURLConnection
+                        d.requestMethod = "DELETE"; d.responseCode
+                    }
+                    good
+                } catch (e: Exception) { false }
+                runOnUiThread {
+                    if (ok) {
+                        val s2 = SetupState.load(this)
+                        s2.fbUrl = fb
+                        s2.mark(SetupState.STEP_FAST_LANE)
+                        SetupState.save(this, s2)
+                        // Tell the bridge so Muse learns the lane.
+                        thread {
+                            try {
+                                BridgeClient.call(
+                                    Store.get(this, Store.K_SCRIPT_URL) ?: "",
+                                    token, "set_info",
+                                    org.json.JSONObject()
+                                        .put("key", "fb_url").put("value", fb))
+                            } catch (e: Exception) { /* retry on resume */ }
+                        }
+                        show()
+                    } else {
+                        status.text = "✕ Lane refused the test. Check the " +
+                            "Rules tab has the copied rules and you " +
+                            "tapped Publish, then test again."
+                        status.setTextColor(p.error)
                     }
                 }
             }
         }
-
-        Ui.ghostButton(body, "Back to home") { finish() }
-    }
-
-    private fun copy(label: String, value: String) {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(label, value))
-        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
     }
 }

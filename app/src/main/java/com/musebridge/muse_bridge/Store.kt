@@ -18,17 +18,11 @@ object Store {
     private const val KEY_ALIAS = "muse_bridge_key"
 
     // Keys
-    const val K_REFRESH = "refresh_token"
-    const val K_ACCESS = "access_token"
-    const val K_ACCESS_EXP = "access_exp"
     const val K_EMAIL = "email"
     const val K_SHEET_ID = "sheet_id"
     const val K_SCRIPT_ID = "script_id"
     const val K_SCRIPT_URL = "script_url"
     const val K_MUSE_TOKEN = "muse_token"
-    const val K_PKCE_VERIFIER = "pkce_verifier"
-    const val K_OAUTH_STATE = "oauth_state"
-    const val K_AUTH_ERROR = "auth_error"
     const val K_BRIDGE_ON = "bridge_on"
     const val K_FB_PROJECT = "fb_project"
     const val K_FB_URL = "fb_url"
@@ -84,8 +78,10 @@ object Store {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(name).apply()
     }
 
-    fun isSignedIn(ctx: Context): Boolean =
-        get(ctx, K_REFRESH) != null || get(ctx, K_ACCESS) != null
+    /** Identity only: an email was picked (no Google permission). */
+    fun hasEmail(ctx: Context): Boolean = get(ctx, K_EMAIL) != null
+
+    /** Bridge live = deployed script URL + token saved for this email. */
     fun isSetUp(ctx: Context): Boolean =
-        get(ctx, K_SHEET_ID) != null && get(ctx, K_SCRIPT_URL) != null
+        get(ctx, K_SCRIPT_URL) != null && get(ctx, K_MUSE_TOKEN) != null
 }

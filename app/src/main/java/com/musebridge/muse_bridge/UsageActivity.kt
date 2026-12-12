@@ -44,13 +44,20 @@ class UsageActivity : Activity() {
             return
         }
         val loading = Ui.card(body)
-        Ui.text(loading, "Loading usage from your sheet…", 14.5f)
+        Ui.text(loading, "Loading usage from your bridge…", 14.5f)
         thread {
             try {
-                val access = Auth.accessToken(this)
-                    ?: throw IllegalStateException("Sign-in expired — sign in again from Home.")
-                val sheetId = Store.get(this, Store.K_SHEET_ID)!!
-                val rows = GoogleApi.readRange(access, sheetId, "Log!A2:D500")
+                val url = Store.get(this, Store.K_SCRIPT_URL)!!
+                val token = Store.get(this, Store.K_MUSE_TOKEN)!!
+                val res = BridgeClient.call(url, token, "usage_log")
+                val arr = res.optJSONArray("entries")
+                val rows = mutableListOf<List<String>>()
+                if (arr != null) for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    rows.add(listOf(o.optString("time"),
+                        o.optString("label"), o.optString("action"),
+                        o.optString("result")))
+                }
                 runOnUiThread { showRows(rows) }
             } catch (e: Exception) {
                 runOnUiThread {

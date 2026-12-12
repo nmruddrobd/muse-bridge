@@ -13,8 +13,10 @@ object ScriptSource {
  *   - logs every call to the Log tab, under the token's label
  *   - writes connection requests to the Requests tab for the phone app
  *
- * The phone app (owner-authenticated, via the Sheets API) manages the
- * Tokens tab, reads Requests/Log, and writes answers/status back.
+ * The phone app holds no Google permission: it talks to this script
+ * with the same token (phone_* actions) to poll requests, answer,
+ * manage tokens and read the log. First run: the app "claims" a
+ * fresh bridge once by writing its token hash; then claiming locks.
  *
  * Sheet layout
  *   Info:     key | value            (device name, created-at, version)
@@ -23,7 +25,7 @@ object ScriptSource {
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.3.0';
+var BRIDGE_VERSION = '0.4.0';
 var SHEETS = {
   INFO: 'Info',
   TOKENS: 'Tokens',
@@ -97,6 +99,8 @@ function doPost(e) {
     } catch (err) {
       return json_({ ok: false, error: 'bad_json' });
     }
+
+    if (body.action === 'claim') return claim_(body);
 
     var auth = authenticate_(body.token || '');
     if (!auth.ok) {
@@ -192,6 +196,149 @@ function doPost(e) {
         return json_({ ok: true });
       }
 
+      case 'rotate_token': {
+        // App regenerates its own token; old hash dies immediately.
+        var newHash = String(body.token_hash || '');
+        if (!/^[0-9a-f]{64}$/.test(newHash)) {
+          return json_({ ok: false, error: 'bad_hash' });
+        }
+        var trows = sheet_(SHEETS.TOKENS).getDataRange().getValues();
+        for (var ti = 1; ti < trows.length; ti++) {
+          if (String(trows[ti][0]) === auth.label) {
+            sheet_(SHEETS.TOKENS).getRange(ti + 1, 2).setValue(newHash);
+            sheet_(SHEETS.TOKENS).getRange(ti + 1, 4).setValue(false);
+            log_(auth.label, 'rotate_token', 'ok');
+            return json_({ ok: true });
+          }
+        }
+        return json_({ ok: false, error: 'label_not_found' });
+      }
+
+      case 'set_info':
+        setInfo_(String(body.key || ''), String(body.value || ''));
+        return json_({ ok: true });
+
+      case 'phone_status':
+        setInfo_('status', String(body.status || 'online'));
+        setInfo_('last_seen', new Date().toISOString());
+        return json_({ ok: true });
+
+      case 'phone_poll': {
+        cleanupOld_();
+        var prows = sheet_(SHEETS.REQUESTS).getDataRange().getValues();
+        var pending = [];
+        for (var pi = 1; pi < prows.length; pi++) {
+          if (String(prows[pi][4]) === 'pending') {
+            pending.push({
+              id: String(prows[pi][0]), time: String(prows[pi][1]),
+              label: String(prows[pi][2]),
+              payload: String(prows[pi][5])
+            });
+          }
+        }
+        return json_({ ok: true, pending: pending });
+      }
+
+      case 'phone_answer': {
+        var arows = sheet_(SHEETS.REQUESTS).getDataRange().getValues();
+        for (var ai = 1; ai < arows.length; ai++) {
+          if (String(arows[ai][0]) === String(body.request_id || '')) {
+            sheet_(SHEETS.REQUESTS).getRange(ai + 1, 5)
+              .setValue(String(body.status || 'answered'));
+            sheet_(SHEETS.REQUESTS).getRange(ai + 1, 7)
+              .setValue(String(body.answer || ''));
+            return json_({ ok: true });
+          }
+        }
+        return json_({ ok: false, error: 'not_found' });
+      }
+
+      case 'phone_chunks': {
+        var csess = String(body.session || '');
+        var cafter = Number(body.after || 0);
+        var crows = streamSheet_().getDataRange().getValues();
+        var cchunks = [];
+        for (var ci = 1; ci < crows.length && cchunks.length < 60; ci++) {
+          if (String(crows[ci][0]) === csess &&
+              String(crows[ci][2]) === 'caller' &&
+              Number(crows[ci][1]) > cafter) {
+            cchunks.push({ seq: Number(crows[ci][1]),
+              data: String(crows[ci][3]) });
+          }
+        }
+        cchunks.sort(function (a, b) { return a.seq - b.seq; });
+        var rrows = sheet_(SHEETS.REQUESTS).getDataRange().getValues();
+        var rstatus = '';
+        for (var ri = 1; ri < rrows.length; ri++) {
+          if (String(rrows[ri][5]).indexOf(csess) !== -1) {
+            rstatus = String(rrows[ri][4]);
+          }
+        }
+        return json_({ ok: true, chunks: cchunks, request_status: rstatus });
+      }
+
+      case 'phone_send': {
+        var psess = String(body.session || '');
+        if (!psess) return json_({ ok: false, error: 'missing_session' });
+        streamSheet_().appendRow([
+          psess, Number(body.seq || 0), 'phone',
+          String(body.data || ''), new Date().toISOString()
+        ]);
+        return json_({ ok: true });
+      }
+
+      case 'tokens_list': {
+        var lrows = sheet_(SHEETS.TOKENS).getDataRange().getValues();
+        var list = [];
+        for (var li = 1; li < lrows.length; li++) {
+          if (!String(lrows[li][0])) continue;
+          list.push({
+            label: String(lrows[li][0]),
+            created: String(lrows[li][2]),
+            revoked: lrows[li][3] === true ||
+              String(lrows[li][3]).toUpperCase() === 'TRUE'
+          });
+        }
+        return json_({ ok: true, tokens: list });
+      }
+
+      case 'token_add': {
+        var alabel = String(body.label || '').trim();
+        var ahash = String(body.token_hash || '');
+        if (!alabel || !/^[0-9a-f]{64}$/.test(ahash)) {
+          return json_({ ok: false, error: 'bad_label_or_hash' });
+        }
+        sheet_(SHEETS.TOKENS).appendRow(
+          [alabel, ahash, new Date().toISOString(), false]);
+        log_(auth.label, 'token_add', alabel);
+        return json_({ ok: true });
+      }
+
+      case 'token_revoke': {
+        var vlabel = String(body.label || '');
+        var vrows = sheet_(SHEETS.TOKENS).getDataRange().getValues();
+        for (var vi = 1; vi < vrows.length; vi++) {
+          if (String(vrows[vi][0]) === vlabel) {
+            sheet_(SHEETS.TOKENS).getRange(vi + 1, 4).setValue(true);
+            log_(auth.label, 'token_revoke', vlabel);
+            return json_({ ok: true });
+          }
+        }
+        return json_({ ok: false, error: 'label_not_found' });
+      }
+
+      case 'usage_log': {
+        var urows = sheet_(SHEETS.LOG).getDataRange().getValues();
+        var entries = [];
+        for (var ui = 1; ui < urows.length; ui++) {
+          entries.push({
+            time: String(urows[ui][0]), label: String(urows[ui][1]),
+            action: String(urows[ui][2]), result: String(urows[ui][3])
+          });
+        }
+        return json_({ ok: true, entries: entries.slice(-200) });
+      }
+
       default:
         log_(auth.label, body.action || '(none)', 'unknown_action');
         return json_({ ok: false, error: 'unknown_action' });
@@ -199,6 +346,36 @@ function doPost(e) {
   } finally {
     if (lock) lock.releaseLock();
   }
+}
+
+
+/** First-run claim: a fresh bridge (no active token) accepts exactly
+ *  one claim writing the app's token hash, then locks forever.
+ *  Re-claiming with the same hash is a no-op so retries are safe. */
+function claim_(body) {
+  setup();
+  var hash = String(body.token_hash || '');
+  var label = String(body.label || 'Muse');
+  if (!/^[0-9a-f]{64}$/.test(hash)) {
+    return json_({ ok: false, error: 'bad_hash' });
+  }
+  var rows = sheet_(SHEETS.TOKENS).getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    var revoked = rows[i][3] === true ||
+      String(rows[i][3]).toUpperCase() === 'TRUE';
+    if (String(rows[i][1]) === hash && !revoked) {
+      return json_({ ok: true, already: true, label: String(rows[i][0]) });
+    }
+    if (String(rows[i][1]) && !revoked) {
+      log_('UNKNOWN', 'claim', 'rejected: already_claimed');
+      return json_({ ok: false, error: 'already_claimed' });
+    }
+  }
+  sheet_(SHEETS.TOKENS).appendRow(
+    [label, hash, new Date().toISOString(), false]);
+  setInfo_('status', 'online');
+  log_(label, 'claim', 'ok');
+  return json_({ ok: true, label: label });
 }
 
 /* ------------------------------------------------------------------ */

@@ -62,24 +62,6 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/ui_tree_service" />
         </service>
-        <service
-            android:name=".SignInService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <!-- OAuth redirect receiver: Google sends the browser back to
-             com.musebridge.muse_bridge:/oauth2redirect -->
-        <activity
-            android:name=".AuthRedirectActivity"
-            android:exported="true"
-            android:launchMode="singleTop">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="com.musebridge.muse_bridge" />
-            </intent-filter>
-        </activity>
     <receiver android:name=".AdbPairing$Receiver" android:exported="false">
             <intent-filter>
                 <action android:name="com.musebridge.muse_bridge.ADB_CODE" />
