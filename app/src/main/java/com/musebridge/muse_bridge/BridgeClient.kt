@@ -198,6 +198,14 @@ object BridgeClient {
 
     /** Recover an expired (or any) own token: proof is holding
      *  the old token; script swaps the hash in the same Sheet. */
+    /** Claim-recover: app record lost, bridge already exists.
+     *  One button replaces the active token hash in the same
+     *  Sheet; the old pair dies. No Sheet editing by the user. */
+    fun claimRecover(scriptUrl: String, token: String): JSONObject =
+        call(scriptUrl, "", "claim_recover", JSONObject()
+            .put("token_hash", sha256Hex(token))
+            .put("label", "Muse"))
+
     fun recoverToken(scriptUrl: String, oldToken: String,
                      freshToken: String): JSONObject =
         call(scriptUrl, oldToken, "recover_token", JSONObject()
@@ -276,12 +284,13 @@ object BridgeClient {
                 res.optBoolean("ok") -> checkBridge(scriptUrl, token)
                 res.optString("error") == "already_claimed" ->
                     PingResult(PingState.ALREADY_CLAIMED,
-                        "This bridge already has an old token, so the " +
-                            "new claim was refused. Fix: open the " +
-                            "\"Muse Bridge\" Sheet in your Drive, Tokens " +
-                            "tab, set the old row's Revoked to TRUE, " +
-                            "then tap Connect & test again. Or deploy " +
-                            "a fresh script project (setup step 3).")
+                        "Existing setup found — this bridge already " +
+                            "has a token (the app's saved record was " +
+                            "lost, e.g. reinstall). Tap \"Recover my " +
+                            "existing setup\" below: one tap, same " +
+                            "Sheet, same link, a fresh token. The old " +
+                            "pair stops working, so hand Muse the new " +
+                            "pair afterwards.")
                 else -> PingResult(PingState.WRONG_URL,
                     "Claim refused: ${res.optString("error", "unknown")}")
             }

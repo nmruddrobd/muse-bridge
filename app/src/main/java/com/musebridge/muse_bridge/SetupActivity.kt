@@ -51,7 +51,10 @@ class SetupActivity : Activity() {
     private var lastErrorNotified: String? = null
     private var waitStatus: TextView? = null
     private var waitStartedAt: Long = 0L
-    private var lastCheckText: String = "not checked yet"
+    private var lastCheckText: String =
+        "waiting — watching the screen and clipboard for you"
+    @Volatile private var recoverUrl: String? = null
+    private var lastEnteredUrl: String? = null
     private var dupWarning: String? = null
     @Volatile private var lastFbError: String? = null
     @Volatile private var lastFbTestUrl: String? = null
@@ -90,8 +93,9 @@ class SetupActivity : Activity() {
             if (waitStartedAt == 0L)
                 waitStartedAt = System.currentTimeMillis()
             val secs = (System.currentTimeMillis() - waitStartedAt) / 1000
-            tv.text = "Working — please wait… checking for " +
-                "${secs}s. Last check: $lastCheckText"
+            tv.text = "Working — please wait. The app checks by " +
+                "itself every few seconds (watching for ${secs}s). " +
+                "Last check: $lastCheckText"
         }
         val st = SetupState.load(this)
         val email = EmailPicker.current(this)
@@ -114,11 +118,18 @@ class SetupActivity : Activity() {
         val codeSeen = screen.contains("doPost") ||
             screen.contains("Muse Bridge") &&
             (screen.contains("Saved to Drive") ||
-                screen.contains("function doGet"))
+                screen.contains("function doGet") ||
+                screen.contains("Code.gs") ||
+                screen.contains("Deploy"))
         // Step 4 marker: a deployment URL on screen or clipboard.
         val deploySeen = clipScriptUrl != null ||
             Regex("""script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
-                .containsMatchIn(screen)
+                .containsMatchIn(screen) ||
+            (screen.contains("Web app") &&
+                (screen.contains("macros/s") ||
+                    screen.contains("Copy"))) ||
+            (screen.contains("Manage deployments") &&
+                screen.contains("macros/s"))
         // Firebase sub-step markers 6.1-6.6 (owner's design):
         // before teaching a job, check whether it is already done
         // — console already open, project already there under our
@@ -368,7 +379,7 @@ class SetupActivity : Activity() {
 
         val intro = Ui.card(body)
         Ui.text(intro, "Build your bridge in your own Google account. " +
-            "The app asks for no Google permission — you do 3 small " +
+            "The app asks for no Google permission — you do 6 small " +
             "steps in the browser, the app does the rest. Nothing is " +
             "created on anyone else's server, and re-running setup " +
             "never creates duplicates.", 14.5f)
@@ -382,8 +393,13 @@ class SetupActivity : Activity() {
         val c1 = Ui.card(body)
         stepHead(c1, email != null, "1 · Pick your Gmail")
         if (email == null) {
-            Ui.text(c1, "Only the address is remembered, so links open " +
-                "under the right account. No password, no permission.")
+            Ui.text(c1, "Pick the Gmail you want the bridge to live " +
+                "in — the same one every time. If several accounts " +
+                "are listed, choose that one: every setup link then " +
+                "opens under it, never another account. Only the " +
+                "address is remembered. No password, no permission, " +
+                "and no notification dialog yet — that is asked " +
+                "later, when it means something.")
             Ui.primaryButton(c1, "Pick my Gmail") { EmailPicker.pick(this) }
             Ui.ghostButton(c1, "Type it instead") { EmailPicker.askManually(this) }
         } else {
@@ -468,16 +484,24 @@ class SetupActivity : Activity() {
                     "row — never \"New project\" when this row " +
                     "is already there.")
             }
+            Ui.text(cScript, "⚠ Look first: if a " +
+                "\"${Config.SCRIPT_PROJECT_NAME}\" project is " +
+                "already in the list, open THAT one — do NOT tap " +
+                "\"New project\". A second project is a duplicate. " +
+                "Only create one if there is none at all.",
+                15f, p.error, bold = true)
             Ui.text(cScript, "You make one small script project in " +
                 "your account and paste the bridge code into it:")
             val scriptSteps = listOf(
                 "Tap “Copy bridge code” below.",
                 "Tap “Open Apps Script” — it opens under $email.",
-                "Tap “New project”, then rename it to exactly " +
-                "“${Config.SCRIPT_PROJECT_NAME}” (tap the project " +
-                "name at the top). Always this one name — setup " +
-                "finds your project by it later and reuses it; " +
-                "never make a second project with another name.",
+                "If \"${Config.SCRIPT_PROJECT_NAME}\" is already " +
+                "listed, tap it and skip to step 4. Only if there " +
+                "is no such project: tap “New project”, then rename " +
+                "it to exactly “${Config.SCRIPT_PROJECT_NAME}” " +
+                "(tap the project name at the top). Always this " +
+                "one name — setup finds your project by it later " +
+                "and reuses it; never make a second project.",
                 "Delete the sample code, paste the bridge code. " +
                 "Tip: do not tap inside the code text (it zooms " +
                 "big) — tap outside it, then paste.",
@@ -543,7 +567,10 @@ class SetupActivity : Activity() {
             val input = EditText(this).apply {
                 hint = "https://script.google.com/macros/s/…/exec"
                 textSize = 13f
-                if (clipUrl != null) setText(clipUrl)
+                // Never wipe what the user pasted, even after an
+                // error — re-pasting is the trap we remove.
+                val keep = lastEnteredUrl ?: clipUrl
+                if (keep != null) setText(keep)
             }
             c4.addView(input)
             lastConnectError?.let { err ->
@@ -557,6 +584,18 @@ class SetupActivity : Activity() {
                     "Clipboard is empty — copy the URL in the browser first.",
                     Toast.LENGTH_LONG).show()
                 else input.setText(text.trim())
+            }
+            if (recoverUrl != null) {
+                Ui.primaryButton(c4, "Recover my existing setup") {
+                    Ui.dialog(this, "Recover existing setup?",
+                        "The same Sheet and the same link are " +
+                            "reused, with a fresh token. The old " +
+                            "pair stops working — hand Muse the " +
+                            "new pair afterwards. Nothing new is " +
+                            "created.",
+                        "Recover", { recoverExisting() },
+                        "Cancel", null)
+                }
             }
             waitingRow(c4, "checking the link, claiming the " +
                 "bridge and testing ping")
@@ -725,9 +764,15 @@ class SetupActivity : Activity() {
      *  (guide_deploy_* drawables) when captured on a real account. */
     private fun deployGuide(card: LinearLayout) {
         val p = Ui.palette(this)
+        Ui.text(card, "⚠ Already deployed before? Do NOT make a " +
+            "new deployment — a new one means a new link and the " +
+            "old pair dies. Reuse the same deployment: Deploy → " +
+            "Manage deployments → pencil → New version → Deploy. " +
+            "The link stays the same. The steps below are only " +
+            "for the very first deployment.", 15f, p.error, bold = true)
         val steps = listOf(
-            "Open your bridge script project (step 3, under your Gmail).",
-            "Tap Deploy → New deployment.",
+            "Open your existing bridge script project (step 3, under your Gmail) — never a second project.",
+            "First time only: Tap Deploy → New deployment.",
             "Gear icon → choose “Web app”.",
             "Execute as: Me.  Who has access: Anyone.",
             "Tap Deploy → Authorize access → pick your account → Allow.",
@@ -769,6 +814,7 @@ class SetupActivity : Activity() {
 
     private fun connectUrl(raw: String, status: TextView?) {
         val p = Ui.palette(this)
+        if (raw.isNotBlank()) lastEnteredUrl = raw.trim()
         val url = BridgeClient.cleanScriptUrl(raw)
         if (url == null) {
             status?.text = "✕ That is not a Web app URL. It must look like " +
@@ -825,6 +871,10 @@ class SetupActivity : Activity() {
                         BridgeLog.add(this, "Bridge live via guided setup")
                         show()
                     }
+                    BridgeClient.PingState.ALREADY_CLAIMED -> {
+                        recoverUrl = url
+                        reportConnectError(url, result.detail)
+                    }
                     BridgeClient.PingState.WAITING_APPROVAL -> {
                         reportConnectError(url,
                             "Waiting for approval. " + result.detail +
@@ -836,12 +886,73 @@ class SetupActivity : Activity() {
         }
     }
 
+    /** One-button claim-recover: existing bridge, lost app
+     *  record. Same Sheet/deployment, fresh token, old pair dies.
+     *  The user never edits the Sheet by hand. */
+    private fun recoverExisting() {
+        val url = recoverUrl ?: lastEnteredUrl
+            ?.let { BridgeClient.cleanScriptUrl(it) } ?: return
+        if (netBusy) return
+        netBusy = true
+        lastCheckText = "recovering your existing setup…"
+        thread {
+            val st = SetupState.load(this)
+            val token = st.museToken ?: BridgeClient.newToken().also {
+                st.museToken = it; st.scriptUrl = url
+                SetupState.save(this, st)
+            }
+            val result = try {
+                val res = BridgeClient.claimRecover(url, token)
+                if (res.optBoolean("ok"))
+                    BridgeClient.checkBridge(url, token)
+                else BridgeClient.PingResult(
+                    BridgeClient.PingState.WRONG_URL,
+                    "Recover refused: " +
+                        res.optString("error", "unknown") +
+                        ". If the script code is old, paste the " +
+                        "new bridge code (step 3) and deploy a New " +
+                        "version on the same deployment, then tap " +
+                        "Recover again.")
+            } catch (e: Exception) {
+                BridgeClient.PingResult(
+                    BridgeClient.PingState.UNREACHABLE,
+                    e.message ?: "Network error.")
+            }
+            netBusy = false
+            runOnUiThread {
+                if (result.state == BridgeClient.PingState.LIVE) {
+                    recoverUrl = null
+                    lastConnectError = null
+                    lastFailedUrl = null
+                    lastCheckText = "recovered — bridge live ✓"
+                    val s2 = SetupState.load(this)
+                    s2.scriptUrl = url
+                    s2.mark(SetupState.STEP_SCRIPT)
+                    s2.mark(SetupState.STEP_SCRIPT_API)
+                    s2.mark(SetupState.STEP_DEPLOYED)
+                    s2.mark(SetupState.STEP_PING)
+                    SetupState.save(this, s2)
+                    BridgeClient.touchToken(this)
+                    BridgeLog.add(this,
+                        "Existing setup recovered (claim-recover)")
+                    StepNotify.show(this, "OK ✓ Setup recovered",
+                        "Your existing bridge is live again with a " +
+                            "fresh token. Hand Muse the new pair.",
+                        SetupActivity::class.java, autoCancel = true)
+                    show()
+                } else reportConnectError(url, result.detail)
+            }
+        }
+    }
+
     /** Step 5 error, told plainly: shown on the step card and as a
      *  notification (once per error), with what to do next. The
      *  same link is not retried automatically until it changes or
      *  the user taps Connect & test — no silent loop, no quota burn. */
     private fun reportConnectError(url: String, detail: String) {
-        lastCheckText = "failed — see the error below"
+        lastCheckText = "failed — the error is on this card; " +
+            "fix it and tap Connect & test again (your link " +
+            "stays in the box)"
         lastConnectError = detail
         lastFailedUrl = url
         val key = url + "|" + detail
@@ -1267,7 +1378,8 @@ class SetupActivity : Activity() {
                         }
                         show()
                     } else {
-                        lastCheckText = "Firebase refused — see below"
+                        lastCheckText = "Firebase refused — the " +
+                            "error and the fix are on this card"
                         lastFbTestUrl = fb
                         val err = "Firebase refused the test. This " +
                             "usually means the database rules are " +

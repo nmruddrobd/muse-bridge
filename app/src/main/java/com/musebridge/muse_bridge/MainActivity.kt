@@ -76,10 +76,9 @@ class MainActivity : Activity() {
         primaryBtn = Ui.primaryButton(root, "Pick my Gmail") {
             when {
                 !Store.hasEmail(this) -> {
-                    if (android.os.Build.VERSION.SDK_INT >= 33) {
-                        requestPermissions(
-                            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
-                    }
+                    // No permission dialog before the first job:
+                    // notifications are asked later, when the
+                    // bridge is turned on and they mean something.
                     EmailPicker.pick(this)
                 }
                 !Store.isSetUp(this) ->

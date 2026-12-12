@@ -85,6 +85,14 @@ object SetupState {
         val saved = map.optJSONObject(email.lowercase())
         if (saved != null) {
             val st = fromJson(email, saved)
+            // Record partly lost but legacy keys survived: adopt
+            // them instead of forcing a fresh claim.
+            if (st.museToken == null)
+                st.museToken = Store.get(ctx, Store.K_MUSE_TOKEN)
+            if (st.scriptUrl == null)
+                st.scriptUrl = Store.get(ctx, Store.K_SCRIPT_URL)
+            if (st.fbUrl == null)
+                st.fbUrl = Store.get(ctx, Store.K_FB_URL)
             // Older records only knew the final Firebase tick. If a
             // database URL was already saved, every new Firebase
             // sub-step is already done — ticks never go backwards.

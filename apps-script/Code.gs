@@ -21,7 +21,7 @@
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.7.0';
+var BRIDGE_VERSION = '0.7.1';
 var TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // sliding expiry
 var SHEETS = {
   INFO: 'Info',
@@ -138,6 +138,7 @@ function doPost(e) {
     }
 
     if (body.action === 'claim') return claim_(body);
+    if (body.action === 'claim_recover') return claimRecover_(body);
     if (body.action === 'recover_token') return recoverToken_(body);
 
     var auth = authenticate_(body.token || '');
@@ -154,7 +155,7 @@ function doPost(e) {
           duplicate_sheets: duplicateSheets_() });
 
       case 'info': {
-        // Fast-lane coordinates from the Info tab (fb_url etc.).
+        // Firebase coordinates from the Info tab (fb_url etc.).
         var rows = sheet_(SHEETS.INFO).getDataRange().getValues();
         var info = {};
         for (var i = 1; i < rows.length; i++) {
@@ -324,7 +325,9 @@ function claim_(body) {
     }
     if (String(rows[i][1]) && !revoked) {
       log_('UNKNOWN', 'claim', 'rejected: already_claimed');
-      return json_({ ok: false, error: 'already_claimed' });
+      return json_({ ok: false, error: 'already_claimed',
+        label: String(rows[i][0]),
+        created: String(rows[i][2] || '') });
     }
   }
   var nowIso = new Date().toISOString();
@@ -335,6 +338,43 @@ function claim_(body) {
   log_(label, 'claim', 'ok');
   return json_({ ok: true, label: label,
     duplicate_sheets: duplicateSheets_() });
+}
+
+
+/** Claim-recover (owner's design): the app lost its saved record
+ *  (reinstall / cleared data) but the bridge already exists in the
+ *  owner's account. One button in the app recovers it: the active
+ *  token row's hash is replaced with the app's fresh token, same
+ *  Sheet, same deployment, old pair dies at once. Proof is holding
+ *  the deployment URL itself, which only the owner sees in their
+ *  account (and whoever they handed the pair to). The user is
+ *  never told to edit the Sheet by hand. */
+function claimRecover_(body) {
+  var hash = String(body.token_hash || '');
+  if (!/^[0-9a-f]{64}$/.test(hash)) {
+    return json_({ ok: false, error: 'bad_hash' });
+  }
+  setup();
+  var rows = sheet_(SHEETS.TOKENS).getDataRange().getValues();
+  var nowIso = new Date().toISOString();
+  for (var i = 1; i < rows.length; i++) {
+    var revoked = rows[i][3] === true ||
+      String(rows[i][3]).toUpperCase() === 'TRUE';
+    if (String(rows[i][1]) && !revoked) {
+      var sh = sheet_(SHEETS.TOKENS);
+      sh.getRange(i + 1, 2).setValue(hash);
+      sh.getRange(i + 1, 4).setValue(false);
+      sh.getRange(i + 1, 5).setValue(nowIso);
+      sh.getRange(i + 1, 6)
+        .setValue(new Date(Date.now() + TOKEN_TTL_MS).toISOString());
+      log_(String(rows[i][0]), 'claim_recover', 'ok');
+      return json_({ ok: true, recovered: true,
+        label: String(rows[i][0]),
+        duplicate_sheets: duplicateSheets_() });
+    }
+  }
+  // No active token: a plain claim is the recover.
+  return claim_(body);
 }
 
 /* ------------------------------------------------------------------ */

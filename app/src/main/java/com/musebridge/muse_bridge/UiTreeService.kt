@@ -50,9 +50,15 @@ class UiTreeService : AccessibilityService() {
             val text = (n.text?.toString()
                 ?: n.contentDescription?.toString() ?: "")
                 .replace("\n", " ").trim()
-            if (text.isNotEmpty() && !n.isPassword) {
+            // Checkable nodes (the API toggle switch) often carry
+            // no text at all — include them anyway, or the wizard
+            // can never see the toggle is ON.
+            if (!n.isPassword && (text.isNotEmpty() || n.isCheckable)) {
                 n.getBoundsInScreen(rect)
-                out.add(Triple(text, rect.centerY(), n.isChecked))
+                out.add(Triple(
+                    if (text.isNotEmpty()) text
+                    else (n.className?.toString() ?: "switch"),
+                    rect.centerY(), n.isChecked))
             }
             for (i in 0 until n.childCount) walk(n.getChild(i))
         }
