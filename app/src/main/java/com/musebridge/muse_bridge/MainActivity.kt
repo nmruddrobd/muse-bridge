@@ -30,6 +30,8 @@ class MainActivity : Activity() {
     private lateinit var signOutBtn: Button
     private lateinit var bridgeToggle: BridgeToggleView
     private lateinit var bridgeToggleLabel: TextView
+    private var drawerToggle: BridgeToggleView? = null
+    private var drawerToggleLabel: TextView? = null
     private lateinit var updateBtn: Button
     private lateinit var fastBtn: Button
     private lateinit var reauthBtn: Button
@@ -496,23 +498,24 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val drawerToggleLabel = TextView(this).apply {
-            text = if (BridgeService.isOn(this@MainActivity)) "ON" else "OFF"
+        val drawerLabel = TextView(this).apply {
             textSize = 13f
-            setTextColor(if (BridgeService.isOn(this@MainActivity))
-                p.success else p.textDim)
             typeface = android.graphics.Typeface.create(
                 "sans-serif-medium", android.graphics.Typeface.BOLD)
             setPadding(0, 0, Ui.dp(this@MainActivity, 8), 0)
         }
-        toggleRow.addView(drawerToggleLabel)
-        val drawerToggle = BridgeToggleView(this)
-        drawerToggle.setOn(BridgeService.isOn(this), animate = false)
-        toggleRow.addView(drawerToggle, LinearLayout.LayoutParams(
+        drawerToggleLabel = drawerLabel
+        toggleRow.addView(drawerLabel)
+        val drawerSwitch = BridgeToggleView(this)
+        drawerToggle = drawerSwitch
+        toggleRow.addView(drawerSwitch, LinearLayout.LayoutParams(
             Ui.dp(this, 58), Ui.dp(this, 34)))
         val tapToggle = android.view.View.OnClickListener { toggleBridge() }
-        drawerToggle.setOnClickListener(tapToggle)
-        drawerToggleLabel.setOnClickListener(tapToggle)
+        drawerSwitch.setOnClickListener(tapToggle)
+        drawerLabel.setOnClickListener(tapToggle)
+        // Drawer is built once — refreshToggle keeps its switch and
+        // ON/OFF label in step with the header from here on.
+        refreshToggle(Store.isSetUp(this))
         side.addView(toggleRow)
         divider()
         Ui.label(side, "Bridge tools")
@@ -798,10 +801,16 @@ class MainActivity : Activity() {
     private fun refreshToggle(setUp: Boolean) {
         val p = Ui.palette(this)
         val on = setUp && BridgeService.isOn(this)
+        // Header and drawer switches must always tell the same
+        // truth — update both here, the one place state is read.
         bridgeToggle.setOn(on, animate = true)
         bridgeToggle.alpha = if (setUp) 1f else 0.4f
         bridgeToggleLabel.text = if (on) "ON" else "OFF"
         bridgeToggleLabel.setTextColor(if (on) p.success else p.textDim)
+        drawerToggle?.setOn(on, animate = true)
+        drawerToggle?.alpha = if (setUp) 1f else 0.4f
+        drawerToggleLabel?.text = if (on) "ON" else "OFF"
+        drawerToggleLabel?.setTextColor(if (on) p.success else p.textDim)
     }
 
     /** Firebase is guided manual: wizard step 6, sub-steps 6.1-6.6
