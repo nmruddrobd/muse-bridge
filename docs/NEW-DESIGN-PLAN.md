@@ -143,3 +143,25 @@ Pending: annotated deploy screenshots, fresh-account test.
   guide must include this.
 - Apps Script API toggle in musebridgeapp was turned On to test,
   then back Off (verified).
+
+## Status — 2026-12-12 later (v0.11.4)
+- User direction: no incognito workaround for ordinary users; first
+  turn ON Apps Script API, then write the script. Also the setup flow
+  itself must make the USER turn it ON (real step, not a footnote).
+- Done: Apps Script API toggle ON + verified in BOTH musebridgeapp
+  (was Off) and moviebuzzlink (already On), left ON. Setup flow now
+  has step "3 · Turn ON Apps Script API" (authuser settings link,
+  toggle description, "I turned it ON" confirmation recorded per
+  email); deploy/paste/fast-lane renumbered 4/5/6. v0.11.4 built on
+  GitHub and installed on the phone via Termux direct download
+  (no browser in front), version verified.
+- Result of the test, honestly: Extensions → Apps Script STILL fails
+  with "Sorry, unable to open the file at this time" in the template
+  account even with the API ON (tried authuser link and /u/8/ path).
+  script.google.com home opens fine under that account ("No
+  projects"). So the API toggle alone does not fix the multi-account
+  bound-script glitch; bound script/tabs, deploy, claim, ping,
+  no-waste reuse and fast-lane verification remain UNVERIFIED.
+  Next design question: standalone script project (editor home
+  works) that creates/owns its Sheet on claim, avoiding the bound
+  Extensions path entirely — needs user decision.
