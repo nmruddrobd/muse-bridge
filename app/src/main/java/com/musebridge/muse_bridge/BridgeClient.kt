@@ -160,9 +160,12 @@ object BridgeClient {
                 res.optBoolean("ok") -> checkBridge(scriptUrl, token)
                 res.optString("error") == "already_claimed" ->
                     PingResult(PingState.ALREADY_CLAIMED,
-                        "This bridge already has a token. If it is yours, " +
-                            "paste that pair instead; if not, deploy a " +
-                            "fresh script project (setup step 3).")
+                        "This bridge already has an old token, so the " +
+                            "new claim was refused. Fix: open the " +
+                            "\"Muse Bridge\" Sheet in your Drive, Tokens " +
+                            "tab, set the old row's Revoked to TRUE, " +
+                            "then tap Connect & test again. Or deploy " +
+                            "a fresh script project (setup step 3).")
                 else -> PingResult(PingState.WRONG_URL,
                     "Claim refused: ${res.optString("error", "unknown")}")
             }

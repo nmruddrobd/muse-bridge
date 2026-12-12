@@ -38,6 +38,12 @@ class SetupActivity : Activity() {
     private var knownDone: BooleanArray? = null
     @Volatile private var netBusy = false
     private var lastNetAt = 0L
+    // Step 5 (owner's design): a copied deployment link is captured
+    // automatically only when it is exactly the /exec shape; any
+    // claim/ping error is told to the user plainly — never silent.
+    @Volatile private var lastConnectError: String? = null
+    @Volatile private var lastFailedUrl: String? = null
+    private var lastErrorNotified: String? = null
     private val autoCheck = object : Runnable {
         override fun run() {
             try { checkSteps() } catch (e: Exception) { /* keep watching */ }
@@ -149,6 +155,7 @@ class SetupActivity : Activity() {
         val now = System.currentTimeMillis()
         if (netBusy || now - lastNetAt < 9000) return
         if (!live && clipScriptUrl != null &&
+            clipScriptUrl != lastFailedUrl &&
             done[3]) {
             lastNetAt = now
             connectUrl(clipScriptUrl, null)
@@ -355,11 +362,21 @@ class SetupActivity : Activity() {
                 "ending in /exec. Copy it, come back, paste it here — " +
                 "the app claims the bridge, makes your Muse token " +
                 "and proves it answers.")
+            val clipUrl = BridgeClient.cleanScriptUrl(clipboardText())
+            if (clipUrl != null) {
+                Ui.text(c4, "✓ Deployment link copied — captured " +
+                    "automatically. Connecting…", 14.5f, p.success,
+                    bold = true)
+            }
             val input = EditText(this).apply {
                 hint = "https://script.google.com/macros/s/…/exec"
                 textSize = 13f
+                if (clipUrl != null) setText(clipUrl)
             }
             c4.addView(input)
+            lastConnectError?.let { err ->
+                Ui.text(c4, "✕ $err", 14.5f, p.error, bold = true)
+            }
             Ui.ghostButton(c4, "Paste from clipboard") {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE)
                     as ClipboardManager
@@ -545,6 +562,16 @@ class SetupActivity : Activity() {
         guideImage(card, R.drawable.guide_deploy,
             "① Tap the blue “Deploy” button (top right). " +
             "A menu opens — choose “New deployment” next.")
+        guideImage(card, R.drawable.guide_deploy_menu,
+            "② In the menu, tap “New deployment”. " +
+            "(Already deployed before? “Manage deployments” → " +
+            "pencil → New version reuses the same link.)")
+        guideImage(card, R.drawable.guide_anyone,
+            "③ Execute as: Me. Who has access: Anyone. " +
+            "Then tap the blue “Deploy” button.")
+        guideImage(card, R.drawable.guide_url_copy,
+            "④ Tap “Copy” under the Web app URL. The app catches " +
+            "the link by itself and moves to the next step.")
         Ui.text(card, "Why “Anyone”? Callers reach the script with your " +
             "secret token; without the token it answers nothing. The " +
             "token is made in step 5 and lives only in the Sheet the " +
@@ -571,8 +598,14 @@ class SetupActivity : Activity() {
             status?.setTextColor(p.error)
             return
         }
-        if (netBusy) return
+        if (netBusy) {
+            status?.text = "◐ Already checking this link — " +
+                "wait a few seconds."
+            status?.setTextColor(p.accent)
+            return
+        }
         netBusy = true
+        if (url == lastFailedUrl) lastFailedUrl = null // manual retry
         status?.text = "◐ Claiming the bridge and testing…"
         status?.setTextColor(p.accent)
         thread {
@@ -593,6 +626,8 @@ class SetupActivity : Activity() {
             runOnUiThread {
                 when (result.state) {
                     BridgeClient.PingState.LIVE -> {
+                        lastConnectError = null
+                        lastFailedUrl = null
                         val s2 = SetupState.load(this)
                         s2.mark(SetupState.STEP_SCRIPT)
                         s2.mark(SetupState.STEP_SCRIPT_API)
@@ -603,17 +638,30 @@ class SetupActivity : Activity() {
                         show()
                     }
                     BridgeClient.PingState.WAITING_APPROVAL -> {
-                        status?.text = "◐ Waiting for approval. " +
-                            result.detail + " Then tap Connect & test again."
-                        status?.setTextColor(p.accent)
+                        reportConnectError(url,
+                            "Waiting for approval. " + result.detail +
+                                " Then tap Connect & test again.")
                     }
-                    else -> {
-                        status?.text = "✕ " + result.detail
-                        status?.setTextColor(p.error)
-                    }
+                    else -> reportConnectError(url, result.detail)
                 }
             }
         }
+    }
+
+    /** Step 5 error, told plainly: shown on the step card and as a
+     *  notification (once per error), with what to do next. The
+     *  same link is not retried automatically until it changes or
+     *  the user taps Connect & test — no silent loop, no quota burn. */
+    private fun reportConnectError(url: String, detail: String) {
+        lastConnectError = detail
+        lastFailedUrl = url
+        val key = url + "|" + detail
+        if (lastErrorNotified != key) {
+            lastErrorNotified = key
+            StepNotify.show(this, "✕ Bridge link problem",
+                detail, SetupActivity::class.java, autoCancel = true)
+        }
+        show()
     }
 
     private fun pairCard(card: LinearLayout) {
