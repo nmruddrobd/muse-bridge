@@ -829,6 +829,26 @@ class MainActivity : Activity() {
 
         refreshMap()
         autoEnableUiControl()
+        // ADB live probe (plan step 3): a stored "connected"
+        // is never trusted — real shell echo on resume when
+        // ADB was connected or is the chosen path; failure
+        // downgrades the stored state, no false green.
+        if (Store.get(this, Store.K_ADB_STATE) == "connected" ||
+            Store.get(this, "control_path") == PowerMode.PATH_ADB) {
+            thread {
+                val out = AdbClient.shell(this,
+                    "echo muse-bridge-adb-ok")
+                val ok = out.contains("muse-bridge-adb-ok")
+                HealthCheck.recordProbe(this, HealthCheck.ADB, ok,
+                    if (ok) "shell answered"
+                    else "shell did not answer")
+                runOnUiThread {
+                    try { HealthCheck.checkTransitions(this) }
+                    catch (e: Exception) { }
+                    refreshMap()
+                }
+            }
+        }
         thread {
             // Sweep old Firebase session folders (>1 day marker file).
             try {

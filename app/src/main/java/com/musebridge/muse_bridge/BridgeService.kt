@@ -188,7 +188,14 @@ class BridgeService : Service() {
                 sb.append("adb=").append(Store.get(this, Store.K_ADB_STATE) ?: "off").append("\n")
                 sb.append("firebase_ready=").append(SetupState.firebaseReady(this)).append("\n")
                 sb.append("shell_tool=").append(Store.get(this, "tool_shell") == "1").append("\n")
-                sb.append("last_session=").append(Store.get(this, "last_session") ?: "none")
+                sb.append("last_session=").append(Store.get(this, "last_session") ?: "none").append("\n")
+                sb.append("service_running=").append(isRunning()).append("\n")
+                for (item in HealthCheck.evaluate(this)) {
+                    sb.append("health.").append(item.id).append("=")
+                        .append(item.status).append(" ")
+                        .append(item.reason).append("\n")
+                }
+                sb.setLength(sb.length - 1)
                 sb.toString()
             }
             "capabilities" -> {

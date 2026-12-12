@@ -214,11 +214,13 @@ class WizardActivity : Activity() {
                 "no PC, no Shizuku. Developer options → Wireless debugging → " +
                 "Pair device with pairing code, then tap here and enter " +
                 "the pairing port and 6-digit code (port,code).",
-            { Store.get(this, Store.K_ADB_STATE) == "connected" },
-            { "ADB: " + when (Store.get(this, Store.K_ADB_STATE)) {
-                "connected" -> "● Connected (shell ready)"
-                "paired" -> "○ Paired, not connected — enter the connect port"
-                else -> "○ Not connected — tap to pair" } }) {
+            { HealthCheck.item(this, HealthCheck.ADB).status ==
+                HealthCheck.Status.OK },
+            { "ADB: " +
+                HealthCheck.item(this, HealthCheck.ADB).reason +
+                " (" + HealthCheck.ageText(
+                    HealthCheck.item(this, HealthCheck.ADB)
+                        .checkedAt) + ")" }) {
             val input = android.widget.EditText(this).apply {
                 hint = "pairing port,code  e.g. 37123,123456"
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
@@ -268,6 +270,8 @@ class WizardActivity : Activity() {
         Ui.primaryButton(section, "Test ADB") {
             kotlin.concurrent.thread {
                 val msg = AdbClient.test(this)
+                HealthCheck.recordProbe(this, HealthCheck.ADB,
+                    msg.contains("✓"), msg)
                 runOnUiThread {
                     refreshStates()
                     Ui.dialog(this, "ADB test", msg, "OK", null)

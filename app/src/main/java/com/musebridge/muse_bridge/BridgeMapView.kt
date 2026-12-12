@@ -110,7 +110,11 @@ class BridgeMapView(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val p = Ui.palette(context)
-        phase += if (!bridgeOn) 0f else if (firebase) 0.02f else 0.006f
+        // Animation always runs while the map is visible —
+        // wave, pulse and flow must not freeze just because
+        // the bridge is OFF (owner's screenshot 2026-12-13:
+        // bridgeOn gated the redraw loop, so everything froze).
+        phase += if (firebase && bridgeOn) 0.02f else 0.006f
         if (phase > 1f) phase -= 1f
         canvas.save()
         canvas.translate(tx, ty)
@@ -136,7 +140,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
                 else -> 70
             }
             canvas.drawPath(path, paint)
-            if (bridgeOn && (firebase || i == 0)) {
+            if (firebase || i == 0) {
                 val pm = android.graphics.PathMeasure(path, false)
                 val pos = FloatArray(2)
                 pm.getPosTan(pm.length * (1f - (phase + i * 0.33f) % 1f), pos, null)
@@ -229,7 +233,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
         dot(Node.SHIZUKU, "Shizuku")
         dot(Node.ADB, "ADB")
         canvas.restore()
-        if (bridgeOn) postInvalidateDelayed(50)
+        if (isShown) postInvalidateDelayed(50)
     }
 
     private fun label(x: Float, y: Float, text: String) {
