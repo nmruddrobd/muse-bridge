@@ -795,9 +795,11 @@ class SetupActivity : Activity() {
         val steps = listOf(
             "Open your existing bridge script project (step 3, under your Gmail) — never a second project.",
             "First time only: Tap Deploy → New deployment.",
-            "Gear icon → choose “Web app”.",
-            "Execute as: Me.  Who has access: Anyone.",
-            "Tap Deploy → Authorize access → pick your account → Allow.",
+            "“Select type” gear icon → choose “Web app”.",
+            "Configuration opens: Execute as: Me.  Who has access: Anyone.",
+            "Tap Deploy. An “Authorize access” prompt is normal " +
+                "the first time — tap it, pick your account, Allow. " +
+                "It comes only once.",
             "Copy the Web app URL it shows (ends in /exec), then step 5."
         )
         steps.forEachIndexed { i, s ->
@@ -806,17 +808,24 @@ class SetupActivity : Activity() {
         guideImage(card, R.drawable.guide_project,
             "① Open your Muse Bridge project — the editor opens.")
         guideImage(card, R.drawable.guide_deploy,
-            "① Tap the blue “Deploy” button (top right). " +
+            "② Tap the blue “Deploy” button (top right). " +
             "A menu opens — choose “New deployment” next.")
         guideImage(card, R.drawable.guide_deploy_menu,
-            "② In the menu, tap “New deployment”. " +
+            "③ In the menu, tap “New deployment”. " +
             "(Already deployed before? “Manage deployments” → " +
             "pencil → New version reuses the same link.)")
+        guideImage(card, R.drawable.guide_deploy_type,
+            "④ “Select type” — tap the gear icon, then tap " +
+            "“Web app” in the small menu. Configuration opens next.")
         guideImage(card, R.drawable.guide_anyone,
-            "③ Execute as: Me. Who has access: Anyone. " +
-            "Then tap the blue “Deploy” button.")
+            "⑤ Configuration: Execute as: Me. Who has access: " +
+            "Anyone. Then tap the blue “Deploy” button.")
+        guideImage(card, R.drawable.guide_authorize,
+            "⑥ “Authorize access” is normal — it comes only " +
+            "the first time. Tap it, pick your account, then " +
+            "Allow. Nothing is wrong.")
         guideImage(card, R.drawable.guide_url_copy,
-            "④ Tap “Copy” under the Web app URL. The app catches " +
+            "⑦ Tap “Copy” under the Web app URL. The app catches " +
             "the link by itself and moves to the next step.")
         Ui.text(card, "Why “Anyone”? Callers reach the script with your " +
             "secret token; without the token it answers nothing. The " +
