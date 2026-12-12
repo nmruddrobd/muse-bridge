@@ -125,6 +125,21 @@ Implemented: email picker + authuser links, guided setup (template
 copy step, deploy guide, paste URL with claim+ping truthful states,
 token rotate), guided fast lane, script phone_* actions + one-time
 claim, OAuth/auto-provisioning code and Config secret removed.
-Pending: template Sheet creation in musebridgeapp@gmail.com (ID goes
-in Config.TEMPLATE_SHEET_ID; until then the app offers the manual
-script-paste path), annotated deploy screenshots, fresh-account test.
+Pending: annotated deploy screenshots, fresh-account test.
+
+## Status — 2026-12-12 evening (v0.11.3)
+- Template Sheet created in musebridgeapp@gmail.com ("Muse Bridge
+  Template", only file there), shared anyone-with-link-can-view, ID in
+  Config.TEMPLATE_SHEET_ID, v0.11.3 built + installed, setup copy step
+  live. Email picker picked moviebuzzlink@gmail.com; template copy
+  made once under that account ("Copy of Muse Bridge Template").
+- BLOCKER (Google multi-account glitch): Extensions → Apps Script
+  fails with "Sorry, unable to open the file at this time" for every
+  non-primary account (authuser=7/8), in both the template account
+  and the test account. So the template has no bound script/tabs yet
+  (copy has only Sheet1), and deploy/claim/ping/fast-lane could not
+  be verified. Known workaround: incognito window signed in to ONLY
+  that account, or make it the primary account. The deploy picture
+  guide must include this.
+- Apps Script API toggle in musebridgeapp was turned On to test,
+  then back Off (verified).
