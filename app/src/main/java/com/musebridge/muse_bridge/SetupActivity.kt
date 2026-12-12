@@ -267,7 +267,23 @@ class SetupActivity : Activity() {
         fun mark(step: String) {
             if (!st.done(step)) { st.mark(step); changed = true }
         }
-        if (apiSeenOn) mark(SetupState.STEP_SCRIPT_API)
+        if (apiOffSeen && screen.contains("Google Apps Script API") &&
+            Store.get(this, Store.K_API_OFF) != "1") {
+            Store.put(this, Store.K_API_OFF, "1")
+            st.unmark(SetupState.STEP_SCRIPT_API); changed = true
+            knownDone?.set(1, false) // re-ON must advance again
+            lastCheckText = "Apps Script API is OFF — step 2 " +
+                "needs redoing, turn the toggle ON"
+            StepNotify.show(this, "⚠ Apps Script API is OFF",
+                "Step 2 needs redoing — turn the toggle ON " +
+                    "(blue) and the app ticks it by itself.",
+                SetupActivity::class.java, autoCancel = true)
+        }
+        if (apiSeenOn) {
+            if (Store.get(this, Store.K_API_OFF) == "1")
+                Store.remove(this, Store.K_API_OFF)
+            mark(SetupState.STEP_SCRIPT_API)
+        }
         if (codeSeen) mark(SetupState.STEP_SCRIPT)
         if (deploySeen) {
             mark(SetupState.STEP_SCRIPT_API)
@@ -311,7 +327,8 @@ class SetupActivity : Activity() {
             live && st.done(SetupState.STEP_FIREBASE))
         val done = booleanArrayOf(
             email != null,
-            st.done(SetupState.STEP_SCRIPT_API) || live,
+            Store.get(this, Store.K_API_OFF) != "1" &&
+                (st.done(SetupState.STEP_SCRIPT_API) || live),
             st.done(SetupState.STEP_SCRIPT) || live,
             st.done(SetupState.STEP_DEPLOYED) || live,
             live,
@@ -525,7 +542,8 @@ class SetupActivity : Activity() {
         // themselves under their picked Gmail; the app only opens the
         // right settings page and records their confirmation.
         val cApi = Ui.card(body)
-        val apiOn = st.done(SetupState.STEP_SCRIPT_API) || live
+        val apiOn = Store.get(this, Store.K_API_OFF) != "1" &&
+            (st.done(SetupState.STEP_SCRIPT_API) || live)
         stepHead(cApi, apiOn, "2 · Turn ON Apps Script API")
         if (apiOn) {
             Ui.text(cApi, "Done — Google will let the bridge script " +

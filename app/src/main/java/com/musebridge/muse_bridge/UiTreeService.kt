@@ -56,7 +56,6 @@ class UiTreeService : AccessibilityService() {
         try {
             if (EmailPicker.current(this) == null) return
             val st = SetupState.load(this)
-            if (st.done(SetupState.STEP_SCRIPT_API)) return
             val nodes = setupScreenNodes()
             if (nodes.none {
                     it.first.contains("Google Apps Script API") })
@@ -71,7 +70,31 @@ class UiTreeService : AccessibilityService() {
             val loneOff = nodes.any { it.first.equals("Off", true) }
             val on = (combinedOn && !combinedOff) ||
                 (loneOn && !loneOff && !combinedOff)
+            val off = (combinedOff && !combinedOn) ||
+                (loneOff && !loneOn && !combinedOn)
+            // Turned OFF later (owner's question 2026-12-13):
+            // the app must know and say so — step 2 un-ticks,
+            // the map stops claiming all-ready, and turning it
+            // back ON re-ticks and returns here by itself.
+            // No auto-return on OFF: the user is on the very
+            // page where they fix it.
+            if (off) {
+                if (Store.get(this, Store.K_API_OFF) != "1") {
+                    Store.put(this, Store.K_API_OFF, "1")
+                    st.unmark(SetupState.STEP_SCRIPT_API)
+                    SetupState.save(this, st)
+                    StepNotify.show(this, "⚠ Apps Script API is OFF",
+                        "Step 2 needs redoing — turn the toggle " +
+                            "ON (blue) on this page and the app " +
+                            "will tick it and bring you back.",
+                        SetupActivity::class.java, autoCancel = true)
+                }
+                return
+            }
             if (!on) return
+            val wasOff = Store.get(this, Store.K_API_OFF) == "1"
+            if (st.done(SetupState.STEP_SCRIPT_API) && !wasOff) return
+            Store.remove(this, Store.K_API_OFF)
             st.mark(SetupState.STEP_SCRIPT_API)
             SetupState.save(this, st)
             StepNotify.show(this, "OK ✓ Step 2 done",

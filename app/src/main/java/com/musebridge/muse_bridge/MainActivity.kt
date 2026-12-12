@@ -241,6 +241,8 @@ class MainActivity : Activity() {
                 else -> M
             },
             BridgeMapView.Node.BRIDGE to when {
+                Store.get(this, Store.K_API_OFF) == "1" ->
+                    BridgeMapView.State.BROKEN
                 !Store.isSetUp(this) -> M
                 sheetOk == false || tokenOk == false ->
                     BridgeMapView.State.BROKEN
@@ -299,6 +301,8 @@ class MainActivity : Activity() {
         )
         mapView.notes = mapOf(
             BridgeMapView.Node.BRIDGE to when {
+                Store.get(this, Store.K_API_OFF) == "1" ->
+                    "Apps Script API OFF — redo step 2"
                 sheetOk == false -> "not answering"
                 tokenOk == false -> "token mismatch"
                 else -> "sheet + script ok"
@@ -343,6 +347,8 @@ class MainActivity : Activity() {
         legendLine.text = when {
             BridgeClient.tokenExpired(this) ->
                 "● Token expired — open Connect Muse, tap New token"
+            Store.get(this, Store.K_API_OFF) == "1" ->
+                "⚠ Apps Script API is OFF — open Setup, redo step 2"
             !Store.hasEmail(this) -> "Pick your Gmail and the map goes live"
             sheetOk == false ->
                 "● Bridge not answering — tap the Google bridge box"
