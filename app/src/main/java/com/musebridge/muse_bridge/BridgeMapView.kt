@@ -179,7 +179,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
                     Ui.dp(context, 18).toFloat(),
                     Ui.dp(context, 18).toFloat(), paint)
                 paint.alpha = 255
-                label(x, y - r - Ui.dp(context, 14), "👆 Tap here")
+                label(x, y - r - Ui.dp(context, 14), "👇 Tap here")
             }
             if (scale > 1.6f) notes[node]?.let {
                 label(x, y + r + Ui.dp(context, 36), it)
