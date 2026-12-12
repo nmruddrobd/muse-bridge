@@ -15,7 +15,8 @@ import kotlin.concurrent.thread
 
 /** Guided setup (docs/NEW-DESIGN-PLAN.md).
  *
- *  Pick email -> copy template Sheet -> deploy (picture guide) ->
+ *  Pick email -> copy template Sheet -> turn ON Apps Script API ->
+ *  deploy (picture guide) ->
  *  paste URL -> done. The app asks Google for no permission at all;
  *  every link opens under the picked email (?authuser=). State is
  *  saved per email (SetupState), so re-entering shows ticks and
@@ -98,7 +99,7 @@ class SetupActivity : Activity() {
                 "Manual path: create a blank Sheet in your Drive, " +
                 "open Extensions → Apps Script, delete the sample " +
                 "code, paste the bridge code (button below), then " +
-                "continue to step 3.", 14.5f, p.accent)
+                "continue to step 3 (Apps Script API), then deploy.", 14.5f, p.accent)
             Ui.ghostButton(c2, "Copy bridge code") {
                 copy("Muse Bridge script", ScriptSource.CODE_GS)
             }
@@ -126,9 +127,50 @@ class SetupActivity : Activity() {
             }
         }
 
-        // ---- Step 3: deploy guide ----
+        // ---- Step 3: turn ON Apps Script API ----
+        // Without this toggle Google refuses to create/open the bound
+        // script ("Sorry, unable to open the file at this time"), so
+        // it is a real setup step, not a footnote. The user does it
+        // themselves under their picked Gmail; the app only opens the
+        // right settings page and records their confirmation.
+        val cApi = Ui.card(body)
+        val apiOn = st.done(SetupState.STEP_SCRIPT_API) || live
+        stepHead(cApi, apiOn, "3 · Turn ON Apps Script API")
+        if (apiOn) {
+            Ui.text(cApi, "Done — Google will let the bridge script " +
+                "open and deploy under $email.")
+            Ui.ghostButton(cApi, "Open the setting again") {
+                EmailPicker.open(this,
+                    "https://script.google.com/home/usersettings")
+            }
+        } else {
+            Ui.text(cApi, "Google keeps this OFF by default, and with " +
+                "it OFF the bridge script cannot be created or opened " +
+                "at all. Turn it ON once — it stays ON for your account:")
+            val apiSteps = listOf(
+                "Tap the button below — the settings page opens under $email.",
+                "Find the toggle labelled “Google Apps Script API”.",
+                "Tap the toggle so it turns ON (blue). Nothing else to save.",
+                "Come back here and tap “I turned it ON ✓”, then deploy."
+            )
+            apiSteps.forEachIndexed { i, t ->
+                Ui.text(cApi, "${i + 1}.  $t", 14.5f, p.text)
+            }
+            Ui.primaryButton(cApi, "Open Apps Script settings") {
+                EmailPicker.open(this,
+                    "https://script.google.com/home/usersettings")
+            }
+            Ui.ghostButton(cApi, "I turned it ON ✓") {
+                val s2 = SetupState.load(this)
+                s2.mark(SetupState.STEP_SCRIPT_API)
+                SetupState.save(this, s2)
+                show()
+            }
+        }
+
+        // ---- Step 4: deploy guide ----
         val c3 = Ui.card(body)
-        stepHead(c3, live, "3 · Deploy the bridge (one manual step)")
+        stepHead(c3, live, "4 · Deploy the bridge (one manual step)")
         if (live) {
             Ui.text(c3, "Done — the bridge is deployed and answering.")
         } else {
@@ -137,7 +179,7 @@ class SetupActivity : Activity() {
 
         // ---- Step 4: paste URL ----
         val c4 = Ui.card(body)
-        stepHead(c4, live, "4 · Paste the Web app URL")
+        stepHead(c4, live, "5 · Paste the Web app URL")
         if (live) {
             pairCard(c4)
         } else {
@@ -182,14 +224,14 @@ class SetupActivity : Activity() {
             "Gear icon → choose “Web app”.",
             "Execute as: Me.  Who has access: Anyone.",
             "Tap Deploy → Authorize access → pick your account → Allow.",
-            "Copy the Web app URL it shows (ends in /exec), then step 4."
+            "Copy the Web app URL it shows (ends in /exec), then step 5."
         )
         steps.forEachIndexed { i, s ->
             Ui.text(card, "${i + 1}.  $s", 14.5f, p.text)
         }
         Ui.text(card, "Why “Anyone”? Callers reach the script with your " +
             "secret token; without the token it answers nothing. The " +
-            "token is made in step 4 and lives only in your Sheet, " +
+            "token is made in step 5 and lives only in your Sheet, " +
             "this app, and the pair you hand to Muse.", 13.5f)
         Ui.primaryButton(card, "Open my Drive") {
             EmailPicker.open(this, "https://drive.google.com/drive/my-drive")
@@ -227,6 +269,7 @@ class SetupActivity : Activity() {
                     BridgeClient.PingState.LIVE -> {
                         val s2 = SetupState.load(this)
                         s2.mark(SetupState.STEP_COPIED)
+                        s2.mark(SetupState.STEP_SCRIPT_API)
                         s2.mark(SetupState.STEP_DEPLOYED)
                         s2.mark(SetupState.STEP_PING)
                         SetupState.save(this, s2)
@@ -311,7 +354,7 @@ class SetupActivity : Activity() {
         val st = SetupState.load(this)
         val card = Ui.card(body)
         val done = st.fbUrl != null
-        stepHead(card, done, "5 · Fast lane (optional, your Firebase)")
+        stepHead(card, done, "6 · Fast lane (optional, your Firebase)")
         if (done) {
             Ui.text(card, "Ready: ${st.fbUrl}")
             Ui.text(card, "Data travels through your own Firebase. " +

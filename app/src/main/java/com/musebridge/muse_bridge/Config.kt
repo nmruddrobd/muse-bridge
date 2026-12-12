@@ -5,7 +5,7 @@ package com.musebridge.muse_bridge
  *  builds the bridge inside their own Google account. */
 object Config {
 
-    const val APP_VERSION = "0.11.3"
+    const val APP_VERSION = "0.11.4"
 
     /** Public template Sheet (tabs + bound Apps Script). Lives in
      *  musebridgeapp@gmail.com, which holds ONLY this template.

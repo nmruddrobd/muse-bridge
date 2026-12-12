@@ -16,6 +16,7 @@ object SetupState {
 
     const val STEP_EMAIL = "email"
     const val STEP_COPIED = "copied"
+    const val STEP_SCRIPT_API = "script_api"
     const val STEP_SHEET = "sheet"
     const val STEP_SEEDED = "seeded"
     const val STEP_SCRIPT = "script"
