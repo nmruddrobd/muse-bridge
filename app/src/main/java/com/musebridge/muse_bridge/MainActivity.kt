@@ -538,8 +538,16 @@ class MainActivity : Activity() {
             setPadding(Ui.dp(this@MainActivity, 14), 0, 0, 0)
         }
         Ui.text(headTexts, "Muse Bridge", 18f, p.text, bold = true)
+        // Full email, never cut: smaller, wraps onto a second
+        // line instead of ellipsising (owner's screenshot).
         drawerEmail = Ui.text(headTexts,
-            Store.get(this, Store.K_EMAIL) ?: "No Gmail picked", 13f)
+            Store.get(this, Store.K_EMAIL) ?: "No Gmail picked", 11.5f)
+            .apply {
+                maxLines = 2
+                ellipsize = null
+                breakStrategy =
+                    android.text.Layout.BREAK_STRATEGY_SIMPLE
+            }
         head.addView(headTexts)
         side.addView(head)
         fun divider() {
@@ -643,6 +651,31 @@ class MainActivity : Activity() {
         }
         signOutBtn = Ui.ghostButton(signOutRow, "Forget Gmail ⏻") {
             drawerLayout.closeDrawers(); confirmSignOut() }
+        // Danger button (owner's design): red and glowing, so it
+        // can never be mistaken for an ordinary action. Full
+        // width and wrapping text, so the email in its label is
+        // shown whole, never cut.
+        signOutBtn.apply {
+            textSize = 12.5f
+            maxLines = 2
+            ellipsize = null
+            setTextColor(0xFFFCA5A5.toInt())
+            setShadowLayer(Ui.dp(this@MainActivity, 6).toFloat(),
+                0f, 0f, 0xFFFF4444.toInt())
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable
+                    .Orientation.LEFT_RIGHT,
+                intArrayOf(0xFF450A0A.toInt(), 0xFF7F1D1D.toInt()))
+                .apply {
+                    cornerRadius = Ui.dp(this@MainActivity, 14).toFloat()
+                    setStroke(Ui.dp(this@MainActivity, 2),
+                        0xFFEF4444.toInt())
+                }
+            elevation = Ui.dp(this@MainActivity, 10).toFloat()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
         side.addView(signOutRow)
         Ui.text(side, "Muse Bridge v" + try {
             packageManager.getPackageInfo(packageName, 0).versionName

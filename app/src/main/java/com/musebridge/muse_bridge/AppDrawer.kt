@@ -39,7 +39,13 @@ object AppDrawer {
         }
         Ui.text(headTexts, "Muse Bridge", 18f, p.text, bold = true)
         Ui.text(headTexts,
-            Store.get(activity, Store.K_EMAIL) ?: "No Gmail picked", 13f)
+            Store.get(activity, Store.K_EMAIL) ?: "No Gmail picked", 11.5f)
+            .apply {
+                maxLines = 2
+                ellipsize = null
+                breakStrategy =
+                    android.text.Layout.BREAK_STRATEGY_SIMPLE
+            }
         head.addView(headTexts)
         side.addView(head)
 
