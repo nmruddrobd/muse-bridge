@@ -41,6 +41,27 @@ class TokensActivity : Activity() {
     }
 
 
+    /** Pair card always on top — even when the bridge is not
+     *  answering, the owner can still copy the pair for Muse. */
+    private fun pairCard() {
+        val url = Store.get(this, Store.K_SCRIPT_URL) ?: return
+        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return
+        val p = Ui.palette(this)
+        val card = Ui.card(body)
+        Ui.label(card, "Your Muse pair — always here")
+        Ui.text(card, "Give this pair to Muse personally — never post " +
+            "it anywhere.", 14f)
+        Ui.primaryButton(card, "Copy message for Muse") {
+            copyText("Muse Bridge pair",
+                "Connect to my Muse Bridge. Guide: " +
+                "https://gist.github.com/nmruddrobd/" +
+                "475e1c95d347bf0c5c25f55670e39aaf\n$url\n$token")
+        }
+        Ui.ghostButton(card, "Copy pair only") {
+            copyText("Muse Bridge pair", "$url\n$token")
+        }
+    }
+
     private fun load() {
         body.removeAllViews()
         val p = Ui.palette(this)
@@ -53,6 +74,7 @@ class TokensActivity : Activity() {
                 .apply { gravity = Gravity.CENTER }
             return
         }
+        pairCard()
         val loading = Ui.card(body)
         Ui.text(loading, "Loading tokens from your bridge…", 14.5f)
         thread {
@@ -72,10 +94,10 @@ class TokensActivity : Activity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     body.removeAllViews()
+                    pairCard()
                     val card = Ui.card(body)
                     Ui.text(card, "Could not load the token list: " +
-                        "${e.message}\nYour pair above still works — " +
-                        "copy the message and send it to Muse.", 14.5f, p.error)
+                        "${e.message}", 14.5f, p.error)
                 }
             }
         }
@@ -83,6 +105,7 @@ class TokensActivity : Activity() {
 
     private fun showRows(rows: List<List<String>>) {
         body.removeAllViews()
+        pairCard()
         val p = Ui.palette(this)
         if (rows.isEmpty()) {
             val card = Ui.card(body)

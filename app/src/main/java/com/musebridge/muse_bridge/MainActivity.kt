@@ -16,6 +16,7 @@ import kotlin.concurrent.thread
 class MainActivity : Activity() {
 
     private var drawerEmail: TextView? = null
+    private var drawerStatus: TextView? = null
     private lateinit var mapView: BridgeMapView
     private lateinit var legendLine: TextView
     private var sshAwake: Boolean? = null
@@ -216,6 +217,7 @@ class MainActivity : Activity() {
             missing == 0 -> "● All ready — tap a yellow node to open its setting"
             else -> "● $missing step(s) left — tap a yellow node"
         }
+        updateDrawerStatus()
     }
 
     private fun onMapNode(node: BridgeMapView.Node) {
@@ -326,6 +328,25 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateDrawerStatus() {
+        val tv = drawerStatus ?: return
+        val p = Ui.palette(this)
+        val fb = Store.get(this, Store.K_FB_URL) != null
+        val line = when {
+            !Store.isSetUp(this) -> "○ Bridge not set up"
+            sheetOk == false -> "● Bridge not answering"
+            tokenOk == false -> "● Script approval pending"
+            sheetOk == true -> "● Bridge live"
+            else -> "◐ Bridge checking…"
+        }
+        tv.text = line + (if (fb) " · Fast lane ready" else " · Fast lane pending")
+        tv.setTextColor(when {
+            sheetOk == true && tokenOk != false -> p.success
+            sheetOk == false || tokenOk == false -> p.error
+            else -> p.textDim
+        })
+    }
+
     private fun buildDrawer(side: LinearLayout,
                             drawerLayout: androidx.drawerlayout.widget.DrawerLayout) {
         val p = Ui.palette(this)
@@ -392,20 +413,8 @@ class MainActivity : Activity() {
         divider()
         Ui.label(side, "Status")
         val fb = Store.get(this, Store.K_FB_URL) != null
-        val bridgeLine = when {
-            !Store.isSetUp(this) -> "○ Bridge not set up"
-            sheetOk == false -> "● Bridge not answering"
-            tokenOk == false -> "● Script approval pending"
-            sheetOk == true -> "● Bridge live"
-            else -> "◐ Bridge checking…"
-        }
-        Ui.text(side, bridgeLine +
-            (if (fb) " · Fast lane ready" else " · Fast lane pending"), 14.5f,
-            when {
-                sheetOk == true && tokenOk != false -> p.success
-                sheetOk == false || tokenOk == false -> p.error
-                else -> p.textDim
-            })
+        drawerStatus = Ui.text(side, "", 14.5f)
+        updateDrawerStatus()
         Ui.text(side, (if (UiTreeService.instance != null) "●" else "○") +
             " UI control   " +
             (if (PowerMode.shizukuGranted()) "●" else "○") + " Shizuku   " +
