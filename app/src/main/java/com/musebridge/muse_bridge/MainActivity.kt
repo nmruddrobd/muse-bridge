@@ -168,9 +168,15 @@ class MainActivity : Activity() {
             },
             BridgeMapView.Node.NOTIF to if (notifOn) D else M,
             BridgeMapView.Node.BATTERY to if (batteryOk) D else M,
-            // MIUI never lets apps read the Autostart toggle:
-            // optional grey forever, never a false green.
-            BridgeMapView.Node.AUTOSTART to O,
+            // Autostart state is read from the MIUI settings
+            // screen by the accessibility service when the user
+            // opens it; unseen stays grey, never a false green.
+            BridgeMapView.Node.AUTOSTART to when (
+                Store.get(this, Store.K_AUTOSTART_SEEN)) {
+                "on" -> D
+                "off" -> M
+                else -> O
+            },
             BridgeMapView.Node.UICONTROL to when {
                 UiTreeService.instance != null -> D
                 powerCovered -> N
@@ -216,6 +222,12 @@ class MainActivity : Activity() {
                 callerAlive == true -> "ping answered"
                 Store.isSetUp(this) -> "sleeping"
                 else -> "not set up"
+            },
+            BridgeMapView.Node.AUTOSTART to when (
+                Store.get(this, Store.K_AUTOSTART_SEEN)) {
+                "on" -> "autostart ON — verified"
+                "off" -> "autostart OFF — tap to fix"
+                else -> "tap to verify in MIUI settings"
             },
             BridgeMapView.Node.PHONE to
                 if (sshAwake == true) "sshd awake" else "sshd asleep"

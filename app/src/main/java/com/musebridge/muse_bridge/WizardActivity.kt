@@ -72,10 +72,18 @@ class WizardActivity : Activity() {
         }
         row("3 · Autostart (MIUI)",
             "Lets the bridge come back after a reboot or a kill. " +
-                "MIUI does not let apps read this toggle, so the " +
-                "app can never honestly say Done — check it " +
-                "yourself in the screen this opens.",
-            { "check" }) {
+                "Tap to open the MIUI screen and turn it ON — " +
+                "the app reads the toggle there and verifies it.",
+            { when (Store.get(this, Store.K_AUTOSTART_SEEN)) {
+                "on" -> true
+                "off" -> false
+                else -> "check"
+            } },
+            { when (Store.get(this, Store.K_AUTOSTART_SEEN)) {
+                "on" -> "Autostart: ● ON — verified on the MIUI screen"
+                "off" -> "Autostart: ○ OFF — tap and turn it ON"
+                else -> "Autostart: not verified yet — tap to open"
+            } }) {
             val intents = listOf(
                 Intent().setComponent(ComponentName(
                     "com.miui.securitycenter",

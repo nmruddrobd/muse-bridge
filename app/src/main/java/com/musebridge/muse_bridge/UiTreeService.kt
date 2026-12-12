@@ -32,6 +32,63 @@ class UiTreeService : AccessibilityService() {
     override fun onDestroy() { if (instance == this) instance = null; super.onDestroy() }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         lastEventAt = System.currentTimeMillis()
+        detectAutostart(event?.packageName?.toString())
+    }
+
+    @Volatile private var lastAutostartScan = 0L
+
+    /** MIUI has no API to read the Autostart toggle, but when the
+     *  user opens that settings screen this service can see the
+     *  toggle itself. Only the toggle state is kept ("on"/"off");
+     *  nothing else from the screen is stored or logged. */
+    private fun detectAutostart(pkg: String?) {
+        if (pkg != "com.miui.securitycenter" &&
+            pkg != "com.android.settings") return
+        val now = System.currentTimeMillis()
+        if (now - lastAutostartScan < 800) return
+        lastAutostartScan = now
+        try {
+            data class Seen(val text: String, val cy: Int,
+                            val checkable: Boolean, val checked: Boolean)
+            val nodes = mutableListOf<Seen>()
+            val rect = Rect()
+            fun walk(n: AccessibilityNodeInfo?) {
+                if (n == null || nodes.size >= 400) return
+                val text = (n.text?.toString()
+                    ?: n.contentDescription?.toString() ?: "")
+                    .replace("\n", " ").trim()
+                if (!n.isPassword &&
+                    (text.isNotEmpty() || n.isCheckable)) {
+                    n.getBoundsInScreen(rect)
+                    nodes.add(Seen(text, rect.centerY(),
+                        n.isCheckable, n.isChecked))
+                }
+                for (i in 0 until n.childCount) walk(n.getChild(i))
+            }
+            walk(rootInActiveWindow)
+            for (w in windows) walk(w.root)
+            val screenHasAutostart = nodes.any {
+                it.text.contains("autostart", ignoreCase = true) }
+            if (!screenHasAutostart) return
+            // The toggle on the same row as the "Autostart" label
+            // (app-info screen) or the "Muse Bridge" label
+            // (autostart list screen).
+            val labels = nodes.filter {
+                it.text.equals("Autostart", ignoreCase = true) ||
+                    it.text.equals("Muse Bridge", ignoreCase = true) }
+            val toggles = nodes.filter { it.checkable }
+            var best: Seen? = null
+            var bestDist = Int.MAX_VALUE
+            for (label in labels) for (t in toggles) {
+                val d = kotlin.math.abs(t.cy - label.cy)
+                if (d < bestDist) { bestDist = d; best = t }
+            }
+            val rowPx = (80 * resources.displayMetrics.density).toInt()
+            if (best != null && bestDist <= rowPx) {
+                Store.put(this, Store.K_AUTOSTART_SEEN,
+                    if (best.checked) "on" else "off")
+            }
+        } catch (e: Exception) { /* detection is best-effort */ }
     }
     override fun onInterrupt() {}
 
