@@ -392,9 +392,20 @@ class MainActivity : Activity() {
         divider()
         Ui.label(side, "Status")
         val fb = Store.get(this, Store.K_FB_URL) != null
-        Ui.text(side, (if (Store.isSetUp(this)) "● Bridge live" else "○ Bridge not set up") +
+        val bridgeLine = when {
+            !Store.isSetUp(this) -> "○ Bridge not set up"
+            sheetOk == false -> "● Bridge not answering"
+            tokenOk == false -> "● Script approval pending"
+            sheetOk == true -> "● Bridge live"
+            else -> "◐ Bridge checking…"
+        }
+        Ui.text(side, bridgeLine +
             (if (fb) " · Fast lane ready" else " · Fast lane pending"), 14.5f,
-            if (Store.isSetUp(this)) p.success else p.textDim)
+            when {
+                sheetOk == true && tokenOk != false -> p.success
+                sheetOk == false || tokenOk == false -> p.error
+                else -> p.textDim
+            })
         Ui.text(side, (if (UiTreeService.instance != null) "●" else "○") +
             " UI control   " +
             (if (PowerMode.shizukuGranted()) "●" else "○") + " Shizuku   " +

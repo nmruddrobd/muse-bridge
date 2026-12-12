@@ -20,7 +20,14 @@ import java.util.Locale
 object BridgeClient {
 
     class BridgeException(val code: Int, val body: String) :
-        Exception("HTTP $code: ${body.take(200)}")
+        Exception(when (code) {
+            404 -> "Bridge not found (404) — the deployment may have " +
+                "been deleted. Open setup and paste a fresh URL."
+            401, 403 -> "Bridge approval pending ($code) — open setup " +
+                "and finish the script approval."
+            else -> "Bridge answered with an error ($code). " +
+                "Open setup to see the exact state."
+        })
 
     /* ---------------- tokens ---------------- */
 
