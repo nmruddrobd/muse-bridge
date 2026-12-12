@@ -14,7 +14,9 @@ class UsageActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = Ui.screen(this, "Log", "Usage")
+        val root = Ui.screen(this, "Log", "Usage",
+            drawer = { side, layout ->
+                AppDrawer.build(this, side, layout, "Usage") })
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(body)
         Ui.animateIn(root)

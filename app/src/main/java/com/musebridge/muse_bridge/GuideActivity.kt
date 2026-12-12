@@ -27,7 +27,9 @@ class GuideActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val p = Ui.palette(this)
-        val root = Ui.screen(this, "Guide", "How it works")
+        val root = Ui.screen(this, "Guide", "How it works",
+            drawer = { side, layout ->
+                AppDrawer.build(this, side, layout, "Termux SSH guide") })
         val story = Ui.card(root)
         Ui.label(story, "The story in 10 seconds")
         Ui.text(story, "📱 Your phone  →  ☁️ your Google bridge  →  🤖 Muse", 16f, p.text, bold = true)

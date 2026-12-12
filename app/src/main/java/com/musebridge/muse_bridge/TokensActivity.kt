@@ -23,7 +23,9 @@ class TokensActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = Ui.screen(this, "Connect", "Connect Muse")
+        val root = Ui.screen(this, "Connect", "Connect Muse",
+            drawer = { side, layout ->
+                AppDrawer.build(this, side, layout, "Connect Muse") })
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(body)
         Ui.animateIn(root)
