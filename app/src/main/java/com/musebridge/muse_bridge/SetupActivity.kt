@@ -108,12 +108,23 @@ class SetupActivity : Activity() {
         val screen = nodes.joinToString("\n") { it.first }
 
         // Step 2 marker: the API row on screen saying On / checked.
+        // Live-verified 2026-12-13: Google renders the whole row as
+        // ONE button node whose text is "Google Apps Script API On"
+        // (or "... Off") — there is no separate "On" node and the
+        // node is not checkable, so looking for a lone "On" beside
+        // the label never matched and the wizard never advanced.
+        val apiCombinedOn = nodes.any {
+            Regex("""(?i)Google Apps Script API\W+On\b""")
+                .containsMatchIn(it.first)
+        }
         val apiRow = nodes.firstOrNull {
-            it.first.contains("Google Apps Script API") }
-        val apiSeenOn = apiRow != null && nodes.any {
+            it.first.contains("Google Apps Script API") &&
+                !Regex("""(?i)Google Apps Script API\W+Off\b""")
+                    .containsMatchIn(it.first) }
+        val apiSeenOn = apiCombinedOn || (apiRow != null && nodes.any {
             kotlin.math.abs(it.second - apiRow.second) < 160 &&
                 (it.first.equals("On", true) || it.third)
-        }
+        })
         // Step 3 marker: bridge code visible in the editor.
         // Only the code itself proves step 3 — a project name
         // or a Deploy button on screen does not.
@@ -440,7 +451,10 @@ class SetupActivity : Activity() {
                 "Tap the button below — the settings page opens under $email.",
                 "Find the toggle labelled “Google Apps Script API”.",
                 "Tap the toggle so it turns ON (blue). Nothing else to save.",
-                "Come back here and tap “I turned it ON ✓”, then step 3."
+                "The app checks by itself every few seconds — " +
+                    "when the row says On, step 2 ticks and moves " +
+                    "to step 3 on its own. (If it does not, come " +
+                    "back and tap “I turned it ON ✓”.)"
             )
             apiSteps.forEachIndexed { i, t ->
                 Ui.text(cApi, "${i + 1}.  $t", 14.5f, p.text)
@@ -452,6 +466,10 @@ class SetupActivity : Activity() {
                 EmailPicker.open(this,
                     "https://script.google.com/home/usersettings")
             }
+            if (UiTreeService.instance == null) Ui.text(cApi,
+                "Note: automatic checking needs UI control " +
+                    "(Accessibility) on — without it, use the " +
+                    "“I turned it ON ✓” button below.", 13.5f, p.textDim)
             Ui.ghostButton(cApi, "I turned it ON ✓") {
                 val s2 = SetupState.load(this)
                 s2.mark(SetupState.STEP_SCRIPT_API)
@@ -690,7 +708,7 @@ class SetupActivity : Activity() {
 
         val reasons = listOf(
             "Pick your Gmail first — then Next opens.",
-            "Turn the API ON and tap “I turned it ON ✓” — then Next opens.",
+            "Turn the API ON — the app sees “On” and Next opens by itself.",
             "Paste the code and tap “I pasted the code ✓” — then Next opens.",
             "Deploy and tap “I deployed ✓” — then Next opens.",
             "Paste the URL and connect — then Next opens.",
