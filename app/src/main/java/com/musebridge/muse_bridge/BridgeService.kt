@@ -306,6 +306,15 @@ class BridgeService : Service() {
                     Thread.sleep(15000)
                     continue
                 }
+                if (BridgeClient.tokenExpired(this)) {
+                    // Recover state: Firebase space closed, shown
+                    // plainly on the map; no silent Sheet path.
+                    Store.put(this, Store.K_FB_ERROR,
+                        "Token expired — tap New token in Connect Muse")
+                    setState("Token expired — tap New token")
+                    Thread.sleep(5000)
+                    continue
+                }
                 val fb = Store.get(this, Store.K_FB_URL)
                 if (fb == null) {
                     // No Sheet fallback (owner's decision): without
@@ -405,6 +414,7 @@ class BridgeService : Service() {
                 return true
             }
             sessionId = session
+            BridgeClient.touchToken(this)
             firebase = "$fb/s/$space/$session"
             lastActivityMs = System.currentTimeMillis()
             sessionLabel = req.optString("label", "Muse")

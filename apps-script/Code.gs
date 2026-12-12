@@ -16,12 +16,13 @@
  *
  * Sheet layout
  *   Info:     key | value            (device name, created-at, version)
- *   Tokens:   Label | TokenHash | Created | Revoked (TRUE/FALSE)
+ *   Tokens:   Label | TokenHash | Created | Revoked | LastUsed | Expires
  *   Requests: Id | Time | Label | Action | Status | Payload | Answer
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.6.0';
+var BRIDGE_VERSION = '0.7.0';
+var TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // sliding expiry
 var SHEETS = {
   INFO: 'Info',
   TOKENS: 'Tokens',
@@ -31,7 +32,7 @@ var SHEETS = {
 };
 var HEADERS = {
   Info: ['Key', 'Value'],
-  Tokens: ['Label', 'TokenHash', 'Created', 'Revoked'],
+  Tokens: ['Label', 'TokenHash', 'Created', 'Revoked', 'LastUsed', 'Expires'],
   Requests: ['Id', 'Time', 'Label', 'Action', 'Status', 'Payload', 'Answer'],
   Log: ['Time', 'Label', 'Action', 'Result'],
   Stream: ['Session', 'Seq', 'From', 'Data', 'Time']
@@ -93,6 +94,11 @@ function setup() {
       sh.appendRow(HEADERS[name]);
     }
   });
+  var tok = ss.getSheetByName('Tokens');
+  if (tok) {
+    if (!tok.getRange(1, 5).getValue()) tok.getRange(1, 5).setValue('LastUsed');
+    if (!tok.getRange(1, 6).getValue()) tok.getRange(1, 6).setValue('Expires');
+  }
   // Remove the default empty sheet if it is still there and unused.
   var def = ss.getSheetByName('Sheet1');
   if (def && def.getLastRow() === 0 && ss.getSheets().length > 1) {
@@ -132,6 +138,7 @@ function doPost(e) {
     }
 
     if (body.action === 'claim') return claim_(body);
+    if (body.action === 'recover_token') return recoverToken_(body);
 
     var auth = authenticate_(body.token || '');
     if (!auth.ok) {
@@ -143,6 +150,7 @@ function doPost(e) {
       case 'ping':
         log_(auth.label, 'ping', 'ok');
         return json_({ ok: true, label: auth.label, version: BRIDGE_VERSION,
+          token_expires: auth.expires,
           duplicate_sheets: duplicateSheets_() });
 
       case 'info': {
@@ -188,11 +196,17 @@ function doPost(e) {
         var list = [];
         for (var li = 1; li < lrows.length; li++) {
           if (!String(lrows[li][0])) continue;
+          var ldates = tokenDates_(lrows[li]);
           list.push({
             label: String(lrows[li][0]),
             created: String(lrows[li][2]),
             revoked: lrows[li][3] === true ||
-              String(lrows[li][3]).toUpperCase() === 'TRUE'
+              String(lrows[li][3]).toUpperCase() === 'TRUE',
+            last_used: new Date(ldates.lastUsed).toISOString(),
+            expires: new Date(ldates.expires).toISOString(),
+            expired: Date.now() > ldates.expires,
+            days_left: Math.max(0,
+              Math.ceil((ldates.expires - Date.now()) / 86400000))
           });
         }
         return json_({ ok: true, tokens: list });
@@ -204,8 +218,10 @@ function doPost(e) {
         if (!alabel || !/^[0-9a-f]{64}$/.test(ahash)) {
           return json_({ ok: false, error: 'bad_label_or_hash' });
         }
+        var aNow = new Date().toISOString();
         sheet_(SHEETS.TOKENS).appendRow(
-          [alabel, ahash, new Date().toISOString(), false]);
+          [alabel, ahash, aNow, false, aNow,
+           new Date(Date.now() + TOKEN_TTL_MS).toISOString()]);
         log_(auth.label, 'token_add', alabel);
         return json_({ ok: true });
       }
@@ -302,6 +318,7 @@ function claim_(body) {
     var revoked = rows[i][3] === true ||
       String(rows[i][3]).toUpperCase() === 'TRUE';
     if (String(rows[i][1]) === hash && !revoked) {
+      touchToken_(i + 1);
       return json_({ ok: true, already: true, label: String(rows[i][0]),
         duplicate_sheets: duplicateSheets_() });
     }
@@ -310,8 +327,10 @@ function claim_(body) {
       return json_({ ok: false, error: 'already_claimed' });
     }
   }
+  var nowIso = new Date().toISOString();
   sheet_(SHEETS.TOKENS).appendRow(
-    [label, hash, new Date().toISOString(), false]);
+    [label, hash, nowIso, false, nowIso,
+     new Date(Date.now() + TOKEN_TTL_MS).toISOString()]);
   setInfo_('status', 'online');
   log_(label, 'claim', 'ok');
   return json_({ ok: true, label: label,
@@ -354,6 +373,56 @@ function streamSheet_() {
   return sh;
 }
 
+function tokenDates_(row) {
+  var last = row[4] ? new Date(row[4]).getTime()
+    : new Date(row[2]).getTime();
+  if (isNaN(last)) last = Date.now();
+  return { lastUsed: last, expires: last + TOKEN_TTL_MS };
+}
+
+function touchToken_(sheetRow) {
+  var now = Date.now();
+  var sh = sheet_(SHEETS.TOKENS);
+  var prev = sh.getRange(sheetRow, 5).getValue();
+  var prevMs = prev ? new Date(prev).getTime() : 0;
+  if (now - prevMs > 3600000) { // at most one write per hour
+    sh.getRange(sheetRow, 5).setValue(new Date(now).toISOString());
+    sh.getRange(sheetRow, 6)
+      .setValue(new Date(now + TOKEN_TTL_MS).toISOString());
+  }
+}
+
+/** Recover: proof is holding the old token itself (even expired).
+ *  Same Sheet, same label, new hash; the old token dies at once.
+ *  A revoked token cannot recover. */
+function recoverToken_(body) {
+  var oldHash = sha256Hex_(String(body.old_token || ''));
+  var newHash = String(body.token_hash || '');
+  if (!/^[0-9a-f]{64}$/.test(newHash)) {
+    return json_({ ok: false, error: 'bad_hash' });
+  }
+  setup();
+  var rows = sheet_(SHEETS.TOKENS).getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][1]) === oldHash) {
+      var revoked = rows[i][3] === true ||
+        String(rows[i][3]).toUpperCase() === 'TRUE';
+      if (revoked) return json_({ ok: false, error: 'token_revoked' });
+      var nowIso = new Date().toISOString();
+      var sh = sheet_(SHEETS.TOKENS);
+      sh.getRange(i + 1, 2).setValue(newHash);
+      sh.getRange(i + 1, 4).setValue(false);
+      sh.getRange(i + 1, 5).setValue(nowIso);
+      sh.getRange(i + 1, 6)
+        .setValue(new Date(Date.now() + TOKEN_TTL_MS).toISOString());
+      log_(String(rows[i][0]), 'recover_token', 'ok');
+      return json_({ ok: true, label: String(rows[i][0]),
+        expires: new Date(Date.now() + TOKEN_TTL_MS).toISOString() });
+    }
+  }
+  return json_({ ok: false, error: 'bad_token' });
+}
+
 function authenticate_(plainToken) {
   if (!plainToken) return { ok: false, label: 'UNKNOWN', error: 'missing_token' };
   if (!ss_()) return { ok: false, label: 'UNKNOWN', error: 'not_claimed' };
@@ -365,7 +434,14 @@ function authenticate_(plainToken) {
     var revoked = rows[i][3] === true || String(rows[i][3]).toUpperCase() === 'TRUE';
     if (stored === hash) {
       if (revoked) return { ok: false, label: label, error: 'token_revoked' };
-      return { ok: true, label: label };
+      var dates = tokenDates_(rows[i]);
+      if (Date.now() > dates.expires) {
+        return { ok: false, label: label, error: 'token_expired',
+          expires: new Date(dates.expires).toISOString() };
+      }
+      touchToken_(i + 1); // sliding expiry: use extends life
+      return { ok: true, label: label,
+        expires: new Date(Date.now() + TOKEN_TTL_MS).toISOString() };
     }
   }
   return { ok: false, label: 'UNKNOWN', error: 'bad_token' };

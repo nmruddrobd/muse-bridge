@@ -38,6 +38,46 @@ object BridgeClient {
             Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
     }
 
+    /* Token expiry (owner's design): 30 days, sliding — every
+     * real use pushes the expiry forward. Unused for 30 days the
+     * token goes to recover state: Firebase space closed, app
+     * shows it plainly, "New token" recovers via the script. */
+    const val TOKEN_TTL_MS = 30L * 24 * 60 * 60 * 1000
+    const val TOKEN_WARN_MS = 7L * 24 * 60 * 60 * 1000
+
+    fun tokenLastUsed(ctx: Context): Long =
+        Store.get(ctx, Store.K_TOKEN_LAST_USED)?.toLongOrNull() ?: 0L
+
+    fun tokenExpiresAt(ctx: Context): Long {
+        val last = tokenLastUsed(ctx)
+        return if (last == 0L) 0L else last + TOKEN_TTL_MS
+    }
+
+    fun tokenExpired(ctx: Context): Boolean {
+        val exp = tokenExpiresAt(ctx)
+        return exp != 0L && System.currentTimeMillis() > exp
+    }
+
+    fun tokenDaysLeft(ctx: Context): Long {
+        val exp = tokenExpiresAt(ctx)
+        if (exp == 0L) return 30L
+        return maxOf(0L, (exp - System.currentTimeMillis() +
+            86399999L) / 86400000L)
+    }
+
+    fun tokenExpiringSoon(ctx: Context): Boolean {
+        val exp = tokenExpiresAt(ctx)
+        return exp != 0L && !tokenExpired(ctx) &&
+            exp - System.currentTimeMillis() < TOKEN_WARN_MS
+    }
+
+    /** Record real use (throttled to one write per hour). */
+    fun touchToken(ctx: Context) {
+        val now = System.currentTimeMillis()
+        if (now - tokenLastUsed(ctx) > 3600000L)
+            Store.put(ctx, Store.K_TOKEN_LAST_USED, now.toString())
+    }
+
     fun sha256Hex(text: String): String =
         MessageDigest.getInstance("SHA-256")
             .digest(text.toByteArray(Charsets.UTF_8))
@@ -108,6 +148,14 @@ object BridgeClient {
             .put("token_hash", sha256Hex(token))
             .put("label", "Muse"))
 
+    /** Recover an expired (or any) own token: proof is holding
+     *  the old token; script swaps the hash in the same Sheet. */
+    fun recoverToken(scriptUrl: String, oldToken: String,
+                     freshToken: String): JSONObject =
+        call(scriptUrl, oldToken, "recover_token", JSONObject()
+            .put("old_token", oldToken)
+            .put("token_hash", sha256Hex(freshToken)))
+
     enum class PingState { LIVE, WAITING_APPROVAL, BAD_TOKEN,
         ALREADY_CLAIMED, WRONG_URL, UNREACHABLE }
 
@@ -130,6 +178,11 @@ object BridgeClient {
                 res.optString("error") == "token_revoked" ->
                     PingResult(PingState.BAD_TOKEN,
                         "This token was revoked in the sheet.")
+                res.optString("error") == "token_expired" ->
+                    PingResult(PingState.BAD_TOKEN,
+                        "Token expired (unused for 30 days). " +
+                            "Open Connect Muse and tap New token " +
+                            "to recover — same Sheet, same project.")
                 else -> PingResult(PingState.WRONG_URL,
                     "Unexpected answer: ${res.optString("error", "unknown")}")
             }

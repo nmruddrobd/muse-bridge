@@ -143,6 +143,8 @@ class MainActivity : Activity() {
                 else -> D
             },
             BridgeMapView.Node.CALLER to when {
+                BridgeClient.tokenExpired(this) ->
+                    BridgeMapView.State.BROKEN
                 Store.get(this, Store.K_MUSE_TOKEN) == null ||
                     !Store.isSetUp(this) -> BridgeMapView.State.BROKEN
                 callerAlive == true -> D
@@ -194,6 +196,11 @@ class MainActivity : Activity() {
                 else -> "checking"
             },
             BridgeMapView.Node.CALLER to when {
+                BridgeClient.tokenExpired(this) ->
+                    "token expired — New token"
+                BridgeClient.tokenExpiringSoon(this) ->
+                    "token expires in " +
+                        "${BridgeClient.tokenDaysLeft(this)}d"
                 callerAlive == true -> "ping answered"
                 Store.isSetUp(this) -> "sleeping"
                 else -> "not set up"
@@ -206,6 +213,8 @@ class MainActivity : Activity() {
         mapView.invalidate()
         val missing = mapView.states.values.count { it == M || it == BridgeMapView.State.BROKEN }
         legendLine.text = when {
+            BridgeClient.tokenExpired(this) ->
+                "● Token expired — open Connect Muse, tap New token"
             !Store.hasEmail(this) -> "Pick your Gmail and the map goes live"
             sheetOk == false ->
                 "● Bridge not answering — tap the Google bridge box"
@@ -219,6 +228,9 @@ class MainActivity : Activity() {
                 "● Firebase problem: " +
                     (Store.get(this, Store.K_FB_ERROR)
                         ?: "database refused the test")
+            BridgeClient.tokenExpiringSoon(this) ->
+                "⚠ Token expires in ${BridgeClient.tokenDaysLeft(this)} " +
+                    "day(s) if unused — using the bridge extends it"
             callerAlive != true && Store.isSetUp(this) ->
                 "● Muse is sleeping — send the pair from Connect Muse"
             sshAwake != true && Store.isSetUp(this) ->

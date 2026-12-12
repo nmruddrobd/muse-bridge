@@ -60,6 +60,73 @@ class TokensActivity : Activity() {
         Ui.ghostButton(card, "Copy pair only") {
             copyText("Muse Bridge pair", "$url\n$token")
         }
+        // Token expiry (30 days, sliding): shown plainly. The
+        // "New token" recover button appears ONLY when the token
+        // has expired (owner's design) — hidden in normal use.
+        when {
+            BridgeClient.tokenExpired(this) -> {
+                Ui.text(card, "✕ Token expired — unused for 30 days. " +
+                    "Firebase is closed until you recover. Same " +
+                    "Sheet, same project, no duplicates.",
+                    15f, p.error, bold = true)
+                Ui.primaryButton(card, "New token") { confirmRecover() }
+            }
+            BridgeClient.tokenExpiringSoon(this) -> {
+                Ui.text(card, "⚠ Token expires in " +
+                    "${BridgeClient.tokenDaysLeft(this)} day(s) if " +
+                    "unused. Using the bridge extends it by 30 days.",
+                    14.5f, p.error, bold = true)
+            }
+            else -> {
+                Ui.text(card, "Token valid — " +
+                    "${BridgeClient.tokenDaysLeft(this)} day(s) left; " +
+                    "every use extends it to 30 days.", 13.5f)
+            }
+        }
+    }
+
+    /** Recover: script swaps the hash in the same Sheet (proof is
+     *  holding the old token), Firebase space follows the new
+     *  token, pair card updates with Copy-for-Muse. */
+    private fun confirmRecover() {
+        Ui.dialog(this, "New token?",
+            "A fresh Muse token is made in the same Sheet and " +
+                "project — no duplicates. The old token stops " +
+                "working at once; hand Muse the new pair after.",
+            "New token", { recover() }, "Cancel", null)
+    }
+
+    private fun recover() {
+        thread {
+            try {
+                val url = Store.get(this, Store.K_SCRIPT_URL)!!
+                val old = Store.get(this, Store.K_MUSE_TOKEN)!!
+                val fresh = BridgeClient.newToken()
+                val res = BridgeClient.recoverToken(url, old, fresh)
+                if (!res.optBoolean("ok")) throw IllegalStateException(
+                    res.optString("error", "recover refused"))
+                val st = SetupState.load(this)
+                st.museToken = fresh
+                SetupState.save(this, st)
+                Store.put(this, Store.K_TOKEN_LAST_USED,
+                    System.currentTimeMillis().toString())
+                Store.remove(this, Store.K_FB_ERROR)
+                BridgeLog.add(this, "Token recovered (new token)")
+                runOnUiThread {
+                    Toast.makeText(this,
+                        "New token ready ✓ Copy the new pair for Muse",
+                        Toast.LENGTH_LONG).show()
+                    load()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this,
+                        "Recover failed: ${e.message}",
+                        Toast.LENGTH_LONG).show()
+                    load()
+                }
+            }
+        }
     }
 
     private fun load() {
@@ -88,7 +155,10 @@ class TokensActivity : Activity() {
                     val o = arr.getJSONObject(i)
                     rows.add(listOf(o.optString("label"), "",
                         o.optString("created"),
-                        if (o.optBoolean("revoked")) "TRUE" else "FALSE"))
+                        if (o.optBoolean("revoked")) "TRUE" else "FALSE",
+                        o.optString("expires"),
+                        if (o.optBoolean("expired")) "EXPIRED"
+                        else o.optInt("days_left", 30).toString()))
                 }
                 runOnUiThread { showRows(rows) }
             } catch (e: Exception) {
@@ -96,8 +166,11 @@ class TokensActivity : Activity() {
                     body.removeAllViews()
                     pairCard()
                     val card = Ui.card(body)
-                    Ui.text(card, "Could not load the token list: " +
-                        "${e.message}", 14.5f, p.error)
+                    val msg = e.message ?: ""
+                    Ui.text(card, if (msg.contains("token_expired"))
+                        "Token expired — tap New token above to recover."
+                        else "Could not load the token list: $msg",
+                        14.5f, p.error)
                 }
             }
         }
@@ -115,23 +188,34 @@ class TokensActivity : Activity() {
             val label = row.getOrElse(0) { "" }
             val created = row.getOrElse(2) { "" }
             val revoked = row.getOrElse(3) { "" }.uppercase() == "TRUE"
+            val expires = row.getOrElse(4) { "" }
+            val expiryState = row.getOrElse(5) { "" }
+            val expired = expiryState == "EXPIRED"
             val card = Ui.card(body)
             val head = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             Ui.text(head, label, 17f, p.text, bold = true)
-            Ui.chip(head, if (revoked) "REVOKED" else "ACTIVE",
-                if (revoked) p.error else p.success)
+            Ui.chip(head, when {
+                    revoked -> "REVOKED"
+                    expired -> "EXPIRED"
+                    else -> "ACTIVE"
+                }, if (revoked || expired) p.error else p.success)
             card.addView(head)
             Ui.text(card, "Created $created", 13f)
+            if (expires.isNotEmpty()) Ui.text(card,
+                if (expired) "Expired $expires — recover with New token"
+                else "Expires $expires ($expiryState day(s) left, " +
+                    "use extends it)", 13f,
+                if (expired) p.error else p.text)
             if (!revoked) {
                 Ui.ghostButton(card, "Revoke this token") {
                     confirmRevoke(label, i + 2)
                 }
             }
         }
-        Ui.primaryButton(body, "+  New token") { askLabel() }
+        Ui.ghostButton(body, "+  New caller token") { askLabel() }
         Ui.ghostButton(body, "Add a caller's public key") { askPublicKey() }
         Ui.text(body, "A caller needs two things: a token (above) and their " +
             "public key installed in Termux. The caller gives you the key; " +

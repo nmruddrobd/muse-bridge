@@ -27,6 +27,7 @@ object Store {
     const val K_FB_PROJECT = "fb_project"
     const val K_FB_URL = "fb_url"
     const val K_FB_ERROR = "fb_error" // last Firebase problem, shown on live map
+    const val K_TOKEN_LAST_USED = "token_last_used"
     const val K_WIZARD_DONE = "wizard_done"
     const val K_AUTOSTART_SEEN = "autostart_seen"
     const val K_RECENTS_SEEN = "recents_seen"

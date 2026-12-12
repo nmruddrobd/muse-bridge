@@ -807,6 +807,7 @@ class SetupActivity : Activity() {
                         s2.mark(SetupState.STEP_DEPLOYED)
                         s2.mark(SetupState.STEP_PING)
                         SetupState.save(this, s2)
+                        BridgeClient.touchToken(this)
                         BridgeLog.add(this, "Bridge live via guided setup")
                         show()
                     }
@@ -1196,6 +1197,7 @@ class SetupActivity : Activity() {
                 netBusy = false
                 runOnUiThread {
                     if (ok) {
+                        BridgeClient.touchToken(this)
                         lastCheckText = "Firebase live ✓"
                         lastFbError = null
                         val s2 = SetupState.load(this)
