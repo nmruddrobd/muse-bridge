@@ -191,7 +191,9 @@ class SetupActivity : Activity() {
                 "⚠ Do NOT tap inside the code text — the writing " +
                 "zooms big. Tap OUTSIDE the text (green ✓ area), " +
                 "then select all + paste with the keyboard, so it " +
-                "stays small. Save, then come back here.")
+                "stays small. If it did zoom big: pinch with two " +
+                "fingers just below the URL bar to zoom back out. " +
+                "Save, then come back here.")
             Ui.primaryButton(cScript, "Copy bridge code") {
                 copy("Muse Bridge script", ScriptSource.CODE_GS)
             }
