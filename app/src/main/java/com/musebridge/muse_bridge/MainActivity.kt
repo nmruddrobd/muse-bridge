@@ -519,7 +519,9 @@ class MainActivity : Activity() {
         signOutBtn = Ui.ghostButton(signOutRow, "Forget Gmail ⏻") {
             drawerLayout.closeDrawers(); confirmSignOut() }
         side.addView(signOutRow)
-        Ui.text(side, "Muse Bridge v" + Config.APP_VERSION, 12.5f)
+        Ui.text(side, "Muse Bridge v" + try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (e: Exception) { "" }, 12.5f)
     }
 
 

@@ -5,7 +5,6 @@ package com.musebridge.muse_bridge
  *  builds the bridge inside their own Google account. */
 object Config {
 
-    const val APP_VERSION = "0.12.16"
 
     /* ---------------------------------------------------------------
      * ONE-NAME REUSE (the owner's no-duplicate rule, named):
