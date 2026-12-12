@@ -51,6 +51,7 @@ class SetupActivity : Activity() {
     private var waitStatus: TextView? = null
     private var waitStartedAt: Long = 0L
     private var lastCheckText: String = "not checked yet"
+    private var dupWarning: String? = null
     private val autoCheck = object : Runnable {
         override fun run() {
             try { checkSteps() } catch (e: Exception) { /* keep watching */ }
@@ -697,6 +698,12 @@ class SetupActivity : Activity() {
                 when (result.state) {
                     BridgeClient.PingState.LIVE -> {
                         lastCheckText = "bridge live ✓"
+                        dupWarning = result.dupWarning
+                        result.dupWarning?.let { w ->
+                            StepNotify.show(this, "Duplicate Sheets found",
+                                w, SetupActivity::class.java,
+                                autoCancel = true)
+                        }
                         lastConnectError = null
                         lastFailedUrl = null
                         val s2 = SetupState.load(this)
@@ -823,6 +830,7 @@ class SetupActivity : Activity() {
         val card = Ui.card(body)
         val done = st.fbUrl != null
         stepHead(card, done, "6 · Fast lane (optional, your Firebase)")
+        dupWarning?.let { Ui.text(card, "⚠ $it", 14.5f, p.error) }
         if (done) {
             Ui.text(card, "Ready: ${st.fbUrl}")
             Ui.text(card, "Data travels through your own Firebase. " +

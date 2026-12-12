@@ -22,7 +22,7 @@
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.5.1';
+var BRIDGE_VERSION = '0.5.2';
 var SHEETS = {
   INFO: 'Info',
   TOKENS: 'Tokens',
@@ -150,7 +150,8 @@ function doPost(e) {
     switch (body.action) {
       case 'ping':
         log_(auth.label, 'ping', 'ok');
-        return json_({ ok: true, label: auth.label, version: BRIDGE_VERSION });
+        return json_({ ok: true, label: auth.label, version: BRIDGE_VERSION,
+          duplicate_sheets: duplicateSheets_() });
 
       case 'info': {
         // Fast-lane coordinates from the Info tab (fb_url etc.).
@@ -391,6 +392,48 @@ function doPost(e) {
 /** First-run claim: a fresh bridge (no active token) accepts exactly
  *  one claim writing the app's token hash, then locks forever.
  *  Re-claiming with the same hash is a no-op so retries are safe. */
+/* ONE-NAME REUSE duplicate check: many Sheets can share the name
+ * "Muse Bridge", but each has its own ID and only real bridges
+ * carry the Tokens-tab marker. The app has no Drive permission,
+ * so the script itself searches Drive, matches the marker, and
+ * reports duplicates (with dates) to the app. It never deletes
+ * anything. Cached for an hour to save quota. */
+function duplicateSheets_() {
+  var props = PropertiesService.getScriptProperties();
+  var cached = props.getProperty('dup_check');
+  if (cached) {
+    try {
+      var c = JSON.parse(cached);
+      if (Date.now() - c.at < 3600000) return c.result;
+    } catch (e) { /* recompute */ }
+  }
+  var mine = props.getProperty('sheet_id') || '';
+  var others = [];
+  try {
+    var files = DriveApp.getFilesByName('Muse Bridge');
+    while (files.hasNext()) {
+      var f = files.next();
+      if (f.getMimeType() !== MimeType.GOOGLE_SHEETS) continue;
+      if (f.getId() === mine) continue;
+      try {
+        var cand = SpreadsheetApp.openById(f.getId());
+        if (cand.getSheetByName('Tokens')) {
+          others.push({
+            created: f.getDateCreated().toISOString(),
+            updated: f.getLastUpdated().toISOString()
+          });
+        }
+      } catch (e2) { /* unreadable; skip */ }
+    }
+  } catch (e) { /* Drive unavailable */ }
+  var result = { count: others.length, others: others };
+  try {
+    props.setProperty('dup_check',
+      JSON.stringify({ at: Date.now(), result: result }));
+  } catch (e) { /* cache is optional */ }
+  return result;
+}
+
 function claim_(body) {
   var hash = String(body.token_hash || '');
   var label = String(body.label || 'Muse');
@@ -403,7 +446,8 @@ function claim_(body) {
     var revoked = rows[i][3] === true ||
       String(rows[i][3]).toUpperCase() === 'TRUE';
     if (String(rows[i][1]) === hash && !revoked) {
-      return json_({ ok: true, already: true, label: String(rows[i][0]) });
+      return json_({ ok: true, already: true, label: String(rows[i][0]),
+        duplicate_sheets: duplicateSheets_() });
     }
     if (String(rows[i][1]) && !revoked) {
       log_('UNKNOWN', 'claim', 'rejected: already_claimed');
@@ -414,7 +458,8 @@ function claim_(body) {
     [label, hash, new Date().toISOString(), false]);
   setInfo_('status', 'online');
   log_(label, 'claim', 'ok');
-  return json_({ ok: true, label: label });
+  return json_({ ok: true, label: label,
+    duplicate_sheets: duplicateSheets_() });
 }
 
 /* ------------------------------------------------------------------ */

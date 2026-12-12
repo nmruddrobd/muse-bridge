@@ -111,7 +111,8 @@ object BridgeClient {
     enum class PingState { LIVE, WAITING_APPROVAL, BAD_TOKEN,
         ALREADY_CLAIMED, WRONG_URL, UNREACHABLE }
 
-    data class PingResult(val state: PingState, val detail: String)
+    data class PingResult(val state: PingState, val detail: String,
+        val dupWarning: String? = null)
 
     /** Truthful ping classification — never a false green. */
     fun checkBridge(scriptUrl: String, token: String): PingResult {
@@ -119,7 +120,8 @@ object BridgeClient {
             val res = ping(scriptUrl, token)
             when {
                 res.optBoolean("ok") -> PingResult(PingState.LIVE,
-                    "Bridge answered as “${res.optString("label", "Muse")}”.")
+                    "Bridge answered as “${res.optString("label", "Muse")}”.",
+                    dupWarning(res))
                 res.optString("error") == "bad_token" ||
                     res.optString("error") == "missing_token" ||
                     res.optString("error") == "not_claimed" ->
@@ -146,6 +148,19 @@ object BridgeClient {
             PingResult(PingState.UNREACHABLE,
                 e.message ?: "Network error.")
         }
+    }
+
+    /** Simple duplicate-Sheet warning from the script's Drive
+     *  check (One-Name Reuse): same name, marker-matched. The app
+     *  only tells the user; it never deletes anything. */
+    private fun dupWarning(res: JSONObject): String? {
+        val dup = res.optJSONObject("duplicate_sheets") ?: return null
+        val n = dup.optInt("count", 0)
+        if (n <= 0) return null
+        return "Heads-up: $n extra “Muse Bridge” Sheet(s) with the " +
+            "same name exist in your Drive. The bridge uses the " +
+            "right one; nothing was deleted. If you want, open " +
+            "Drive, check the dates, and remove the extras yourself."
     }
 
     /** Claim-then-ping, the paste-URL finish line. */
