@@ -5,14 +5,14 @@ plugins {
 
 android {
     namespace = "com.musebridge.muse_bridge"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.musebridge.muse_bridge"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 113
-        versionName = "0.12.31"
+        targetSdk = 36
+        versionCode = 114
+        versionName = "0.12.32"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 

@@ -24,10 +24,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Ensure Android SDK 35 is present
+      - name: Ensure Android SDK 36 is present
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
+            "platforms;android-36" "build-tools;36.0.0" >/dev/null 2>&1 || true
 
       - name: Decode the project keystore
         env:
