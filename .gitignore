@@ -18,3 +18,4 @@ app/build/
 app/.gradle/
 app/local.properties
 build-ci/
+bridge-access.json
