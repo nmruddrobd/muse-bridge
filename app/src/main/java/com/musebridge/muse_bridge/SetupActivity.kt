@@ -265,35 +265,10 @@ class SetupActivity : Activity() {
             "created on anyone else's server, and re-running setup " +
             "never creates duplicates.", 14.5f)
 
-        // ---- No-duplicate rule: show the saved record first ----
-        // Before anything is created, the app reads its per-email
-        // record and shows, with dates, what already exists. Setup
-        // reuses all of it; a new file is made only when the record
-        // (and the user's account) truly has nothing.
-        if (st.scriptUrl != null || st.fbUrl != null ||
-            st.museToken != null || st.done(SetupState.STEP_SCRIPT)) {
-            val rec = Ui.card(body)
-            Ui.text(rec, "Existing setup found — reusing it", 16f,
-                p.text, bold = true)
-            Ui.text(rec, "Nothing new will be created. Saved record " +
-                "for ${st.email}:\n" +
-                "• First saved: ${fmtDate(st.createdAt)}\n" +
-                "• Last updated: ${fmtDate(st.updatedAt)}\n" +
-                "• Bridge script project: " +
-                (if (st.done(SetupState.STEP_SCRIPT) ||
-                    st.scriptUrl != null) "exists — reuse it, " +
-                    "do not create a new one" else "not yet") + "\n" +
-                "• Deployment link: " +
-                (if (st.scriptUrl != null) "saved ✓ (same link reused)"
-                 else "not saved yet") + "\n" +
-                "• Fast lane: " +
-                (if (st.fbUrl != null) "saved ✓ (same project reused)"
-                 else "not set up yet") + "\n" +
-                "If you ever see two files with the same name in " +
-                "Drive, the app never deletes anything — check the " +
-                "dates, keep the one in use, and delete the extra " +
-                "yourself only if you are sure.")
-        }
+        // ONE-NAME REUSE: the saved per-email record is checked
+        // here and reused silently (see Config). Internal
+        // bookkeeping only — no record card is shown to the user;
+        // they see simple steps, not accounting details.
 
         // ---- Step 1: pick email ----
         val c1 = Ui.card(body)
@@ -390,7 +365,11 @@ class SetupActivity : Activity() {
             val scriptSteps = listOf(
                 "Tap “Copy bridge code” below.",
                 "Tap “Open Apps Script” — it opens under $email.",
-                "Tap “New project”.",
+                "Tap “New project”, then rename it to exactly " +
+                "“${Config.SCRIPT_PROJECT_NAME}” (tap the project " +
+                "name at the top). Always this one name — setup " +
+                "finds your project by it later and reuses it; " +
+                "never make a second project with another name.",
                 "Delete the sample code, paste the bridge code. " +
                 "Tip: do not tap inside the code text (it zooms " +
                 "big) — tap outside it, then paste.",
@@ -868,7 +847,8 @@ class SetupActivity : Activity() {
                 "there, tap it and go to step 4. Only if there is " +
                 "no project, tap “Get started by setting up a " +
                 "Firebase project”.",
-            "Name it exactly muse-bridge → Continue → turn OFF " +
+            "Name it exactly ${Config.FIREBASE_PROJECT_NAME} → " +
+                "Continue → turn OFF " +
                 "Google Analytics (not needed) → Create project → " +
                 "wait for “Your project is ready” → Continue.",
             "Left menu: Build → Realtime Database → Create " +

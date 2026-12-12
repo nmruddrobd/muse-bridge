@@ -223,3 +223,13 @@ Pending: annotated deploy screenshots, fresh-account test.
   ping, remaining guide pictures, no-waste reuse and fast-lane
   verification still pending. Phone restored: timeout 30s,
   rotation OFF, Muse app in front.
+
+## One-Name Reuse (owner's rule, named 2026-12-12)
+
+The no-duplicate/reuse logic is called **One-Name Reuse**: every bridge
+resource has one fixed name forever — Apps Script project "Muse Bridge",
+Sheet "Muse Bridge", Firebase project "muse-bridge" (constants in
+Config.kt). Setup looks for that exact name first and reuses it; creation
+happens only when nothing with that name exists, always under the same
+name. The per-email record with dates (SetupState) is internal
+bookkeeping and is NOT shown to the user — simple steps only.
