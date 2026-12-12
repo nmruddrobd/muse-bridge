@@ -84,6 +84,15 @@ class TokensActivity : Activity() {
         Ui.ghostButton(card, "Download setup package for Muse") {
             SetupPackage.download(this)
         }
+        // Rotate lives HERE, after setup — never in the wizard
+        // where a stray tap would kill a fresh pair.
+        Ui.text(card, "Rotate token: only if the pair may have " +
+            "leaked, or to cut off an old Muse. The old token " +
+            "dies at once; hand Muse the new pair + zip after. " +
+            "Expired token? Use New token below instead.", 13.5f)
+        Ui.ghostButton(card, "Rotate token (old one dies)") {
+            confirmRotate()
+        }
         // Token expiry (30 days, sliding): shown plainly. The
         // "New token" recover button appears ONLY when the token
         // has expired (owner's design) — hidden in normal use.
@@ -105,6 +114,49 @@ class TokensActivity : Activity() {
                 Ui.text(card, "Token valid — " +
                     "${BridgeClient.tokenDaysLeft(this)} day(s) left; " +
                     "every use extends it to 30 days.", 13.5f)
+            }
+        }
+    }
+
+    private fun confirmRotate() {
+        Ui.dialog(this, "Rotate token?",
+            "Only do this if the pair may have leaked, or to " +
+                "cut off an old Muse. A new token is made and " +
+                "the old one stops working immediately. You " +
+                "must hand Muse the new pair (with the setup " +
+                "zip) afterwards. Rules do not change.",
+            "Rotate", { rotate() }, "Cancel", null)
+    }
+
+    private fun rotate() {
+        thread {
+            try {
+                val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
+                val old = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+                val fresh = BridgeClient.newToken()
+                val res = BridgeClient.call(url, old, "rotate_token",
+                    org.json.JSONObject().put("token_hash",
+                        BridgeClient.sha256Hex(fresh)))
+                if (!res.optBoolean("ok")) throw IllegalStateException(
+                    res.optString("error", "rotate refused"))
+                val st = SetupState.load(this)
+                st.museToken = fresh
+                SetupState.save(this, st)
+                Store.put(this, Store.K_TOKEN_LAST_USED,
+                    System.currentTimeMillis().toString())
+                BridgeLog.add(this, "Token rotated")
+                runOnUiThread {
+                    Toast.makeText(this,
+                        "Token rotated ✓ Copy the new pair for Muse",
+                        Toast.LENGTH_LONG).show()
+                    load()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this,
+                        "Rotate failed: ${e.message}",
+                        Toast.LENGTH_LONG).show()
+                }
             }
         }
     }

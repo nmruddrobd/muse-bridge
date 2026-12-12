@@ -1043,43 +1043,6 @@ class SetupActivity : Activity() {
         Ui.primaryButton(card, "Copy message for Muse") {
             copy("Muse Bridge pair", BridgeClient.pairMessage(this))
         }
-        Ui.ghostButton(card, "Rotate token (old one dies)") {
-            rotateToken()
-        }
-    }
-
-    private fun rotateToken() {
-        Ui.dialog(this, "Rotate token?",
-            "A new Muse token is made and the old one stops working " +
-                "immediately. You will need to hand Muse the new pair.",
-            "Rotate", {
-                thread {
-                    try {
-                        val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
-                        val old = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-                        val fresh = BridgeClient.newToken()
-                        val res = BridgeClient.call(url, old, "rotate_token",
-                            org.json.JSONObject().put("token_hash",
-                                BridgeClient.sha256Hex(fresh)))
-                        if (!res.optBoolean("ok")) throw IllegalStateException(
-                            res.optString("error", "rotate refused"))
-                        val st = SetupState.load(this)
-                        st.museToken = fresh
-                        SetupState.save(this, st)
-                        runOnUiThread {
-                            Toast.makeText(this, "Token rotated ✓",
-                                Toast.LENGTH_SHORT).show()
-                            show()
-                        }
-                    } catch (e: Exception) {
-                        runOnUiThread {
-                            Toast.makeText(this,
-                                "Rotate failed: ${e.message}",
-                                Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }, "Cancel", null)
     }
 
     /** Step 6: Firebase, taught as sub-steps 6.1-6.6 inside the
