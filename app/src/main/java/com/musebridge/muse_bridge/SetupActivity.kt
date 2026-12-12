@@ -119,24 +119,37 @@ class SetupActivity : Activity() {
         val deploySeen = clipScriptUrl != null ||
             Regex("""script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
                 .containsMatchIn(screen)
-        // Firebase markers, one job per step 6-11. Screen text is
+        // Firebase sub-step markers 6.1-6.6 (owner's design):
+        // before teaching a job, check whether it is already done
+        // — console already open, project already there under our
+        // fixed name, database already made, link already copied.
+        // Evidence ticks the sub-step and the wizard moves on by
+        // itself; only missing jobs get the guide. Screen text is
         // only trusted for the exact job it proves; manual confirm
         // buttons remain the fallback on every card.
+        val screenFbUrl = Regex(
+            """https://[a-z0-9-]+(-default-rtdb)?\.(firebaseio\.com|[a-z0-9-]+\.firebasedatabase\.app)""")
+            .find(screen)?.value?.let { BridgeClient.cleanFbUrl(it) }
+        val anyFbUrl = clipFbUrl ?: screenFbUrl
         val fbConsoleSeen = screen.contains("Firebase console") ||
             screen.contains("Get started by setting up a Firebase project") ||
-            screen.contains("Create a project")
+            screen.contains("Create a project") ||
+            screen.contains("console.firebase.google.com") ||
+            (screen.contains("Firebase") &&
+                screen.contains(Config.FIREBASE_PROJECT_NAME))
         val fbProjectSeen = screen.contains("Project overview") ||
+            screen.contains("Your project is ready") ||
             (screen.contains(Config.FIREBASE_PROJECT_NAME) &&
                 (screen.contains("Realtime Database") ||
                     screen.contains("Build") ||
-                    screen.contains("Project shortcuts")))
-        val fbDatabaseSeen = clipFbUrl != null ||
-            Regex("""[A-Za-z0-9_-]+-default-rtdb\.firebaseio\.com""")
-                .containsMatchIn(screen) ||
+                    screen.contains("Project shortcuts") ||
+                    screen.contains("console.firebase.google.com")))
+        val fbDatabaseSeen = anyFbUrl != null ||
             (screen.contains("Realtime Database") &&
                 screen.contains("Rules") && screen.contains("Data"))
         val fbRulesSeen = screen.contains("Rules published") ||
-            screen.contains("rules have been published", true)
+            screen.contains("rules have been published", true) ||
+            screen.contains("Your rules have been updated", true)
 
         var changed = false
         fun mark(step: String) {
@@ -159,12 +172,16 @@ class SetupActivity : Activity() {
             mark(SetupState.STEP_FB_PROJECT)
             mark(SetupState.STEP_FB_DATABASE)
         }
-        if (live && clipFbUrl != null &&
-            st.done(SetupState.STEP_FB_DATABASE)) {
-            // Capture the copied database link immediately (record
-            // first, test later at step 11) so it is never lost and
-            // never re-created. This alone is not the final tick.
-            if (st.fbUrl != clipFbUrl) { st.fbUrl = clipFbUrl; changed = true }
+        if (live && anyFbUrl != null) {
+            // The copied link proves console+project+database too.
+            // Capture it immediately (record first), tick through
+            // 6.4, and testing starts by itself below. A wrong
+            // link never reaches here: cleanFbUrl only accepts the
+            // exact firebaseio.com / firebasedatabase.app shape.
+            if (st.fbUrl != anyFbUrl) { st.fbUrl = anyFbUrl; changed = true }
+            mark(SetupState.STEP_FB_CONSOLE)
+            mark(SetupState.STEP_FB_PROJECT)
+            mark(SetupState.STEP_FB_DATABASE)
             mark(SetupState.STEP_FB_URL)
         }
         if (live && fbRulesSeen && st.done(SetupState.STEP_FB_URL))
@@ -993,9 +1010,9 @@ class SetupActivity : Activity() {
                 Ui.text(card, "One small job: open the console under " +
                     "your picked Gmail. Accept the Firebase terms " +
                     "if Google asks (one time only).")
-                guideImage(card, R.drawable.guide_firebase,
-                    "The Firebase console home. This is where the " +
-                    "next sub-step starts.")
+                guideImage(card, R.drawable.guide_fb_console,
+                    "The Firebase console home. If it is already " +
+                    "open, the app notices by itself and moves on.")
                 Ui.primaryButton(card, "Open Firebase console") {
                     openConsole()
                 }
@@ -1017,9 +1034,10 @@ class SetupActivity : Activity() {
                     "turn OFF Google Analytics (not needed) → " +
                     "Create project → wait for “Your project is " +
                     "ready” → Continue.")
-                guideImage(card, R.drawable.guide_firebase,
-                    "If the muse-bridge card is already here, open " +
-                    "it. Do not create another project.")
+                guideImage(card, R.drawable.guide_fb_project,
+                    "No project yet? Tap this box. If the muse-bridge " +
+                    "card is already here, open it instead — the app " +
+                    "notices and moves on by itself.")
                 Ui.primaryButton(card, "Open Firebase console") {
                     openConsole()
                 }
@@ -1037,6 +1055,9 @@ class SetupActivity : Activity() {
                 Ui.text(card, "Already see a database page with a URL " +
                     "at the top? Then this job is already done — " +
                     "tap the button below.")
+                guideImage(card, R.drawable.guide_fb_database,
+                    "Build → Realtime Database, then this button. " +
+                    "Locked mode, then Enable.")
                 Ui.primaryButton(card, "Open Firebase console") {
                     openConsole()
                 }
@@ -1054,6 +1075,9 @@ class SetupActivity : Activity() {
                     "testing, and moves to the next sub-step. You " +
                     "do not need to paste anything. A wrong link is " +
                     "never taken.")
+                guideImage(card, R.drawable.guide_fb_url,
+                    "Copy this link at the top of the database page. " +
+                    "The app catches it by itself.")
                 if (BridgeClient.cleanFbUrl(clipboardText()) != null) {
                     Ui.text(card, "✓ Database link copied — captured " +
                         "automatically.", 14.5f, p.success, bold = true)
@@ -1099,6 +1123,8 @@ class SetupActivity : Activity() {
                     "there, paste, and tap Publish. Without this " +
                     "the database refuses everyone, including you. " +
                     "The app tests again by itself after this.")
+                guideImage(card, R.drawable.guide_fb_rules,
+                    "Paste in the Rules tab, then tap Publish.")
                 Ui.primaryButton(card, "Copy database rules") {
                     val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
                     copy("Firebase rules",
@@ -1120,6 +1146,8 @@ class SetupActivity : Activity() {
                     "“OK ✓ Step 6.6 done” notification. If it " +
                     "refuses, the exact error and the fix are " +
                     "shown here.")
+                guideImage(card, R.drawable.guide_fb_test,
+                    "Nothing to tap here — wait for the OK notification.")
                 val status = Ui.text(card, "", 14.5f)
                 val fb = st.fbUrl
                     ?: BridgeClient.cleanFbUrl(clipboardText())
