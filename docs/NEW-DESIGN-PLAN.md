@@ -181,3 +181,18 @@ Pending: annotated deploy screenshots, fresh-account test.
   was NOT deleted — the owner can remove it if they wish (that
   account then holds nothing). The incomplete copy in the test
   account is likewise left for the owner to remove.
+
+## Status — 2026-12-12 night (v0.12.1, picture guide)
+- Real cropped screenshots, marked with numbered badges, now in the
+  setup guide: API toggle row, Copy/Open buttons, New project,
+  editor (with the owner's tip: do NOT tap inside the code text or
+  it zooms big — tap outside it, then paste), project row, Deploy
+  button. Images ~14-58 KB each in drawable-nodpi.
+- Fresh journey progress: existing Muse Bridge project reused,
+  code replaced with v0.5.0 and saved ("Saved to Drive").
+  Deploy -> URL paste -> claim -> ping, no-waste reuse and
+  fast-lane verification still pending (phone taken back by owner
+  mid-flow; editor focus-zoom made Deploy taps unreliable).
+- Remaining guide pictures to capture during that finish:
+  New deployment menu, Web app/Anyone choice, Authorize/Allow,
+  deployment URL copy, app URL paste.

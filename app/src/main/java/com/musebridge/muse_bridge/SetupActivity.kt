@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -51,6 +52,25 @@ class SetupActivity : Activity() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, value))
         Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Real cropped screenshot, marked, with a one-line caption.
+     *  The picture teaches; the text only names the next screen. */
+    private fun guideImage(card: LinearLayout, res: Int, caption: String) {
+        val iv = ImageView(this).apply {
+            setImageResource(res)
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, Ui.dp(this@SetupActivity, 8), 0,
+                    Ui.dp(this@SetupActivity, 4))
+            }
+        }
+        card.addView(iv)
+        Ui.text(card, caption, 13.5f, Ui.palette(this).text)
     }
 
     private fun stepHead(card: LinearLayout, done: Boolean, title: String) {
@@ -116,6 +136,9 @@ class SetupActivity : Activity() {
             apiSteps.forEachIndexed { i, t ->
                 Ui.text(cApi, "${i + 1}.  $t", 14.5f, p.text)
             }
+            guideImage(cApi, R.drawable.guide_api,
+                "① This row must say “On” — tap it if it says Off. " +
+                "Then come back here.")
             Ui.primaryButton(cApi, "Open Apps Script settings") {
                 EmailPicker.open(this,
                     "https://script.google.com/home/usersettings")
@@ -150,12 +173,25 @@ class SetupActivity : Activity() {
                 "Tap “Copy bridge code” below.",
                 "Tap “Open Apps Script” — it opens under $email.",
                 "Tap “New project”.",
-                "Delete the sample code, paste the bridge code.",
+                "Delete the sample code, paste the bridge code. " +
+                "Tip: do not tap inside the code text (it zooms " +
+                "big) — tap outside it, then paste.",
                 "Tap the save icon (or Ctrl+S), then come back here."
             )
             scriptSteps.forEachIndexed { i, t ->
                 Ui.text(cScript, "${i + 1}.  $t", 14.5f, p.text)
             }
+            guideImage(cScript, R.drawable.guide_copy_code,
+                "① Copy bridge code, then ② Open Apps Script — " +
+                "the next screen looks like the picture below.")
+            guideImage(cScript, R.drawable.guide_new_project,
+                "① Tap “New project” (menu ☰ first if you do not " +
+                "see it). The editor opens next.")
+            guideImage(cScript, R.drawable.guide_editor,
+                "⚠ Do NOT tap inside the code text — the writing " +
+                "zooms big. Tap OUTSIDE the text (green ✓ area), " +
+                "then select all + paste with the keyboard, so it " +
+                "stays small. Save, then come back here.")
             Ui.primaryButton(cScript, "Copy bridge code") {
                 copy("Muse Bridge script", ScriptSource.CODE_GS)
             }
@@ -230,6 +266,11 @@ class SetupActivity : Activity() {
         steps.forEachIndexed { i, s ->
             Ui.text(card, "${i + 1}.  $s", 14.5f, p.text)
         }
+        guideImage(card, R.drawable.guide_project,
+            "① Open your Muse Bridge project — the editor opens.")
+        guideImage(card, R.drawable.guide_deploy,
+            "① Tap the blue “Deploy” button (top right). " +
+            "A menu opens — choose “New deployment” next.")
         Ui.text(card, "Why “Anyone”? Callers reach the script with your " +
             "secret token; without the token it answers nothing. The " +
             "token is made in step 5 and lives only in the Sheet the " +
