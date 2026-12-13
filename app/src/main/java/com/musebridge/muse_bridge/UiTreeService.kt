@@ -837,9 +837,11 @@ class UiTreeService : AccessibilityService() {
         if (!zoomGate.needs(key)) return false
         val dm = resources.displayMetrics
         suppressTouchUntil = System.currentTimeMillis() + 2500
-        val r = pinchInternal(dm.widthPixels / 2,
-            (110 * dm.density).toInt(),
-            (230 * dm.density).toInt(), (70 * dm.density).toInt())
+        val cy = (200 * dm.density).toInt()
+            .coerceAtMost(dm.heightPixels / 3)
+        val from = (dm.widthPixels * 0.72).toInt()
+        val to = (dm.widthPixels * 0.22).toInt()
+        val r = pinchInternal(dm.widthPixels / 2, cy, from, to)
         zoomGate.done(r.startsWith("OK"))
         BridgeLog.add(this, "Setup auto-action: zoom-out " +
             "${zoomGate.count}/3 ($key)")

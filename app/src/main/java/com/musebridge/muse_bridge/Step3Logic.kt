@@ -68,10 +68,15 @@ object Step3Logic {
     /** Rename field recognised by the dialog around it, not
      *  one exact text: an editable field reading
      *  "Copy of ...", exactly the project name, or empty
-     *  with a Rename/OK confirm beside it. */
+     *  only when a Rename dialog button sits beside it.
+     *  Never matches code editors or long text. */
     fun isRenameField(text: String, editable: Boolean,
-                      confirmBeside: Boolean): Boolean =
-        editable && (text.startsWith("Copy of", true) ||
+                      confirmBeside: Boolean): Boolean {
+        if (!editable || text.length > 80) return false
+        if (text.contains("/*") || text.contains("function ") ||
+            text.contains("var ")) return false
+        return confirmBeside && (text.startsWith("Copy of", true) ||
             text.equals(Config.SCRIPT_PROJECT_NAME, true) ||
-            (text.isEmpty() && confirmBeside))
+            text.isEmpty())
+    }
 }

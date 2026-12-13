@@ -141,11 +141,22 @@ internal fun UiTreeService.runSetupSteps(
         // Rename: field recognised by its dialog, set-text
         // verified next cycle before confirm. Never on
         // the template; "Copy of ..." never ticks.
-        val confirm = exact("Rename") ?: exact("OK")
+        val confirm = nodes.firstOrNull {
+            val t = norm(it.text)
+            val cls = it.info.className?.toString() ?: ""
+            (it.info.isClickable || cls.contains("Button", true)) &&
+                (t.equals("Rename", true) || t.equals("OK", true))
+        }
+        val renameDialogOpen = confirm != null &&
+            (screen.contains("Rename", true) ||
+                nodes.any {
+                    it.info.isEditable &&
+                        it.text.startsWith("Copy of", true)
+                })
         val nameField = nodes.firstOrNull {
             Step3Logic.isRenameField(it.text,
                 it.info.isEditable && !it.info.isPassword,
-                confirm != null) }
+                renameDialogOpen) }
         if (!onTemplate && nameField != null) {
             if (nameField.text.equals(
                     Config.SCRIPT_PROJECT_NAME, true)) {
