@@ -817,6 +817,7 @@ class UiTreeService : AccessibilityService() {
     private var lastZoomAt = 0L
     private var dialogWaitKey: String? = null
     private var dialogWaitAt = 0L
+    private var settledAfterZoomAt = 0L
     // Post-authorize rescue (owner, 2026-12-13): after the
     // permission screens Google sometimes lands on a wrong
     private var lastRescueAt = 0L
@@ -885,6 +886,35 @@ class UiTreeService : AccessibilityService() {
         }
         if (now - dialogWaitAt < 1_000L) return true
         return zoomGateMax(key, 3)
+    }
+
+    /** Indirect zoom-in detection from Accessibility bounds:
+     *  true if a key short UI button/header is clipped off
+     *  the left/right edges or abnormally tall (>85dp). */
+    private fun looksZoomedIn(nodes: List<ANode>): Boolean {
+        val dm = resources.displayMetrics
+        val maxH = (85 * dm.density).toInt()
+        val rect = Rect()
+        val watchLabels = listOf(
+            "deploy", "copy of muse bridge", "muse bridge",
+            "new deployment", "select type", "web app",
+            "execute as", "who has access", "anyone",
+            "rename", "cancel", "edit", "done", "ok",
+            "allow", "continue", "manage deployments"
+        )
+        for (n in nodes) {
+            val t = n.text.trim().lowercase()
+            if (t.isEmpty() || t.length > 40) continue
+            if (watchLabels.none { t == it || t.startsWith(it) })
+                continue
+            n.info.getBoundsInScreen(rect)
+            if (rect.width() <= 0 || rect.height() <= 0) continue
+            if (rect.left < -8 || rect.right > dm.widthPixels + 8 ||
+                rect.height() > maxH) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun autoNodes(): List<ANode> {
@@ -1270,6 +1300,23 @@ class UiTreeService : AccessibilityService() {
             }
         } else {
             rescueCount = 0
+        }
+
+        // Global zoom-in guard (owner 2026-12-13):
+        // whenever zoomed in, pause all actions and zoom out
+        // first; once settled, wait 1s before acting.
+        if (looksZoomedIn(nodes)) {
+            settledAfterZoomAt = 0L
+            if (zoomGateMax("auto-zoomin", 6)) return
+        } else if (zoomGate.key == "auto-zoomin") {
+            val now = System.currentTimeMillis()
+            if (settledAfterZoomAt == 0L) {
+                settledAfterZoomAt = now
+                return
+            }
+            if (now - settledAfterZoomAt < 1_000L) return
+            zoomGate.reset("zoom-settled")
+            settledAfterZoomAt = 0L
         }
 
         runSetupSteps(nodes, screen, email, st, live, copyCheckArmed)
