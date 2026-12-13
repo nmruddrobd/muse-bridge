@@ -689,7 +689,19 @@ class UiTreeService : AccessibilityService() {
      * same action failing 3 times stops with a notice. */
 
     private data class ANode(val text: String, val cx: Int,
-        val cy: Int, val info: AccessibilityNodeInfo)
+        val cy: Int, val info: AccessibilityNodeInfo,
+        val className: String = "")
+
+    /** A real switch/toggle node. Chrome web switches report
+     *  checkable=false with empty text and only a content
+     *  description ("Toggle allow Google Apps Script API",
+     *  live 2026-12-13) — judging by isCheckable alone misses
+     *  the switch and the tap lands on the "Off" label at the
+     *  far side of the row, changing nothing. */
+    private fun ANode.isSwitch(): Boolean =
+        info.isCheckable ||
+            className.contains("Switch", true) ||
+            text.startsWith("Toggle", true)
 
     @Volatile private var lastUserTouchAt = 0L
     @Volatile private var suppressTouchUntil = 0L
@@ -770,8 +782,11 @@ class UiTreeService : AccessibilityService() {
             // with zero bounds; autoClick uses ACTION_CLICK on
             // the node itself and never gestures at 0,0.
             if (!n.isPassword &&
-                (text.isNotEmpty() || n.isCheckable || n.isEditable))
-                out.add(ANode(text, rect.centerX(), rect.centerY(), n))
+                (text.isNotEmpty() || n.isCheckable || n.isEditable ||
+                    (n.className?.toString() ?: "")
+                        .contains("Switch", true)))
+                out.add(ANode(text, rect.centerX(), rect.centerY(), n,
+                    n.className?.toString() ?: ""))
             for (i in 0 until n.childCount) walk(n.getChild(i))
         }
         try {
@@ -1198,8 +1213,12 @@ class UiTreeService : AccessibilityService() {
                 // Detail page switch first, else the list row
                 // (opens the detail page; next cycle flips it).
                 val label = contains("Google Apps Script API")
+                // The switch itself first (isSwitch: Chrome
+                // web switches are not isCheckable — tapping
+                // the "Off" label instead changed nothing,
+                // live 2026-12-13), nearest the API label.
                 val toggle = nodes.filter {
-                    it.info.isCheckable && !it.info.isChecked }
+                    it.isSwitch() && !it.info.isChecked }
                     .minByOrNull {
                         kotlin.math.abs(it.cy - (label?.cy ?: it.cy)) }
                 val row = nodes.firstOrNull {
@@ -1815,7 +1834,7 @@ class UiTreeService : AccessibilityService() {
                 }
                 val analytics = contains("Google Analytics")
                 val toggle = nodes.filter {
-                    it.info.isCheckable && it.info.isChecked &&
+                    it.isSwitch() && it.info.isChecked &&
                         !it.text.contains("terms", true) &&
                         !it.text.contains("agree", true) }
                     .minByOrNull {

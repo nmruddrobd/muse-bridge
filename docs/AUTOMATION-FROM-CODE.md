@@ -82,7 +82,13 @@ captures URLs, network probes).
    `U` detectApiOn/autoSetup and `S` evidence). The
    service watches even after the tick, so a later Off
    is noticed and un-ticks. Ambiguous/loading does not
-   block step 3.
+   block step 3. The tap target is the switch itself,
+   recognised by class/content-description (`isSwitch`,
+   v0.12.85): Chrome's web switch reports
+   checkable=false with empty text ("Toggle allow Google
+   Apps Script API"), so judging by isCheckable alone
+   tapped the "Off" label across the row and changed
+   nothing (live 2026-12-13, detail page).
 3. **Copy** — file-list check before copying; real
    "Muse Bridge" row preferred over "Copy of …", both
    listed still ticks (no screen-text veto). Rename
