@@ -37,11 +37,13 @@ internal fun UiTreeService.runSetupSteps(
     }
     val titleVisible = nodes.any {
         val t = it.text
-        (t.contains("Copy of ${Config.SCRIPT_PROJECT_NAME}", true) ||
-            norm(t).equals(Config.SCRIPT_PROJECT_NAME, true)) &&
+        ((t.contains("Copy of ${Config.SCRIPT_PROJECT_NAME}", true) ||
+            norm(t).equals(Config.SCRIPT_PROJECT_NAME, true) ||
+            (norm(t).equals("Rename", true) &&
+                it.cy in 1..(240 * dm.density).toInt())) &&
             t.length < 60 &&
             !t.contains("script.google.com", true) &&
-            onScreen(it)
+            onScreen(it))
     }
     val deployBtn = exact("Deploy")
     val deployVisible = deployBtn != null && onScreen(deployBtn)
@@ -312,12 +314,20 @@ internal fun UiTreeService.runSetupSteps(
                 return // verifying: wait for next cycle
             }
         }
-        // No dialog yet: tap the copy's name to open
-        // rename (gesture-first web row). Stuck rename
-        // never freezes the list check below.
+        // No dialog yet: tap the copy's name (or header "Rename"
+        // button, which Chrome uses as contentDescription for
+        // the project title!) to open the rename dialog.
+        val dm2 = resources.displayMetrics
+        val minHeaderY = (110 * dm2.density).toInt()
+        val maxHeaderY = (240 * dm2.density).toInt()
+        val headerRenameBtn = nodes.firstOrNull {
+            norm(it.text).equals("Rename", true) &&
+                it.cy in minHeaderY..maxHeaderY
+        }
         if (!onTemplate && nameField == null &&
-            screen.contains(
-                "Copy of ${Config.SCRIPT_PROJECT_NAME}") &&
+            (screen.contains(
+                "Copy of ${Config.SCRIPT_PROJECT_NAME}") ||
+                (inAppsScriptEditor && headerRenameBtn != null)) &&
             !screen.contains("My Projects", true)) {
             val now = System.currentTimeMillis()
             if (copyNameSeenAt == 0L) {
@@ -340,7 +350,8 @@ internal fun UiTreeService.runSetupSteps(
                         "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
             } ?: nameCandidates.firstOrNull {
                 it.cx > 0 && it.cy >= minHeaderY
-            } ?: nameCandidates.firstOrNull {
+            } ?: headerRenameBtn
+                ?: nameCandidates.firstOrNull {
                 norm(it.text).equals(
                     "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
             } ?: nameCandidates.minByOrNull {
