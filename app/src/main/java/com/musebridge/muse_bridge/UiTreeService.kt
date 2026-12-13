@@ -1172,7 +1172,6 @@ class UiTreeService : AccessibilityService() {
         // project is gone — clear Step 3 + Step 4 ticks.
         if (screen.contains("My Projects", true) &&
             Step3Logic.isNoProjects(screen) &&
-            !live &&
             (st.done(SetupState.STEP_SCRIPT) ||
                 st.done(SetupState.STEP_DEPLOYED) ||
                 st.done(SetupState.STEP_PING) ||

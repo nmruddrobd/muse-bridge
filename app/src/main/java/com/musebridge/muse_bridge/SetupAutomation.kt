@@ -537,7 +537,9 @@ internal fun UiTreeService.runSetupSteps(
             val manage = exact("Manage deployments")
             val menuOpen = exact("New deployment") != null
             if (manage != null && menuOpen) {
-                autoClick("manage-deployments", manage)
+                autoClick("manage-deployments", manage,
+                    gestureFirst = true,
+                    durationMs = 250L)
                 return
             }
             if (screen.contains("Manage deployments", true) &&
