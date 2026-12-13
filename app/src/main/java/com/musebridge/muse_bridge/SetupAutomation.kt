@@ -219,8 +219,8 @@ internal fun UiTreeService.runSetupSteps(
                 renameDialogOpen,
                 hasCancelAndRename) }
         if (!onTemplate && nameField != null) {
-            if (confirm == null &&
-                zoomGateMax("dialog-rename", 3)) return
+            if (waitOrZoomOut("dialog-rename",
+                    confirm != null && onScreen(confirm))) return
             if (nameField.text.equals(
                     Config.SCRIPT_PROJECT_NAME, true)) {
                 renameSetAt = 0L; renameFailures = 0
@@ -432,6 +432,13 @@ internal fun UiTreeService.runSetupSteps(
             """script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
             .find(screen.replace(Regex("\\s+"), ""))?.value
             ?.let { BridgeClient.cleanScriptUrl("https://$it") }
+        val inSuccessPopup = screen.contains("Deployment successfully", true) ||
+            (screen.contains("Web app", true) &&
+                screen.contains("URL", true) &&
+                exact("Done") != null)
+        if (inSuccessPopup && execFound == null) {
+            if (waitOrZoomOut("dialog-exec", false)) return
+        }
         if (execFound != null) {
             st.scriptUrl = execFound
             st.mark(SetupState.STEP_DEPLOYED)
@@ -544,15 +551,18 @@ internal fun UiTreeService.runSetupSteps(
                 }
             }
         }
-        // Dialog zoom-out fallback (max 3): if a Deploy dialog
-        // is open but its expected button isn't on screen yet.
+        // Dialog zoom-out fallback (wait 1s, then max 3):
+        // if a Deploy/Manage dialog is open but its expected
+        // button isn't on screen yet.
         val inDeployDialog = screen.contains("Select type", true) ||
             screen.contains("Who has access", true) ||
-            screen.contains("Execute as", true)
+            screen.contains("Execute as", true) ||
+            screen.contains("Manage deployments", true)
         if (inDeployDialog) {
             val expectedOk = (exact("Web app") ?: exact("Anyone")
-                ?: exact("Deploy"))?.let { onScreen(it) } == true
-            if (!expectedOk && zoomGateMax("dialog-deploy", 3))
+                ?: exact("Deploy") ?: exact("Edit")
+                ?: exact("Done"))?.let { onScreen(it) } == true
+            if (waitOrZoomOut("dialog-deploy", expectedOk))
                 return
         }
         if (screen.contains("Select type", true)) {

@@ -815,6 +815,8 @@ class UiTreeService : AccessibilityService() {
     internal var copyNameSeenAt = 0L
     internal var makeCopyTappedAt = 0L
     private var lastZoomAt = 0L
+    private var dialogWaitKey: String? = null
+    private var dialogWaitAt = 0L
     // Post-authorize rescue (owner, 2026-12-13): after the
     // permission screens Google sometimes lands on a wrong
     private var lastRescueAt = 0L
@@ -862,6 +864,27 @@ class UiTreeService : AccessibilityService() {
         BridgeLog.add(this, "Setup auto-action: zoom-out " +
             "${zoomGate.count}/$max ($key)")
         return true
+    }
+
+    /** Wait 1s for [targetVisible] on [key]; if still missing
+     *  (e.g. zoomed in), zoom out up to 3 times. */
+    internal fun waitOrZoomOut(key: String,
+                               targetVisible: Boolean): Boolean {
+        if (targetVisible) {
+            if (dialogWaitKey == key) {
+                dialogWaitKey = null; dialogWaitAt = 0L
+            }
+            if (zoomGate.key == key) zoomGate.reset("$key-ok")
+            return false
+        }
+        val now = System.currentTimeMillis()
+        if (dialogWaitKey != key) {
+            dialogWaitKey = key
+            dialogWaitAt = now
+            return true
+        }
+        if (now - dialogWaitAt < 1_000L) return true
+        return zoomGateMax(key, 3)
     }
 
     private fun autoNodes(): List<ANode> {
@@ -1095,8 +1118,11 @@ class UiTreeService : AccessibilityService() {
         }
 
         // Wrong account / account chooser: stop, user picks.
+        // Never tap; zoom out max 3 if email isn't visible.
         if (screen.contains("Choose an account", true) ||
             screen.contains("Choose account", true)) {
+            waitOrZoomOut("dialog-account",
+                screen.contains(email, true))
             autoNotify("account", "Pick your Gmail",
                 "Choose $email — the account picked in setup. " +
                     "The app will not choose an account for you.")
@@ -1123,6 +1149,13 @@ class UiTreeService : AccessibilityService() {
             else -> null
         }
         if (consent != null) {
+            val btnVisible = contains("Allow") != null ||
+                contains("Continue") != null ||
+                contains("Accept") != null ||
+                contains("Agree") != null ||
+                contains("unsafe") != null ||
+                contains("Authorize access") != null
+            waitOrZoomOut("dialog-consent", btnVisible)
             autoNotify("consent:${consent.hashCode()}",
                 "Your tap is needed", consent)
             return
