@@ -666,13 +666,18 @@ class UiTreeService : AccessibilityService() {
         val out = mutableListOf<ANode>()
         val rect = Rect()
         fun walk(n: AccessibilityNodeInfo?) {
-            if (n == null || out.size >= 400) return
+            if (n == null || out.size >= 900) return
             val text = (n.text?.toString()
                 ?: n.contentDescription?.toString() ?: "")
                 .replace("\n", " ").trim()
             n.getBoundsInScreen(rect)
-            if (!n.isPassword && rect.width() > 0 &&
-                rect.height() > 0 &&
+            // Web-editor nodes (Apps Script Overview, Make a
+            // copy, Deploy…) report zero bounds in Chrome —
+            // live 2026-12-13 they were filtered out here, so
+            // automation never saw them. Keep text nodes even
+            // with zero bounds; autoClick uses ACTION_CLICK on
+            // the node itself and never gestures at 0,0.
+            if (!n.isPassword &&
                 (text.isNotEmpty() || n.isCheckable || n.isEditable))
                 out.add(ANode(text, rect.centerX(), rect.centerY(), n))
             for (i in 0 until n.childCount) walk(n.getChild(i))
@@ -713,7 +718,8 @@ class UiTreeService : AccessibilityService() {
             target = target.parent
         val ok = target?.performAction(
             AccessibilityNodeInfo.ACTION_CLICK) == true ||
-            gesture(node.cx, node.cy, 60)
+            (node.cx > 0 && node.cy > 0 &&
+                gesture(node.cx, node.cy, 60))
         if (ok) BridgeLog.add(this, "Setup auto-action: $key")
         return ok
     }
