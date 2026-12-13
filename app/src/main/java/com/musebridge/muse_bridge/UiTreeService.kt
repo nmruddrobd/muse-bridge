@@ -34,6 +34,7 @@ class UiTreeService : AccessibilityService() {
     }
     override fun onDestroy() {
         apiHandler.removeCallbacks(apiPoll)
+        AutoOverlay.setRunning(this, false)
         if (instance == this) instance = null
         super.onDestroy()
     }
@@ -991,29 +992,31 @@ class UiTreeService : AccessibilityService() {
     }
 
     private fun autoSetup() {
-        val pkg = foregroundPackage() ?: return
-        if (pkg == packageName) return
+        val pkg = foregroundPackage() ?: run {
+            AutoOverlay.setRunning(this, false); return }
+        if (pkg == packageName) {
+            AutoOverlay.setRunning(this, false); return }
         val allowedPkgs = setOf(
             "com.android.chrome", "com.chrome.beta", "com.chrome.dev",
             "com.google.android.gms", "com.android.settings",
             "com.miui.securitycenter", "org.mozilla.firefox",
             "com.microsoft.emmx", "com.brave.browser", "com.sec.android.app.sbrowser"
         )
-        if (pkg !in allowedPkgs) return
-        // User is touching the screen: automation pauses,
-        // their work is never fought. Exception: the step-3
+        if (pkg !in allowedPkgs) {
+            AutoOverlay.setRunning(this, false); return }
         if (System.currentTimeMillis() - lastUserTouchAt < touchPauseMs &&
-            Store.get(this, Store.K_COPY_CHECK) == null)
-            return
-        val email = EmailPicker.current(this) ?: return
+            Store.get(this, Store.K_COPY_CHECK) == null) {
+            AutoOverlay.setRunning(this, false); return }
+        val email = EmailPicker.current(this) ?: run {
+            AutoOverlay.setRunning(this, false); return }
         val st = SetupState.load(this)
         val live = Store.isSetUp(this) &&
             st.done(SetupState.STEP_PING)
-        // Deployment exists: step 4 is over, forget the
-        // zoom-out count so a future fresh setup starts at 0.
         if (live || st.done(SetupState.STEP_DEPLOYED) ||
             st.scriptUrl != null) deployZoomOuts = 0
-        if (live && SetupState.firebaseReady(this)) return
+        if (live && SetupState.firebaseReady(this)) {
+            AutoOverlay.setRunning(this, false); return }
+        AutoOverlay.setRunning(this, true)
         val nodes = autoNodes()
         if (nodes.isEmpty()) return
         val screen = nodes.joinToString("\n") { it.text }
