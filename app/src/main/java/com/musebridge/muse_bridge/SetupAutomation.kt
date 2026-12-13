@@ -456,15 +456,12 @@ internal fun UiTreeService.runSetupSteps(
         st.scriptUrl == null) {
         // Zoom out x3 first (owner): code markers must
         // not gate Deploy; name+Deploy still show.
-        val inEditor = screen.contains(
-            Config.SCRIPT_PROJECT_NAME) &&
-            (exact("Deploy") != null ||
-                screen.contains("doPost") ||
-                screen.contains("BRIDGE_VERSION") ||
-                screen.contains("Project Details", true)) &&
+        val inEditor = inAppsScriptEditor &&
             exact("New deployment") == null &&
             !screen.contains("Select type", true) &&
-            !screen.contains("Who has access", true)
+            !screen.contains("Who has access", true) &&
+            !screen.contains("Execute as", true) &&
+            !screen.contains("Manage deployments", true)
         // Owner zoom-out rule (2026-12-13): keep zooming out
         // whenever "Deploy" (or both title + Deploy) is missing
         // on the editor until STEP_DEPLOYED is done.
