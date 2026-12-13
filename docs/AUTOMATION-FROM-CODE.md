@@ -43,6 +43,20 @@ captures URLs, network probes).
   a notification; notifications are throttled to once a
   minute per key, never once-ever (`U` autoClick,
   autoNotify).
+- **Tap result is verified, not assumed (v0.12.84).**
+  Chrome web rows answer `ACTION_CLICK` with true and do
+  nothing (live 2026-12-13: step-2 `api-toggle-on` logged
+  every 3 s, page never changed). `autoClick` remembers
+  the action, node and a screen fingerprint; the same ask
+  on the identical screen within 15 s means the tap was
+  ineffective — it counts as a failure and escalates to a
+  real gesture at the node centre (never zero bounds;
+  zero-bounds repeats count toward cooldown + notice
+  instead of looping forever). Same ask on a changed
+  screen is progress and resets. The Deploy button's
+  direct click follows the same rule: retries gesture
+  first. Log lines name the method: `(click)`/`(gesture)`,
+  and `ineffective: key (n/3)`.
 - **Tolerant label matching:** trim, collapse spaces,
   case-insensitive, trailing words/punctuation allowed —
   but never a bare substring, so "Copy" cannot match

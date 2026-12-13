@@ -698,6 +698,16 @@ class UiTreeService : AccessibilityService() {
     private val autoAttempts = mutableMapOf<String, Int>()
     private val autoCooldownUntil = mutableMapOf<String, Long>()
     private val autoNotifiedAt = mutableMapOf<String, Long>()
+    // Result verification for autoClick (live bug 2026-12-13):
+    // Chrome web rows answer ACTION_CLICK with true yet do
+    // nothing, so "click returned true" is NOT success. The
+    // proof is the next cycle: if the caller still wants the
+    // same action on the same node, the last tap had no
+    // effect — count it as a failure and escalate to a real
+    // gesture tap at the node's centre.
+    private data class AutoPending(val nodeText: String,
+        val screenHash: Int, val method: String, val at: Long)
+    private val autoPending = mutableMapOf<String, AutoPending>()
     // Step 4 zoom-out (owner, 2026-12-13): the editor zooms
     // big during Deploy, so pinch zoom-out 3 times first.
     // Counted across cycles (one action per cycle), remembered
@@ -778,43 +788,97 @@ class UiTreeService : AccessibilityService() {
         "delete", "buy", "install", "password", "sign in",
         "পাঠাও", "মুছ", "ডিলিট", "পেমেন্ট")
 
-    /** One safe tap. Refuses consent/guard labels outright. */
+    /** One safe tap. Refuses consent/guard labels outright.
+     *  A tap is only counted a success when the next cycle no
+     *  longer asks for the same action on the same node —
+     *  ACTION_CLICK returning true proves nothing on Chrome
+     *  web rows (live 2026-12-13: "api-toggle-on" logged every
+     *  3s, page never changed). Same ask again within 15s =
+     *  the last tap was ineffective: count a failure and
+     *  escalate ACTION_CLICK -> real gesture at the centre
+     *  (never at zero bounds). Three ineffective taps =
+     *  60s cooldown + notice, then it retries. A different
+     *  node, or the same ask after 15s, is a fresh attempt
+     *  and resets the failure count. */
     private fun autoClick(key: String, node: ANode): Boolean {
         val t = node.text.lowercase()
         if (consentWords.any { t.contains(it) }) return false
         val now = System.currentTimeMillis()
         if (now < (autoCooldownUntil[key] ?: 0L)) return false
-        suppressTouchUntil = now + 2500
-        var target: AccessibilityNodeInfo? = node.info
-        while (target != null && !target.isClickable)
-            target = target.parent
-        val ok = target?.performAction(
-            AccessibilityNodeInfo.ACTION_CLICK) == true ||
-            (node.cx > 0 && node.cy > 0 &&
-                gesture(node.cx, node.cy, 60))
-        if (ok) {
-            // Success resets (fix 2026-12-13): only failures
-            // count toward cooldown, never successful taps.
+        // Screen fingerprint: same ask on a changed screen
+        // is progress (e.g. Continue on the next page), same
+        // ask on the identical screen is an ineffective tap.
+        val screenHash = autoNodes()
+            .joinToString("|") { it.text }.hashCode()
+        val pending = autoPending[key]
+        val repeat = pending != null &&
+            pending.nodeText.equals(node.text, true) &&
+            pending.screenHash == screenHash &&
+            now - pending.at < 15_000
+        if (repeat) {
+            // Last tap changed nothing: it was a failure,
+            // however true ACTION_CLICK claimed to be.
+            if (!autoFail(key, now)) return false
+        } else if (pending != null) {
+            // State moved on (or long ago): last tap worked.
             autoAttempts.remove(key)
             autoCooldownUntil.remove(key)
             autoNotifiedAt.remove("stuck:$key")
-            BridgeLog.add(this, "Setup auto-action: $key")
+        }
+        suppressTouchUntil = now + 2500
+        val canGesture = node.cx > 0 && node.cy > 0
+        // Escalate: a repeat after ACTION_CLICK goes straight
+        // to a real touch; a repeat after a gesture retries
+        // the gesture (the node may have moved/loaded).
+        val gestureFirst = repeat && canGesture
+        var method: String? = null
+        if (gestureFirst) {
+            if (gesture(node.cx, node.cy, 60)) method = "gesture"
+        }
+        if (method == null) {
+            var target: AccessibilityNodeInfo? = node.info
+            while (target != null && !target.isClickable)
+                target = target.parent
+            if (target?.performAction(
+                    AccessibilityNodeInfo.ACTION_CLICK) == true)
+                method = "click"
+            else if (canGesture &&
+                gesture(node.cx, node.cy, 60))
+                method = "gesture"
+        }
+        if (method != null) {
+            autoPending[key] =
+                AutoPending(node.text, screenHash, method, now)
+            BridgeLog.add(this,
+                "Setup auto-action: $key ($method)")
             return true
         }
+        autoPending.remove(key)
+        autoFail(key, now)
+        return false
+    }
+
+    /** Count one ineffective/failed tap. Returns false when
+     *  the cooldown starts, so the caller stops this cycle. */
+    private fun autoFail(key: String, now: Long): Boolean {
         val tries = (autoAttempts[key] ?: 0) + 1
         autoAttempts[key] = tries
+        BridgeLog.add(this,
+            "Setup auto-action ineffective: $key ($tries/3)")
         if (tries >= 3) {
             // Short cooldown, then it tries again and tells
-            // the user again — never 5 silent minutes.
+            // the user again — never silent minutes.
             autoCooldownUntil[key] = now + 60_000
             autoAttempts[key] = 0
+            autoPending.remove(key)
             autoNotify("stuck:$key", "Setup needs your hand",
                 "The app could not tap \"$key\" — please tap " +
                     "it yourself. The app keeps watching, " +
                     "retries in a minute, and ticks the step " +
                     "when it sees the result.")
+            return false
         }
-        return false
+        return true
     }
 
     private fun autoNotify(key: String, title: String, body: String) {
@@ -1641,16 +1705,27 @@ class UiTreeService : AccessibilityService() {
                 deployMenuZoomStage = true
                 // Direct click, not autoClick: the 3-try
                 // limit and zoom-between-tries live here.
+                // Same lesson as autoClick: ACTION_CLICK can
+                // return true and do nothing on a web button,
+                // so retries after the first go straight to
+                // a real gesture at the centre (never 0,0).
                 suppressTouchUntil =
                     System.currentTimeMillis() + 2500
-                var target: AccessibilityNodeInfo? =
-                    deployBtn.info
-                while (target != null && !target.isClickable)
-                    target = target.parent
-                val ok = target?.performAction(
-                    AccessibilityNodeInfo.ACTION_CLICK) == true ||
-                    (deployBtn.cx > 0 && deployBtn.cy > 0 &&
-                        gesture(deployBtn.cx, deployBtn.cy, 60))
+                val canGesture =
+                    deployBtn.cx > 0 && deployBtn.cy > 0
+                var ok = false
+                if (deployMenuTries >= 2 && canGesture)
+                    ok = gesture(deployBtn.cx, deployBtn.cy, 60)
+                if (!ok) {
+                    var target: AccessibilityNodeInfo? =
+                        deployBtn.info
+                    while (target != null && !target.isClickable)
+                        target = target.parent
+                    ok = target?.performAction(
+                        AccessibilityNodeInfo.ACTION_CLICK) == true ||
+                        (canGesture &&
+                            gesture(deployBtn.cx, deployBtn.cy, 60))
+                }
                 if (ok) BridgeLog.add(this,
                     "Setup auto-action: deploy-menu " +
                         "$deployMenuTries/3")
