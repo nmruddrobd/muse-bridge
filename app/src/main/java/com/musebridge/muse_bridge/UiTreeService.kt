@@ -994,7 +994,8 @@ class UiTreeService : AccessibilityService() {
      *  node, or the same ask after 15s, is a fresh attempt
      *  and resets the failure count. */
     internal fun autoClick(key: String, node: ANode,
-                          gestureFirst: Boolean = false): Boolean {
+                          gestureFirst: Boolean = false,
+                          durationMs: Long = 60L): Boolean {
         val t = node.text.lowercase()
         if (consentWords.any { t.contains(it) }) return false
         val now = System.currentTimeMillis()
@@ -1043,7 +1044,7 @@ class UiTreeService : AccessibilityService() {
             now - lastAutoGestureAt >= 700L
         var method: String? = null
         if ((gestureFirst || repeat) && canGesture) {
-            if (gesture(gx, gy, 60)) {
+            if (gesture(gx, gy, durationMs)) {
                 lastAutoGestureAt = now
                 method = "gesture"
             }
@@ -1056,7 +1057,7 @@ class UiTreeService : AccessibilityService() {
                     AccessibilityNodeInfo.ACTION_CLICK) == true)
                 method = "click"
             else if (canGesture &&
-                gesture(gx, gy, 60)) {
+                gesture(gx, gy, durationMs)) {
                 lastAutoGestureAt = now
                 method = "gesture"
             }

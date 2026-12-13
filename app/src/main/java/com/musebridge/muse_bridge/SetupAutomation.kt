@@ -577,7 +577,9 @@ internal fun UiTreeService.runSetupSteps(
             screen.contains("Configuration", true)
         if (!deployDialogOpen) {
             exact("New deployment")?.let {
-                autoClick("new-deployment", it); return }
+                autoClick("new-deployment", it,
+                    gestureFirst = true,
+                    durationMs = 500L); return }
         }
         // Deployment description (name): fill it when the
         // configuration dialog shows an empty editable
