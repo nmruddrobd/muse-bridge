@@ -61,9 +61,23 @@ If the user touches the screen themselves, automation pauses
    max 3 rescues, then it asks for the user's hand. A saved
    `/exec` URL is proof deploy already succeeded: rescue
    never fires and it never re-deploys (no duplicate
-   deployment). When the `/exec` URL appears, capture it
-   into step 5 for claim + ping; tick only when the bridge
-   answers live.
+   deployment). **Getting the web link — the real order:**
+   the FIRST Deploy never reaches a success dialog:
+   Authorize → permission → Google detours to the wrong
+   link before any dialog. So the link comes after the
+   rescue: permission is now granted, the app deploys
+   again, no permission is asked this time, the success
+   dialog appears, and the app reads the `/exec` URL
+   straight off the screen (shape-validated
+   `script.google.com/macros/s/…/exec`, saved by the
+   service; tapping Copy for clipboard capture is only a
+   backup, since clipboard reads need the app foreground).
+   Alternative path, checked first after a rescue: if the
+   first attempt already created the deployment, Deploy →
+   Manage deployments lists it and the app reads its
+   `/exec` URL from there — never a duplicate deployment.
+   URL captured → step 5 claim + ping; tick only when the
+   bridge answers live.
 5. **Connect** — URL capture, claim and ping are the app's own
    work. The pair is shown only after live proof.
 6. **Firebase 6.1–6.6** — each sub-step: recognise the screen,

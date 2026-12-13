@@ -558,11 +558,16 @@ class SetupActivity : Activity() {
         // but at most every 9s, one at a time — quota/battery guard.
         val now = System.currentTimeMillis()
         if (netBusy || now - lastNetAt < 9000) return
-        if (!live && clipScriptUrl != null &&
-            clipScriptUrl != lastFailedUrl &&
+        // Claim from the clipboard URL, or from the URL the
+        // accessibility service read off the success dialog /
+        // Manage deployments and saved itself (clipboard can
+        // only be read while this app is foreground).
+        val capturedUrl = clipScriptUrl ?: st.scriptUrl
+        if (!live && capturedUrl != null &&
+            capturedUrl != lastFailedUrl &&
             done[3]) {
             lastNetAt = now
-            connectUrl(clipScriptUrl, null)
+            connectUrl(capturedUrl, null)
         } else if (live && subDone[3] && !subDone[5]) {
             // The moment the database link is captured, testing
             // starts by itself (owner's design) — no paste button,
@@ -1124,9 +1129,10 @@ class SetupActivity : Activity() {
             "Configuration opens: Execute as: Me.  Who has access: Anyone.",
             "Tap Deploy. An “Authorize access” prompt is normal " +
                 "the first time — tap it, pick your account, Allow. " +
-                "It comes only once.",
+                "It comes only once. No success dialog comes on " +
+                "this first try — permission takes you away first.",
             "If a wrong link / “unable to open the file” appears after permission, do nothing — the app takes you back to your project and restarts Deploy by itself. No duplicate is created.",
-            "Copy the Web app URL it shows (ends in /exec), then step 5."
+            "After permission, if a wrong link appears, wait — the app brings you back and deploys again by itself. This time no permission is asked, the success dialog comes, and the app reads the Web app URL (ends in /exec) by itself. If a deployment was already made, it reads the link from Manage deployments instead — never a duplicate."
         )
         steps.forEachIndexed { i, s ->
             Ui.text(card, "${i + 1}.  $s", 14.5f, p.text)
@@ -1166,8 +1172,10 @@ class SetupActivity : Activity() {
             "project and restarts Deploy by itself. Only if " +
             "permission is asked again, that one tap is yours.")
         guideImage(card, R.drawable.guide_url_copy,
-            "⑦ Tap “Copy” under the Web app URL. The app catches " +
-            "the link by itself and moves to the next step.")
+            "⑦ The success dialog shows the Web app URL — the " +
+            "app reads the link by itself (Copy is only a " +
+            "backup) and moves to the next step. This dialog " +
+            "comes on the second Deploy, after permission.")
         Ui.text(card, "Why “Anyone”? Callers reach the script with your " +
             "secret token; without the token it answers nothing. The " +
             "token is made in step 5 and lives only in the Sheet the " +

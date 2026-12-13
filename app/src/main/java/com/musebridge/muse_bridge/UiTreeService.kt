@@ -646,6 +646,12 @@ class UiTreeService : AccessibilityService() {
     // succeeded and rescue must never fire again.
     private var lastRescueAt = 0L
     private var rescueCount = 0
+    // After a rescue, check Manage deployments FIRST: the
+    // first attempt may already have created the deployment
+    // before Google detoured to the wrong link. Its /exec
+    // URL is read from there — never a duplicate deployment.
+    private var checkManageFirst = false
+    private var manageCycles = 0
 
     private fun autoNodes(): List<ANode> {
         val out = mutableListOf<ANode>()
@@ -821,6 +827,7 @@ class UiTreeService : AccessibilityService() {
                 }
                 lastRescueAt = now; rescueCount++
                 deployZoomOuts = 0 // fresh editor: zoom again
+                checkManageFirst = true; manageCycles = 0
                 suppressTouchUntil = now + 2500
                 autoNotify("rescue:$rescueCount",
                     "Taking you back",
@@ -960,12 +967,27 @@ class UiTreeService : AccessibilityService() {
                 }
                 return
             }
-            val execUrl = Regex(
-                """script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
-                .containsMatchIn(screen)
-            if (execUrl) {
-                // Deployment already succeeded: this URL is
-                // the proof — capture it, never deploy again.
+            // Web link, path 1+2: read the /exec URL straight
+            // from the screen (success dialog on the second
+            // Deploy, or the Manage deployments list) and save
+            // it ourselves — clipboard is only a backup, since
+            // it can be read only while the app is foreground.
+            // Shape-validated; a saved URL is proof deploy
+            // succeeded, so we never deploy again.
+            val execFound = Regex(
+                """https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
+                .find(screen)?.value
+                ?.let { BridgeClient.cleanScriptUrl(it) }
+            if (execFound != null) {
+                st.scriptUrl = execFound
+                st.mark(SetupState.STEP_DEPLOYED)
+                SetupState.save(this, st)
+                checkManageFirst = false; manageCycles = 0
+                BridgeLog.add(this,
+                    "Setup auto-action: exec URL captured")
+                autoNotify("exec-captured", "Deployment link found",
+                    "The app read your Web app link by itself " +
+                        "and is connecting the bridge now.")
                 exact("Copy")?.let {
                     autoClick("copy-exec-url", it) }
                 return
@@ -980,6 +1002,47 @@ class UiTreeService : AccessibilityService() {
                 exact(Config.SCRIPT_PROJECT_NAME)?.let {
                     autoClick("deploy-open-project", it); return }
                 return
+            }
+            // Web link, path 2: after a rescue, look in
+            // Manage deployments before any New deployment —
+            // the first attempt may already have created it.
+            if (checkManageFirst) {
+                val manage = exact("Manage deployments")
+                val menuOpen = exact("New deployment") != null
+                if (manage != null && menuOpen) {
+                    autoClick("manage-deployments", manage)
+                    return
+                }
+                if (screen.contains("Manage deployments", true) &&
+                    !menuOpen) {
+                    manageCycles++
+                    val empty = screen.contains(
+                        "No deployments", true) ||
+                        screen.contains("no deployment", true)
+                    // A deployment row (name or Web app) with
+                    // no URL showing yet: open it to reveal
+                    // the /exec link / Copy button.
+                    val row = exact(Config.SCRIPT_PROJECT_NAME)
+                        ?: exact("Web app")
+                    if (!empty && row != null &&
+                        manageCycles <= 4) {
+                        autoClick("manage-open-row", row)
+                        return
+                    }
+                    if (empty || manageCycles > 4) {
+                        // Nothing there: permission is already
+                        // granted, so a fresh Deploy now reaches
+                        // the success dialog. Go back and let
+                        // the normal deploy cycle run.
+                        checkManageFirst = false
+                        manageCycles = 0
+                        suppressTouchUntil =
+                            System.currentTimeMillis() + 2500
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                        return
+                    }
+                    return
+                }
             }
             exact("New deployment")?.let {
                 autoClick("new-deployment", it); return }
