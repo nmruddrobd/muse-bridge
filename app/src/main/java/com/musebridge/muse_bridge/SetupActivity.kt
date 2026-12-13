@@ -186,7 +186,12 @@ class SetupActivity : Activity() {
         // code, but that is not the user's copy yet — while
         // "Make a copy" is on screen, or the address bar shows
         // the template's own script ID, never tick from it.
+        // "Copy of Muse Bridge" is not done either (owner,
+        // 2026-12-13): the app renames it to exactly
+        // "Muse Bridge" first; no rename, no tick.
         val codeSeen = screen.contains(Config.SCRIPT_PROJECT_NAME) &&
+            !screen.contains(
+                "Copy of ${Config.SCRIPT_PROJECT_NAME}") &&
             (screen.contains("doPost") ||
                 screen.contains("BRIDGE_VERSION")) &&
             !screen.contains("Make a copy", ignoreCase = true) &&

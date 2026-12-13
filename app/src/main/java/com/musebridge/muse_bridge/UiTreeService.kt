@@ -1059,6 +1059,16 @@ class UiTreeService : AccessibilityService() {
                 if (target != null) {
                     autoClick("rename-copy", target); return
                 }
+                // Rename is required before tick: if the
+                // name cannot be tapped, stop and say so
+                // instead of ticking "Copy of ...".
+                autoNotify("rename-stuck",
+                    "Rename needs your hand",
+                    "Your copy is still named \"Copy of " +
+                        "Muse Bridge\". Tap the project " +
+                        "name in the editor and rename it " +
+                        "to exactly \"Muse Bridge\" — " +
+                        "step 3 ticks only after that.")
                 return
             }
             // Rename dialog with the exact name already set:
