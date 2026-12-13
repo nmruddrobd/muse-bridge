@@ -177,23 +177,29 @@ class SetupActivity : Activity() {
                     (kotlin.math.abs(it.second - apiRow.second) < 160 &&
                         it.third)
             }))
-        // Step 3 marker (owner-approved logic 2026-12-13):
-        // BOTH must be on screen — the editor project named
-        // "Muse Bridge" AND bridge code markers (doPost /
-        // BRIDGE_VERSION). Name alone, code alone, a wrong
-        // project, or the Make-a-copy screen alone never ticks.
-        // Guards: the template's own editor also shows name +
-        // code, but that is not the user's copy yet — while
-        // "Make a copy" is on screen, or the address bar shows
-        // the template's own script ID, never tick from it.
-        // "Copy of Muse Bridge" is not done either (owner,
-        // 2026-12-13): the app renames it to exactly
-        // "Muse Bridge" first; no rename, no tick.
+        // Step 3 marker (owner decision 2026-12-13, simple
+        // proof): the user's OWN project named exactly
+        // "Muse Bridge" in the picked account's file list /
+        // editor ticks — no code markers (doPost /
+        // BRIDGE_VERSION) needed, zoom makes code reading
+        // unreliable. Guards: "Copy of Muse Bridge" is not
+        // done (rename first, no rename no tick); the
+        // template's own editor (Viewer role, template ID
+        // in the address bar) never ticks; a Make-a-copy
+        // screen never ticks. Own-project evidence: list
+        // row "Owned by Me", Owner/Me, My Projects list, a
+        // known copy script ID in the URL, or the editor's
+        // Deploy button without a Viewer role.
+        val ownProject = screen.contains("Owned by Me", true) ||
+            screen.contains("My Projects", true) ||
+            (st.scriptId != null &&
+                screen.contains(st.scriptId!!)) ||
+            (screen.contains("Deploy") &&
+                !screen.contains("Viewer", true))
         val codeSeen = screen.contains(Config.SCRIPT_PROJECT_NAME) &&
             !screen.contains(
                 "Copy of ${Config.SCRIPT_PROJECT_NAME}") &&
-            (screen.contains("doPost") ||
-                screen.contains("BRIDGE_VERSION")) &&
+            ownProject &&
             !screen.contains("Make a copy", ignoreCase = true) &&
             !screen.contains(Config.TEMPLATE_SCRIPT_ID)
         // Step 4 marker: a deployment URL on screen or clipboard.
@@ -839,8 +845,9 @@ class SetupActivity : Activity() {
                 "copy again; that would make a duplicate.",
                 "Your own copy opens with the bridge code " +
                 "already inside. Nothing to paste, nothing to save.",
-                "Stay on your copy's editor a moment — the app " +
-                "sees the bridge code and ticks step 3 by " +
+                "Stay on your copy's editor a moment — once " +
+                "its name is exactly \"Muse Bridge\", the " +
+                "app ticks step 3 by " +
                 "itself. The check button below only ticks " +
                 "after the app has seen your copy."
             )
@@ -856,8 +863,8 @@ class SetupActivity : Activity() {
             }
             Ui.ghostButton(cScript, "Check — I made my copy ✓") {
                 verifyManual(SetupState.STEP_SCRIPT,
-                    "the app has not seen your copy with the " +
-                        "bridge code yet. Open your " +
+                    "the app has not seen your own \"Muse " +
+                        "Bridge\" project yet. Open your " +
                         "\"${Config.SCRIPT_PROJECT_NAME}\" project " +
                         "so its code is on screen.") {
                     EmailPicker.open(this,

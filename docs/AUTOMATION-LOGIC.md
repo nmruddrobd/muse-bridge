@@ -43,10 +43,13 @@ If the user touches the screen themselves, automation pauses
    editor directly. Zoom-out x3 before icon/button taps
    and proof-based ticks stay. Google names the copy
    "Copy of Muse Bridge"; the app renames it to exactly
-   "Muse Bridge" itself. Tick only when the editor shows
-   project name "Muse Bridge" AND code markers (`doPost`
-   / `BRIDGE_VERSION`); the Make-a-copy screen alone, a
-   wrong project, or the template's own editor never ticks.
+   "Muse Bridge" itself. Simple proof (owner,
+   2026-12-13): the user's own project named exactly
+   "Muse Bridge" in the picked account's file list /
+   editor ticks — no code markers needed (zoom makes
+   code reading unreliable). The template's own editor
+   (Viewer role) never ticks, "Copy of ..." never ticks
+   (rename first), and a Make-a-copy screen never ticks.
 4. **Deploy** — first zoom OUT: entering the editor zooms
    the text big, so on recognising the editor screen (project
    name + code markers, no deploy dialog yet) the app pinches
