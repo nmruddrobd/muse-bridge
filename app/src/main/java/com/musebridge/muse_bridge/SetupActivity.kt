@@ -61,7 +61,6 @@ class SetupActivity : Activity() {
     @Volatile private var lastFailedUrl: String? = null
     private var lastErrorNotified: String? = null
     private var lastHintNotified: String? = null
-    private var lastRescueAt: Long = 0L
     private var waitStatus: TextView? = null
     private var waitStartedAt: Long = 0L
     private var lastCheckText: String =
@@ -359,9 +358,11 @@ class SetupActivity : Activity() {
         // Deploy detours a new user cannot guess: tell them the
         // next tap the moment the screen appears (once per screen).
         val deployHint = when {
-            screen.contains("unable to open the file", true) ->
-                "That error is harmless — go back and tap Deploy " +
-                    "again. No duplicate is created."
+            screen.contains("unable to open", true) ->
+                "That wrong link is harmless — wait a moment: " +
+                    "the app takes you back to your project and " +
+                    "restarts Deploy by itself. No duplicate " +
+                    "is created."
             screen.contains("hasn't verified this app", true) ||
                 screen.contains("hasn’t verified this app", true) ->
                 "Normal for your own script — tap the red-box link " +
@@ -380,27 +381,13 @@ class SetupActivity : Activity() {
                 SetupActivity::class.java, autoCancel = true)
         } else if (deployHint == null) lastHintNotified = null
 
-        // Rescue (owner's design): the "unable to open the
-        // file" detour must not strand the user — the app
-        // itself takes them back to the right place: script
-        // home under the picked Gmail, where their project
-        // sits and Deploy can be tapped again. Cooldown stops
-        // any loop; once deployed it never fires.
-        val unableOpen = screen.contains("unable to open the file", true)
-        if (unableOpen && !st.done(SetupState.STEP_DEPLOYED) &&
-            System.currentTimeMillis() - lastRescueAt > 90_000) {
-            lastRescueAt = System.currentTimeMillis()
-            lastCheckText = "that error page appeared — taking " +
-                "you back to your script project"
-            StepNotify.show(this, "Taking you back",
-                "That error is harmless. Opening your script " +
-                    "project under your Gmail — tap it, then " +
-                    "Deploy again. No duplicate is created.",
-                SetupActivity::class.java, autoCancel = true)
-            try {
-                EmailPicker.open(this, "https://script.google.com/home")
-            } catch (e: Exception) { /* notification still tells them */ }
-        }
+        // Post-authorize rescue lives in UiTreeService now:
+        // this activity's handler sleeps while the user is in
+        // Chrome, so a rescue here never fired (owner,
+        // 2026-12-13). The always-alive accessibility service
+        // recognises the wrong-link screens, returns to the
+        // editor under the picked Gmail, and restarts Deploy
+        // by itself — see docs/AUTOMATION-LOGIC.md step 4.
 
         val fbRulesSeen = ev.fbRulesSeen
         val seenProjectId = ev.seenProjectId
@@ -1138,7 +1125,7 @@ class SetupActivity : Activity() {
             "Tap Deploy. An “Authorize access” prompt is normal " +
                 "the first time — tap it, pick your account, Allow. " +
                 "It comes only once.",
-            "If “unable to open the file” appears, go back and tap Deploy again — no duplicate is created.",
+            "If a wrong link / “unable to open the file” appears after permission, do nothing — the app takes you back to your project and restarts Deploy by itself. No duplicate is created.",
             "Copy the Web app URL it shows (ends in /exec), then step 5."
         )
         steps.forEachIndexed { i, s ->
@@ -1173,9 +1160,11 @@ class SetupActivity : Activity() {
             "⑥b Tick “Select all” at the top, then tap " +
             "“Continue” at the bottom.")
         guideImage(card, R.drawable.guide_unable_open,
-            "⑥c “Sorry, unable to open the file” — nothing is " +
-            "wrong and nothing is lost. Go back and tap Deploy " +
-            "again. No duplicate is created.")
+            "⑥c “Sorry, unable to open the file” / wrong link " +
+            "after permission — nothing is wrong and nothing " +
+            "is lost. Wait: the app takes you back to your " +
+            "project and restarts Deploy by itself. Only if " +
+            "permission is asked again, that one tap is yours.")
         guideImage(card, R.drawable.guide_url_copy,
             "⑦ Tap “Copy” under the Web app URL. The app catches " +
             "the link by itself and moves to the next step.")

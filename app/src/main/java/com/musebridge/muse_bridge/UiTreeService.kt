@@ -636,6 +636,16 @@ class UiTreeService : AccessibilityService() {
     // for the whole step-4 attempt, so one editor session gets
     // exactly 3 pinches, never a repeat loop.
     private var deployZoomOuts = 0
+    // Post-authorize rescue (owner, 2026-12-13): after the
+    // permission screens Google sometimes lands on a wrong
+    // link ("unable to open the file" etc.). The old rescue
+    // lived in SetupActivity, whose handler sleeps while the
+    // user is in Chrome — so it never fired. It lives here
+    // now, in the always-alive service. Cooldown + cap stop
+    // any loop; a saved /exec URL means deploy already
+    // succeeded and rescue must never fire again.
+    private var lastRescueAt = 0L
+    private var rescueCount = 0
 
     private fun autoNodes(): List<ANode> {
         val out = mutableListOf<ANode>()
@@ -757,6 +767,84 @@ class UiTreeService : AccessibilityService() {
             return
         }
 
+        // Remember the user's own script ID whenever the
+        // editor address bar shows it (never the template's):
+        // the rescue below deep-links straight back to this
+        // editor instead of stranding the user on script home.
+        Regex("""script\.google\.com/d/([A-Za-z0-9_-]{20,})/""")
+            .find(screen)?.groupValues?.get(1)
+            ?.takeIf { it != Config.TEMPLATE_SCRIPT_ID }
+            ?.let { id ->
+                if (st.scriptId != id) {
+                    st.scriptId = id; SetupState.save(this, st)
+                }
+            }
+
+        // Post-authorize rescue: permission done, then Google
+        // lands on a wrong link. Recognise those screens and
+        // take the user back ourselves — to their editor under
+        // the picked Gmail (authuser), or script home if the
+        // script ID is not known yet. Then the step-4 cycle
+        // below restarts Deploy by itself (zoom-out x3, Deploy
+        // selections); only a returning permission screen
+        // stops for the user's tap. A saved /exec URL is proof
+        // deploy already succeeded: never rescue, never
+        // re-deploy (no duplicate deployment).
+        val deployPending = !live &&
+            st.done(SetupState.STEP_SCRIPT) &&
+            !st.done(SetupState.STEP_DEPLOYED) &&
+            st.scriptUrl == null
+        if (deployPending) {
+            val wrongLink = listOf(
+                "unable to open the file",
+                "unable to open file",
+                "sorry, unable to open",
+                "can't open this file",
+                "cannot open this file",
+                "you need access",
+                "request access",
+                "this file does not exist",
+                "file not found").any {
+                screen.contains(it, true) }
+            if (wrongLink) {
+                val now = System.currentTimeMillis()
+                if (now - lastRescueAt < 90_000) return
+                if (rescueCount >= 3) {
+                    autoNotify("rescue-stuck",
+                        "Setup needs your hand",
+                        "Google keeps landing on the wrong " +
+                            "link. Open your \\\"Muse Bridge\\\" " +
+                            "project under $email and tap " +
+                            "Deploy — the app keeps watching " +
+                            "and takes over from there.")
+                    return
+                }
+                lastRescueAt = now; rescueCount++
+                deployZoomOuts = 0 // fresh editor: zoom again
+                suppressTouchUntil = now + 2500
+                autoNotify("rescue:$rescueCount",
+                    "Taking you back",
+                    "That wrong link is harmless — opening " +
+                        "your bridge project under $email. " +
+                        "The app restarts Deploy by itself; " +
+                        "no duplicate is created.")
+                BridgeLog.add(this,
+                    "Setup auto-action: post-authorize " +
+                        "rescue $rescueCount")
+                try {
+                    val target = st.scriptId?.let {
+                        "https://script.google.com/d/$it/edit"
+                    } ?: "https://script.google.com/home"
+                    EmailPicker.open(this, target)
+                } catch (e: Exception) {
+                    /* notification still tells them */
+                }
+                return
+            }
+        } else {
+            rescueCount = 0
+        }
+
         // Step 2: API toggle Off -> turn it On. Already On is
         // detectApiOn's job; never touch an On toggle.
         val apiPending = !st.done(SetupState.STEP_SCRIPT_API) ||
@@ -876,12 +964,51 @@ class UiTreeService : AccessibilityService() {
                 """script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
                 .containsMatchIn(screen)
             if (execUrl) {
+                // Deployment already succeeded: this URL is
+                // the proof — capture it, never deploy again.
                 exact("Copy")?.let {
                     autoClick("copy-exec-url", it) }
                 return
             }
+            // Back on script home (e.g. after a rescue):
+            // open the existing project row ourselves so the
+            // deploy cycle restarts without the user's hand.
+            // Never "New project" — that would duplicate.
+            if (!inEditor &&
+                screen.contains("New project", true) &&
+                !screen.contains("doPost")) {
+                exact(Config.SCRIPT_PROJECT_NAME)?.let {
+                    autoClick("deploy-open-project", it); return }
+                return
+            }
             exact("New deployment")?.let {
                 autoClick("new-deployment", it); return }
+            // Deployment description (name): fill it when the
+            // configuration dialog shows an empty editable
+            // field, so the deployment is recognisable later.
+            if (screen.contains("Who has access", true) ||
+                screen.contains("Execute as", true)) {
+                val desc = nodes.firstOrNull {
+                    it.info.isEditable && !it.info.isPassword &&
+                        it.text.isBlank() }
+                if (desc != null) {
+                    suppressTouchUntil =
+                        System.currentTimeMillis() + 2500
+                    val args = Bundle().apply {
+                        putCharSequence(
+                            AccessibilityNodeInfo
+                                .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                            Config.SCRIPT_PROJECT_NAME)
+                    }
+                    if (desc.info.performAction(
+                            AccessibilityNodeInfo.ACTION_SET_TEXT,
+                            args)) {
+                        BridgeLog.add(this,
+                            "Setup auto-action: deploy name")
+                        return
+                    }
+                }
+            }
             if (screen.contains("Select type", true)) {
                 exact("Web app")?.let {
                     autoClick("type-web-app", it); return }

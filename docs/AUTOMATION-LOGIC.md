@@ -46,9 +46,24 @@ If the user touches the screen themselves, automation pauses
    button, then New deployment → type Web app → Execute as Me →
    Who has access Anyone, tapping each safe selection itself.
    Authorize/consent: stop and show the user the exact tap;
-   the app never consents for the user. When the `/exec` URL
-   appears, capture it into step 5 for claim + ping; tick only
-   when the bridge answers live.
+   the app never consents for the user. **Post-authorize
+   rescue:** after permission, Google sometimes lands on a
+   wrong link ("unable to open the file", "you need access",
+   …). The accessibility service (always alive — the wizard
+   activity sleeps in Chrome, which is why the old rescue
+   never fired) recognises those screens, returns to the
+   user's editor under the picked Gmail (`authuser`, script
+   ID remembered from the address bar; script home + opening
+   the existing project row if the ID is unknown), and
+   restarts Deploy by itself: zoom-out x3, Deploy → New
+   deployment, name, Web app, access. Only a returning
+   permission screen stops for the user's tap. Cooldown 90s,
+   max 3 rescues, then it asks for the user's hand. A saved
+   `/exec` URL is proof deploy already succeeded: rescue
+   never fires and it never re-deploys (no duplicate
+   deployment). When the `/exec` URL appears, capture it
+   into step 5 for claim + ping; tick only when the bridge
+   answers live.
 5. **Connect** — URL capture, claim and ping are the app's own
    work. The pair is shown only after live proof.
 6. **Firebase 6.1–6.6** — each sub-step: recognise the screen,

@@ -102,7 +102,13 @@ object EmailPicker {
     }
 
     fun open(ctx: android.content.Context, base: String) {
-        ctx.startActivity(Intent(Intent.ACTION_VIEW,
-            Uri.parse(authUserUrl(ctx, base))))
+        val intent = Intent(Intent.ACTION_VIEW,
+            Uri.parse(authUserUrl(ctx, base)))
+        // The accessibility service also opens links (post-
+        // authorize rescue) — a service context needs NEW_TASK
+        // or the launch silently fails.
+        if (ctx !is Activity)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ctx.startActivity(intent)
     }
 }
