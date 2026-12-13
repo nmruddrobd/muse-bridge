@@ -26,9 +26,19 @@ internal fun UiTreeService.runSetupSteps(
         it.text.contains(text, ignoreCase = true) }
     val onTemplate = screen.contains(Config.TEMPLATE_SCRIPT_ID)
     val dm = resources.displayMetrics
-    fun onScreen(n: UiTreeService.ANode): Boolean =
-        n.cx <= 0 || (n.cx in 1 until dm.widthPixels &&
-            n.cy in 1 until dm.heightPixels)
+    // Require real positive in-viewport bounds first; accept
+    // Chrome's 0x0 bounds fallback only after >=3 pinches so
+    // off-screen 0x0 nodes don't skip zooming out.
+    fun onScreen(n: UiTreeService.ANode,
+                 allowZeroFallback: Boolean = zoomGate.count >= 3): Boolean {
+        val r = android.graphics.Rect()
+        n.info.getBoundsInScreen(r)
+        if (r.width() > 0 && r.height() > 0) {
+            return r.left >= -8 && r.right <= dm.widthPixels + 8 &&
+                r.top >= 0 && r.bottom <= dm.heightPixels
+        }
+        return allowZeroFallback
+    }
     val titleVisible = nodes.any {
         val t = it.text
         (t.contains("Copy of ${Config.SCRIPT_PROJECT_NAME}", true) ||
@@ -256,9 +266,8 @@ internal fun UiTreeService.runSetupSteps(
                 }
                 if (renameSetAt == 0L) {
                     suppressTouchUntil = now + 2500
-                    // Focus, select all, clear old text, then type "Muse Bridge".
-                    nameField.info.performAction(
-                        AccessibilityNodeInfo.ACTION_FOCUS)
+                    // Select all & clear old text without unneeded
+                    // ACTION_FOCUS first (avoids Chrome focus-zoom).
                     if (nameField.text.isNotEmpty()) {
                         val sel = Bundle().apply {
                             putInt(
@@ -287,9 +296,13 @@ internal fun UiTreeService.runSetupSteps(
                                 .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
                             Config.SCRIPT_PROJECT_NAME)
                     }
-                    if (nameField.info.performAction(
-                            AccessibilityNodeInfo
-                                .ACTION_SET_TEXT, args)) {
+                    val setOk = nameField.info.performAction(
+                        AccessibilityNodeInfo.ACTION_SET_TEXT, args) ||
+                        (nameField.info.performAction(
+                            AccessibilityNodeInfo.ACTION_FOCUS) &&
+                            nameField.info.performAction(
+                                AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+                    if (setOk) {
                         renameSetAt = now
                         BridgeLog.add(this,
                             "Setup auto-action: rename " +

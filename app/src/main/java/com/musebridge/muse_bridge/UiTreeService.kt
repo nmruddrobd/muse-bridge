@@ -818,6 +818,7 @@ class UiTreeService : AccessibilityService() {
     private var dialogWaitKey: String? = null
     private var dialogWaitAt = 0L
     private var settledAfterZoomAt = 0L
+    private var lastAutoGestureAt = 0L
     // Post-authorize rescue (owner, 2026-12-13): after the
     // permission screens Google sometimes lands on a wrong
     private var lastRescueAt = 0L
@@ -839,13 +840,30 @@ class UiTreeService : AccessibilityService() {
      *  signed-in popup zoomed big; OK re-zooms, so the count
      *  restarts after OK and on every new page key. True =
      *  still zooming, caller returns this cycle. */
+    /** Diagonal two-finger pinch-out just below Chrome's address
+     *  bar (185..265dp, 82% -> 22% width). Diagonal avoids
+     *  horizontal toolbar scrolling and shrinks ~3.5x per pinch. */
     internal fun zoomOutBelowBar(): String {
         val dm = resources.displayMetrics
-        val cy = (200 * dm.density).toInt()
+        val w = dm.widthPixels
+        val yTop = (185 * dm.density).toInt()
+            .coerceAtMost(dm.heightPixels / 4)
+        val yBot = (265 * dm.density).toInt()
             .coerceAtMost(dm.heightPixels / 3)
-        val from = (dm.widthPixels * 0.72).toInt()
-        val to = (dm.widthPixels * 0.22).toInt()
-        return pinchInternal(dm.widthPixels / 2, cy, from, to)
+        val yMid = (yTop + yBot) / 2
+        val p1 = Path().apply {
+            moveTo(w * 0.09f, yTop.toFloat())
+            lineTo(w * 0.39f, yMid.toFloat())
+        }
+        val p2 = Path().apply {
+            moveTo(w * 0.91f, yBot.toFloat())
+            lineTo(w * 0.61f, yMid.toFloat())
+        }
+        val b = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p1, 0, 320))
+            .addStroke(GestureDescription.StrokeDescription(p2, 0, 320))
+        val ok = dispatchGesture(b.build(), null, null)
+        return if (ok) "OK pinch" else "ERROR pinch failed"
     }
 
     internal fun zoomGate(key: String): Boolean =
@@ -888,29 +906,38 @@ class UiTreeService : AccessibilityService() {
         return zoomGateMax(key, 3)
     }
 
-    /** Indirect zoom-in detection from Accessibility bounds:
-     *  true if a key short UI button/header is clipped off
-     *  the left/right edges or abnormally tall (>85dp). */
+    /** 3-signal indirect zoom-in detection from Accessibility bounds:
+     *  checks exact single-line buttons & toolbar icons (never
+     *  prefix-matching prose) for >75dp blown-up height/icon width
+     *  or horizontal clipping off the left/right screen edges. */
     private fun looksZoomedIn(nodes: List<ANode>): Boolean {
         val dm = resources.displayMetrics
-        val maxH = (85 * dm.density).toInt()
+        val maxDim = (75 * dm.density).toInt()
         val rect = Rect()
-        val watchLabels = listOf(
-            "deploy", "copy of muse bridge", "muse bridge",
+        val exactButtons = setOf(
+            "deploy", "muse bridge", "copy of muse bridge",
             "new deployment", "select type", "web app",
             "execute as", "who has access", "anyone",
             "rename", "cancel", "edit", "done", "ok",
-            "allow", "continue", "manage deployments"
+            "allow", "continue", "manage deployments",
+            "run", "debug", "execution log"
+        )
+        val exactIcons = setOf(
+            "save project to drive", "save project", "save",
+            "undo", "redo"
         )
         for (n in nodes) {
-            val t = n.text.trim().lowercase()
-            if (t.isEmpty() || t.length > 40) continue
-            if (watchLabels.none { t == it || t.startsWith(it) })
-                continue
+            val t = n.text.trim().replace(Regex("\\s+"), " ").lowercase()
+            if (t.isEmpty() || t.length > 36) continue
+            val isIcon = t in exactIcons
+            val isBtn = isIcon || t in exactButtons ||
+                (t.startsWith("copy of muse bridge") && t.length <= 28)
+            if (!isBtn) continue
             n.info.getBoundsInScreen(rect)
             if (rect.width() <= 0 || rect.height() <= 0) continue
             if (rect.left < -8 || rect.right > dm.widthPixels + 8 ||
-                rect.height() > maxH) {
+                rect.height() > maxDim ||
+                (isIcon && rect.width() > maxDim)) {
                 return true
             }
         }
@@ -1003,10 +1030,16 @@ class UiTreeService : AccessibilityService() {
                 anc = anc.parent
             }
         }
-        val canGesture = gx > 0 && gy > 0
+        val dm = resources.displayMetrics
+        val canGesture = gx in 1 until dm.widthPixels &&
+            gy in 1 until dm.heightPixels &&
+            now - lastAutoGestureAt >= 700L
         var method: String? = null
         if ((gestureFirst || repeat) && canGesture) {
-            if (gesture(gx, gy, 60)) method = "gesture"
+            if (gesture(gx, gy, 60)) {
+                lastAutoGestureAt = now
+                method = "gesture"
+            }
         }
         if (method == null) {
             var target: AccessibilityNodeInfo? = node.info
@@ -1016,8 +1049,10 @@ class UiTreeService : AccessibilityService() {
                     AccessibilityNodeInfo.ACTION_CLICK) == true)
                 method = "click"
             else if (canGesture &&
-                gesture(gx, gy, 60))
+                gesture(gx, gy, 60)) {
+                lastAutoGestureAt = now
                 method = "gesture"
+            }
         }
         if (method != null) {
             autoPending[key] =
