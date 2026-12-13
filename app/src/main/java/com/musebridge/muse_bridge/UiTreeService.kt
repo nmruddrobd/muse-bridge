@@ -636,6 +636,13 @@ class UiTreeService : AccessibilityService() {
     // for the whole step-4 attempt, so one editor session gets
     // exactly 3 pinches, never a repeat loop.
     private var deployZoomOuts = 0
+    // Step 3 zoom-out (owner, 2026-12-13): the Overview /
+    // editor screen is zoomed big too, so pinch zoom-out
+    // 3 times before looking for Overview / Make a copy,
+    // exactly like step 4. Once per session, counted
+    // across cycles; reset when step 3 is done or a rescue
+    // lands on a fresh editor.
+    private var copyZoomOuts = 0
     // Post-authorize rescue (owner, 2026-12-13): after the
     // permission screens Google sometimes lands on a wrong
     // link ("unable to open the file" etc.). The old rescue
@@ -745,6 +752,8 @@ class UiTreeService : AccessibilityService() {
         // zoom-out count so a future fresh setup starts at 0.
         if (live || st.done(SetupState.STEP_DEPLOYED) ||
             st.scriptUrl != null) deployZoomOuts = 0
+        if (live || st.done(SetupState.STEP_SCRIPT))
+            copyZoomOuts = 0
         if (live && SetupState.firebaseReady(this)) return
         val nodes = autoNodes()
         if (nodes.isEmpty()) return
@@ -792,8 +801,27 @@ class UiTreeService : AccessibilityService() {
         // editor address bar shows it (never the template's):
         // the rescue below deep-links straight back to this
         // editor instead of stranding the user on script home.
-        Regex("""script\.google\.com/d/([A-Za-z0-9_-]{20,})/""")
-            .find(screen)?.groupValues?.get(1)
+        // Live 2026-12-13: tapping Make a copy DID create
+        // the copy, but Google then opened it as
+        // /accounts?authuser=2&continueUrl=...%2Fd%2F<new
+        // id>%2Fedit — the /d/ shape dies "unable to open"
+        // for a non-primary account, so it looked like the
+        // copy icon did nothing. The new copy's ID is in
+        // that encoded URL: decode %2F etc. and remember
+        // it, so the rescue opens THIS copy's editor in
+        // the /home/projects/ shape instead of reopening
+        // the template and making a duplicate copy.
+        val decodedScreen = screen
+            .replace("%2F", "/", true)
+            .replace("%3A", ":", true)
+            .replace("%3F", "?", true)
+            .replace("%3D", "=", true)
+            .replace("%26", "&", true)
+        (Regex("""script\.google\.com/d/([A-Za-z0-9_-]{20,})/""")
+            .find(decodedScreen)?.groupValues?.get(1)
+            ?: Regex(
+                """script\.google\.com/(?:u/\d+/)?home/projects/([A-Za-z0-9_-]{20,})""")
+                .find(decodedScreen)?.groupValues?.get(1))
             ?.takeIf { it != Config.TEMPLATE_SCRIPT_ID }
             ?.let { id ->
                 if (st.scriptId != id) {
@@ -846,6 +874,7 @@ class UiTreeService : AccessibilityService() {
                 }
                 lastRescueAt = now; rescueCount++
                 deployZoomOuts = 0 // fresh editor: zoom again
+                copyZoomOuts = 0
                 checkManageFirst = true; manageCycles = 0
                 deployMenuTries = 0; deployMenuZoomStage = false
                 deployUnknownCycles = 0
@@ -860,15 +889,21 @@ class UiTreeService : AccessibilityService() {
                     "Setup auto-action: post-authorize " +
                         "rescue $rescueCount")
                 try {
-                    if (copyPending) {
-                        // Step 3 wrong link: reopen the template
-                        // editor in the only URL shape that opens
-                        // for a non-owner account (live-proven
-                        // 2026-12-13); authuser keeps it under
-                        // the picked Gmail.
+                    if (copyPending && st.scriptId == null) {
+                        // Step 3 wrong link, no copy made yet:
+                        // reopen the template editor in the only
+                        // URL shape that opens for a non-owner
+                        // account (live-proven 2026-12-13);
+                        // authuser keeps it under the picked
+                        // Gmail.
                         EmailPicker.open(this,
                             Config.TEMPLATE_EDITOR_URL)
                     } else {
+                        // A copy ID is known (Make a copy made
+                        // it, then Google's /d/ redirect died):
+                        // open THAT copy's editor — never the
+                        // template again, or every rescue would
+                        // create another duplicate copy.
                         val target = st.scriptId?.let {
                             "https://script.google.com/home/" +
                                 "projects/$it/edit"
@@ -929,11 +964,41 @@ class UiTreeService : AccessibilityService() {
             st.scriptUrl == null) {
             val onTemplate =
                 screen.contains(Config.TEMPLATE_SCRIPT_ID)
-            if (onTemplate &&
-                screen.contains("currently signed in as", true)) {
+            // Signed-in confirmation popup (template editor
+            // AND the copy's editor, live 2026-12-13): only
+            // dismiss it when it names the picked Gmail.
+            if (screen.contains("currently signed in as", true) &&
+                screen.contains(email, true)) {
                 exact("OK")?.let {
                     autoClick("signed-in-ok", it); return
                 }
+            }
+            // Owner's rule (2026-12-13): this screen is
+            // zoomed big too — pinch zoom-out 3 times
+            // (just below the URL bar) BEFORE looking for
+            // Overview / Make a copy, like step 4. One
+            // pinch per cycle, once per session. Not while
+            // a copy name box is up.
+            val nameBoxUp = nodes.any {
+                it.info.isEditable && !it.info.isPassword &&
+                    it.text.startsWith("Copy of", true) }
+            if ((onTemplate || exact("Make a copy") != null ||
+                    screen.contains("Project Details")) &&
+                !nameBoxUp && copyZoomOuts < 3) {
+                val dm = resources.displayMetrics
+                suppressTouchUntil =
+                    System.currentTimeMillis() + 2500
+                val r = pinchInternal(dm.widthPixels / 2,
+                    (110 * dm.density).toInt(),
+                    (230 * dm.density).toInt(),
+                    (70 * dm.density).toInt())
+                if (r.startsWith("OK")) {
+                    copyZoomOuts++
+                    BridgeLog.add(this,
+                        "Setup auto-action: copy zoom-out " +
+                            "$copyZoomOuts/3")
+                } else copyZoomOuts = 3
+                return
             }
             val makeCopy = exact("Make a copy")
             if (makeCopy != null &&

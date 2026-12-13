@@ -37,14 +37,26 @@ If the user touches the screen themselves, automation pauses
    /home/projects/<id>/edit opens the template editor under
    the picked account. If the wrong-link screen still appears
    in step 3, the rescue reopens the same editor link
-   (cooldown/cap as step 4). In the template editor the app
+   (cooldown/cap as step 4). The Overview/editor screen is
+   zoomed big too (owner, 2026-12-13), so before looking
+   for Overview / Make a copy the app pinches zoom-out
+   **3 times** just below the URL bar, once per session,
+   like step 4. In the template editor the app
    dismisses the signed-in popup and taps Overview, then
    taps "Make a copy" itself (fixing a
    "Copy of ..." name to exactly "Muse Bridge" first). Tick
    only when the editor shows project name "Muse Bridge" AND
    code markers (`doPost` / `BRIDGE_VERSION`). The Make-a-copy
    screen alone, a wrong project, or the template's own editor
-   never ticks.
+   never ticks. Live 2026-12-13: tapping Make a copy DOES
+   create the copy, but Google then opens it via
+   /accounts?authuser=<n>&continueUrl=...%2Fd%2F<new-id>%2Fedit,
+   which dies "unable to open" — it only looks like the copy
+   icon did nothing. The app reads the new copy's ID from
+   that encoded URL and the rescue opens that copy's editor
+   as /home/projects/<new-id>/edit?authuser=<picked> (after
+   the signed-in popup's OK) — never the template again, so
+   no duplicate copy per rescue.
 4. **Deploy** — first zoom OUT: entering the editor zooms
    the text big, so on recognising the editor screen (project
    name + code markers, no deploy dialog yet) the app pinches
