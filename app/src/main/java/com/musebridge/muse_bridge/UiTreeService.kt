@@ -323,6 +323,13 @@ class UiTreeService : AccessibilityService() {
      *  auto-check (step markers only: API toggle On, bridge code in
      *  the editor, deployment URL). Nothing is stored or logged;
      *  the wizard matches markers and discards the rest. */
+    /** Package of the foreground window, or null. The setup
+     *  wizard uses it to ignore markers on its own screens —
+     *  its guide text names the same things it watches for. */
+    fun foregroundPackage(): String? = try {
+        rootInActiveWindow?.packageName?.toString()
+    } catch (e: Exception) { null }
+
     fun setupScreenNodes(): List<Triple<String, Int, Boolean>> {
         val out = mutableListOf<Triple<String, Int, Boolean>>()
         val rect = Rect()

@@ -28,6 +28,12 @@ import kotlin.concurrent.thread
  *  never creates anything twice. */
 class SetupActivity : Activity() {
 
+    companion object {
+        // Pseudo-step in the per-email record: legacy manual
+        // ticks have been audited once (see auditLegacyTicks).
+        private const val TICK_AUDIT = "tick_audit_v1"
+    }
+
     private lateinit var body: LinearLayout
     private var currentStep = -1 // -1 = first unfinished step
     @Volatile private var resumed = false
@@ -37,8 +43,12 @@ class SetupActivity : Activity() {
     // clipboard, bridge ping, fast-Firebase test, and on-screen markers
     // via the accessibility tree — and the moment a step truly
     // completes it posts an "OK" notification and auto-advances.
-    // Never a false OK: a step is only marked on real evidence;
-    // the manual "done ✓" buttons stay as the fallback.
+    // Never a false OK: a step is only marked on real evidence.
+    // The manual buttons are "check it for me" buttons, not blind
+    // ticks (owner-found bug 2026-12-13: tapping complete without
+    // doing steps 2/3 ticked them) — they verify first, and with
+    // no proof they open the exact page so this auto-check can
+    // see the evidence itself.
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var knownDone: BooleanArray? = null
     private var knownSubDone: BooleanArray? = null
@@ -104,25 +114,37 @@ class SetupActivity : Activity() {
         cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim() ?: ""
     } catch (e: Exception) { "" }
 
-    /** One auto-check pass over all six steps. */
-    private fun checkSteps() {
-        // Waiting row: real elapsed time + last real result.
-        waitStatus?.let { tv ->
-            if (waitStartedAt == 0L)
-                waitStartedAt = System.currentTimeMillis()
-            val secs = (System.currentTimeMillis() - waitStartedAt) / 1000
-            tv.text = "Working — please wait. The app checks by " +
-                "itself every few seconds (watching for ${secs}s). " +
-                "Last check: $lastCheckText"
-        }
-        val st = SetupState.load(this)
-        val email = EmailPicker.current(this)
-        val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
+    /** On-screen / clipboard evidence for every step, computed
+     *  once and shared by the auto-check and the manual check
+     *  buttons, so both judge by exactly the same proof. */
+    private data class Evidence(
+        val screen: String,
+        val clipScriptUrl: String?,
+        val clipFbUrl: String?,
+        val anyFbUrl: String?,
+        val apiSeenOn: Boolean,
+        val apiOffSeen: Boolean,
+        val codeSeen: Boolean,
+        val deploySeen: Boolean,
+        val fbConsoleSeen: Boolean,
+        val fbProjectSeen: Boolean,
+        val fbDatabaseSeen: Boolean,
+        val fbRulesSeen: Boolean,
+        val seenProjectId: String?
+    )
+
+    private fun evidence(st: SetupState.State): Evidence {
         val clip = clipboardText()
         val clipScriptUrl = BridgeClient.cleanScriptUrl(clip)
         val clipFbUrl = BridgeClient.cleanFbUrl(clip)
-        val nodes = UiTreeService.instance?.setupScreenNodes()
-            ?: emptyList()
+        // Screen markers only count on someone else's screen
+        // (the browser). Our own guide text names the same
+        // things ("Firebase console", "On", ...) — reading it
+        // back would tick steps from our own words.
+        val svc = UiTreeService.instance
+        val nodes = if (svc == null ||
+            svc.foregroundPackage() == packageName) emptyList()
+            else svc.setupScreenNodes()
         val screen = nodes.joinToString("\n") { it.first }
 
         // Step 2 marker: the API row on screen saying On / checked.
@@ -176,8 +198,7 @@ class SetupActivity : Activity() {
         // fixed name, database already made, link already copied.
         // Evidence ticks the sub-step and the wizard moves on by
         // itself; only missing jobs get the guide. Screen text is
-        // only trusted for the exact job it proves; manual confirm
-        // buttons remain the fallback on every card.
+        // only trusted for the exact job it proves.
         val screenFbUrl = Regex(
             """https://[a-z0-9-]+(-default-rtdb)?\.(firebaseio\.com|[a-z0-9-]+\.firebasedatabase\.app)""")
             .find(screen)?.value?.let { BridgeClient.cleanFbUrl(it) }
@@ -205,6 +226,131 @@ class SetupActivity : Activity() {
         val fbDatabaseSeen = anyFbUrl != null ||
             (screen.contains("Realtime Database") &&
                 screen.contains("Rules") && screen.contains("Data"))
+        val fbRulesSeen = screen.contains("Rules published") ||
+            screen.contains("rules have been published", true) ||
+            screen.contains("Your rules have been updated", true)
+        // Remember the project ID the moment it is visible — in
+        // the console address bar or inside the database URL —
+        // so later buttons deep-link to this project's exact
+        // screens instead of the console home.
+        val screenProjectId = Regex(
+            """console\.firebase\.google\.com/(?:u/\d+/)?project/([a-z][a-z0-9-]*)""")
+            .find(screen)?.groupValues?.get(1)
+            ?.takeIf { it != "_" }
+        val seenProjectId = screenProjectId
+            ?: BridgeClient.fbProjectId(anyFbUrl)
+        return Evidence(screen, clipScriptUrl, clipFbUrl, anyFbUrl,
+            apiSeenOn, apiOffSeen, codeSeen, deploySeen,
+            fbConsoleSeen, fbProjectSeen, fbDatabaseSeen,
+            fbRulesSeen, seenProjectId)
+    }
+
+    /** One-time audit of ticks saved before the check buttons
+     *  verified anything (owner-found bug 2026-12-13): a tick
+     *  with no downstream proof is removed, so the step must be
+     *  shown done on its page and re-ticks from evidence. A
+     *  live bridge / saved deployment link / saved database
+     *  link / passed Firebase test is proof enough — a real
+     *  setup is never broken by this. Runs once per email. */
+    private fun auditLegacyTicks(st: SetupState.State, live: Boolean) {
+        if (st.done(TICK_AUDIT)) return
+        val scriptProof = live || st.scriptUrl != null
+        if (!scriptProof) st.unmark(SetupState.STEP_SCRIPT_API,
+            SetupState.STEP_SCRIPT, SetupState.STEP_DEPLOYED)
+        if (st.fbUrl == null) st.unmark(SetupState.STEP_FB_CONSOLE,
+            SetupState.STEP_FB_PROJECT, SetupState.STEP_FB_DATABASE,
+            SetupState.STEP_FB_URL)
+        if (!(st.done(SetupState.STEP_FIREBASE) && st.fbUrl != null))
+            st.unmark(SetupState.STEP_FB_RULES)
+        st.mark(TICK_AUDIT)
+        SetupState.save(this, st)
+    }
+
+    /** Manual check button (owner-found bug 2026-12-13): never
+     *  tick on the user's word alone. With proof already in
+     *  hand (live bridge, saved link, clipboard, marker) tick;
+     *  without it, say what is missing and open the exact page
+     *  so the auto-check can see the evidence and tick itself.
+     *  No Accessibility = the app cannot see the page, and it
+     *  says so instead of ticking blind. */
+    private fun verifyManual(step: String, missing: String,
+                             openPage: () -> Unit) {
+        val st = SetupState.load(this)
+        val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
+        val ev = evidence(st)
+        val proof = when (step) {
+            SetupState.STEP_SCRIPT_API ->
+                live || ev.apiSeenOn || st.scriptUrl != null
+            SetupState.STEP_SCRIPT ->
+                live || ev.codeSeen || ev.deploySeen ||
+                    st.scriptUrl != null || st.scriptId != null
+            SetupState.STEP_DEPLOYED ->
+                live || ev.deploySeen || st.scriptUrl != null
+            SetupState.STEP_FB_CONSOLE ->
+                ev.fbConsoleSeen || st.fbUrl != null ||
+                    st.fbProject != null
+            SetupState.STEP_FB_PROJECT ->
+                ev.fbProjectSeen || st.fbUrl != null ||
+                    st.fbProject != null
+            SetupState.STEP_FB_DATABASE ->
+                ev.fbDatabaseSeen || st.fbUrl != null
+            SetupState.STEP_FB_RULES ->
+                ev.fbRulesSeen || st.done(SetupState.STEP_FIREBASE)
+            else -> false
+        }
+        if (proof) {
+            val subKeys = listOf(SetupState.STEP_FB_CONSOLE,
+                SetupState.STEP_FB_PROJECT, SetupState.STEP_FB_DATABASE,
+                SetupState.STEP_FB_URL, SetupState.STEP_FB_RULES)
+            if (step in subKeys) {
+                for (k in subKeys) { st.mark(k); if (k == step) break }
+            } else st.mark(step)
+            SetupState.save(this, st)
+            Toast.makeText(this, "✓ Verified — step done.",
+                Toast.LENGTH_SHORT).show()
+            show()
+            return
+        }
+        val blind = if (UiTreeService.instance == null)
+            " UI control (Accessibility) is off, so the app " +
+                "cannot see the page to verify — turn it on in " +
+                "Settings → Control. Until then this step cannot " +
+                "be ticked."
+        else " Opening the page now — do the job there and the " +
+            "app ticks this step by itself when it sees it done."
+        Toast.makeText(this, "Not verified yet — $missing$blind",
+            Toast.LENGTH_LONG).show()
+        lastCheckText = "not verified yet — $missing"
+        openPage()
+    }
+
+    /** One auto-check pass over all six steps. */
+    private fun checkSteps() {
+        // Waiting row: real elapsed time + last real result.
+        waitStatus?.let { tv ->
+            if (waitStartedAt == 0L)
+                waitStartedAt = System.currentTimeMillis()
+            val secs = (System.currentTimeMillis() - waitStartedAt) / 1000
+            tv.text = "Working — please wait. The app checks by " +
+                "itself every few seconds (watching for ${secs}s). " +
+                "Last check: $lastCheckText"
+        }
+        val st = SetupState.load(this)
+        val email = EmailPicker.current(this)
+        val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
+        auditLegacyTicks(st, live)
+        val ev = evidence(st)
+        val screen = ev.screen
+        val clipScriptUrl = ev.clipScriptUrl
+        val clipFbUrl = ev.clipFbUrl
+        val anyFbUrl = ev.anyFbUrl
+        val apiSeenOn = ev.apiSeenOn
+        val apiOffSeen = ev.apiOffSeen
+        val codeSeen = ev.codeSeen
+        val deploySeen = ev.deploySeen
+        val fbConsoleSeen = ev.fbConsoleSeen
+        val fbProjectSeen = ev.fbProjectSeen
+        val fbDatabaseSeen = ev.fbDatabaseSeen
         // Deploy detours a new user cannot guess: tell them the
         // next tap the moment the screen appears (once per screen).
         val deployHint = when {
@@ -251,20 +397,8 @@ class SetupActivity : Activity() {
             } catch (e: Exception) { /* notification still tells them */ }
         }
 
-        val fbRulesSeen = screen.contains("Rules published") ||
-            screen.contains("rules have been published", true) ||
-            screen.contains("Your rules have been updated", true)
-
-        // Remember the project ID the moment it is visible — in
-        // the console address bar or inside the database URL —
-        // so later buttons deep-link to this project's exact
-        // screens instead of the console home.
-        val screenProjectId = Regex(
-            """console\.firebase\.google\.com/(?:u/\d+/)?project/([a-z][a-z0-9-]*)""")
-            .find(screen)?.groupValues?.get(1)
-            ?.takeIf { it != "_" }
-        val seenProjectId = screenProjectId
-            ?: BridgeClient.fbProjectId(anyFbUrl)
+        val fbRulesSeen = ev.fbRulesSeen
+        val seenProjectId = ev.seenProjectId
 
         var changed = false
         if (seenProjectId != null && st.fbProject != seenProjectId) {
@@ -537,6 +671,7 @@ class SetupActivity : Activity() {
         val email = EmailPicker.current(this)
         val st = SetupState.load(this)
         val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
+        auditLegacyTicks(st, live)
 
         val intro = Ui.card(body)
         Ui.text(intro, "Build your bridge in your own Google account. " +
@@ -606,8 +741,8 @@ class SetupActivity : Activity() {
                 "Tap the toggle so it turns ON (blue). Nothing else to save.",
                 "The app watches by itself — when the page says " +
                     "On, step 2 ticks and the app brings you back " +
-                    "here on step 3 by itself. (If it does not, " +
-                    "come back and tap “I turned it ON ✓”.)"
+                    "here on step 3 by itself. The check button " +
+                    "below only ticks after the app has seen On."
             )
             apiSteps.forEachIndexed { i, t ->
                 Ui.text(cApi, "${i + 1}.  $t", 14.5f, p.text)
@@ -622,18 +757,18 @@ class SetupActivity : Activity() {
                     "https://script.google.com/home/usersettings")
             }
             if (UiTreeService.instance == null) Ui.text(cApi,
-                "Note: automatic checking needs UI control " +
-                    "(Accessibility) on — without it, use the " +
-                    "“I turned it ON ✓” button below.", 13.5f, p.textDim)
-            Ui.ghostButton(cApi, "I turned it ON ✓") {
-                Store.remove(this, Store.K_API_AWAIT)
-                Store.remove(this, Store.K_API_OFF)
-                Store.put(this, Store.K_API_SEEN_AT,
-                    System.currentTimeMillis().toString())
-                val s2 = SetupState.load(this)
-                s2.mark(SetupState.STEP_SCRIPT_API)
-                SetupState.save(this, s2)
-                show()
+                "Note: checking needs UI control (Accessibility) " +
+                    "on — without it the app cannot see the page, " +
+                    "so this step cannot be ticked.", 13.5f, p.textDim)
+            Ui.ghostButton(cApi, "Check — I turned it ON ✓") {
+                verifyManual(SetupState.STEP_SCRIPT_API,
+                    "the app has not seen “Google Apps Script " +
+                        "API: On” yet.") {
+                    Store.put(this, Store.K_API_AWAIT,
+                        System.currentTimeMillis().toString())
+                    EmailPicker.open(this,
+                        "https://script.google.com/home/usersettings")
+                }
             }
         }
 
@@ -687,8 +822,10 @@ class SetupActivity : Activity() {
                 "and reuses it; never make a second project.",
                 "Your own copy opens with the bridge code " +
                 "already inside. Nothing to paste, nothing to save.",
-                "Come back here — the app ticks step 3 by " +
-                "itself. (If it does not, tap “I made my copy ✓”.)"
+                "Stay on your copy's editor a moment — the app " +
+                "sees the bridge code and ticks step 3 by " +
+                "itself. The check button below only ticks " +
+                "after the app has seen your copy."
             )
             scriptSteps.forEachIndexed { i, t ->
                 Ui.text(cScript, "${i + 1}.  $t", 14.5f, p.text)
@@ -699,11 +836,15 @@ class SetupActivity : Activity() {
                         Config.TEMPLATE_SCRIPT_ID +
                         "/edit?newcopy=true")
             }
-            Ui.ghostButton(cScript, "I made my copy ✓") {
-                val s2 = SetupState.load(this)
-                s2.mark(SetupState.STEP_SCRIPT)
-                SetupState.save(this, s2)
-                show()
+            Ui.ghostButton(cScript, "Check — I made my copy ✓") {
+                verifyManual(SetupState.STEP_SCRIPT,
+                    "the app has not seen your copy with the " +
+                        "bridge code yet. Open your " +
+                        "\"${Config.SCRIPT_PROJECT_NAME}\" project " +
+                        "so its code is on screen.") {
+                    EmailPicker.open(this,
+                        "https://script.google.com/home")
+                }
             }
             // Fallback only: the old copy-paste path, with its
             // guide pictures (they show the paste screens, so
@@ -718,7 +859,8 @@ class SetupActivity : Activity() {
                 "project”, rename it to exactly " +
                 "“${Config.SCRIPT_PROJECT_NAME}”, delete the " +
                 "sample code, paste the bridge code, tap save, " +
-                "then come back and tap “I made my copy ✓”.",
+                "stay on the editor — the app sees the code " +
+                "and ticks step 3 by itself.",
                 13.5f, p.textDim)
             Ui.ghostButton(cScript, "Copy bridge code") {
                 copy("Muse Bridge script", ScriptSource.CODE_GS)
@@ -891,8 +1033,8 @@ class SetupActivity : Activity() {
         val reasons = listOf(
             "Pick your Gmail first — then Next opens.",
             "Turn the API ON — the app sees “On” and Next opens by itself.",
-            "Make your copy, then tap “I made my copy ✓” — then Next opens.",
-            "Deploy and tap “I deployed ✓” — then Next opens.",
+            "Make your copy — the app sees it and Next opens by itself.",
+            "Deploy and copy the /exec link — then Next opens.",
             "Paste the URL and connect — then Next opens.",
             "Finish the Firebase sub-steps 6.1-6.6 — then Finish opens.")
         val complete = done[currentStep]
@@ -1031,11 +1173,12 @@ class SetupActivity : Activity() {
         Ui.primaryButton(card, "Open Apps Script") {
             EmailPicker.open(this, "https://script.google.com/home")
         }
-        Ui.ghostButton(card, "I deployed ✓") {
-            val s2 = SetupState.load(this)
-            s2.mark(SetupState.STEP_DEPLOYED)
-            SetupState.save(this, s2)
-            show()
+        Ui.ghostButton(card, "Check — I deployed ✓") {
+            verifyManual(SetupState.STEP_DEPLOYED,
+                "no deployment link (…/exec) has been seen yet. " +
+                    "Deploy, then copy the Web app URL.") {
+                EmailPicker.open(this, "https://script.google.com/home")
+            }
         }
     }
 
@@ -1325,17 +1468,13 @@ class SetupActivity : Activity() {
         }
         card.addView(row)
 
-        fun markAndShow(key: String) {
-            val s2 = SetupState.load(this)
-            // Marking a sub-step also marks the ones before it:
-            // they must already have happened to be here.
-            for (k in subKeys) {
-                s2.mark(k)
-                if (k == key) break
-            }
-            SetupState.save(this, s2)
-            show()
-        }
+        // No blind ticks here either (owner-found bug
+        // 2026-12-13): every sub-step button verifies its own
+        // evidence first; with no proof it opens the exact
+        // page and the auto-check ticks when it sees the job.
+        fun markAndShow(key: String, missing: String,
+                        openPage: () -> Unit) =
+            verifyManual(key, missing, openPage)
         fun subHead(title: String) {
             Ui.text(card, "6.${current + 1} · $title", 16f, p.text,
                 bold = true)
@@ -1375,8 +1514,10 @@ class SetupActivity : Activity() {
                     openConsole()
                 }
                 waitingRow(card, "watching for the Firebase console")
-                Ui.ghostButton(card, "Console is open ✓") {
-                    markAndShow(SetupState.STEP_FB_CONSOLE)
+                Ui.ghostButton(card, "Check — console is open ✓") {
+                    markAndShow(SetupState.STEP_FB_CONSOLE,
+                        "the Firebase console has not been seen " +
+                            "open yet.") { openConsole() }
                 }
             }
             1 -> {
@@ -1411,8 +1552,14 @@ class SetupActivity : Activity() {
                     }
                 }
                 waitingRow(card, "watching for your project")
-                Ui.ghostButton(card, "Project is open ✓") {
-                    markAndShow(SetupState.STEP_FB_PROJECT)
+                Ui.ghostButton(card, "Check — project is open ✓") {
+                    markAndShow(SetupState.STEP_FB_PROJECT,
+                        "your ${Config.FIREBASE_PROJECT_NAME} " +
+                            "project has not been seen open yet.") {
+                        openConsole(if (fbPid != null)
+                            BridgeClient.fbProjectLink(fbPid)
+                        else BridgeClient.FB_CONSOLE_HOME)
+                    }
                 }
             }
             2 -> {
@@ -1433,8 +1580,12 @@ class SetupActivity : Activity() {
                     openConsole(BridgeClient.fbDatabaseLink(fbPid))
                 }
                 waitingRow(card, "watching for the database page")
-                Ui.ghostButton(card, "Database is created ✓") {
-                    markAndShow(SetupState.STEP_FB_DATABASE)
+                Ui.ghostButton(card, "Check — database is created ✓") {
+                    markAndShow(SetupState.STEP_FB_DATABASE,
+                        "the Realtime Database page has not been " +
+                            "seen yet.") {
+                        openConsole(BridgeClient.fbDatabaseLink(fbPid))
+                    }
                 }
             }
             3 -> {
@@ -1482,11 +1633,30 @@ class SetupActivity : Activity() {
                         status.setTextColor(p.error)
                         return@primaryButton
                     }
+                    // Only THIS project's link counts — a link
+                    // from another project proves nothing here.
+                    val pid = BridgeClient.fbProjectId(fb)
+                    if (pid?.startsWith(
+                            Config.FIREBASE_PROJECT_NAME) != true &&
+                        fb != st.fbUrl) {
+                        status.text = "✕ That link is not from " +
+                            "your ${Config.FIREBASE_PROJECT_NAME} " +
+                            "project — copy the link at the top " +
+                            "of its database page."
+                        status.setTextColor(p.error)
+                        return@primaryButton
+                    }
                     val s2 = SetupState.load(this)
                     s2.fbUrl = fb
-                    s2.fbProject = BridgeClient.fbProjectId(fb)
+                    s2.fbProject = pid
+                    // The saved link itself is the evidence for
+                    // 6.1-6.4 (console, project, database, link).
+                    for (k in subKeys) {
+                        s2.mark(k)
+                        if (k == SetupState.STEP_FB_URL) break
+                    }
                     SetupState.save(this, s2)
-                    markAndShow(SetupState.STEP_FB_URL)
+                    show()
                 }
                 bindLinkButton(input, saveBtn) {
                     BridgeClient.cleanFbUrl(it) != null
@@ -1518,9 +1688,38 @@ class SetupActivity : Activity() {
                     openConsole(BridgeClient.fbRulesLink(st.fbUrl))
                 }
                 waitingRow(card, "watching for the rules to publish")
-                Ui.ghostButton(card, "Rules are published ✓") {
-                    lastFbTestUrl = null // allow the automatic test
-                    markAndShow(SetupState.STEP_FB_RULES)
+                Ui.ghostButton(card, "Check — rules are published ✓") {
+                    val ev = evidence(SetupState.load(this))
+                    val fb = st.fbUrl
+                    when {
+                        ev.fbRulesSeen ||
+                            st.done(SetupState.STEP_FIREBASE) ->
+                            verifyManual(SetupState.STEP_FB_RULES,
+                                "the rules have not been seen " +
+                                    "published yet.") {
+                                openConsole(
+                                    BridgeClient.fbRulesLink(st.fbUrl))
+                            }
+                        fb != null -> {
+                            // The test itself is the proof: it
+                            // only passes with published rules.
+                            lastFbTestUrl = null
+                            Toast.makeText(this,
+                                "Checking by testing Firebase — " +
+                                    "this step ticks only if the " +
+                                    "test passes.",
+                                Toast.LENGTH_LONG).show()
+                            testFirebase(fb, null) {
+                                openConsole(
+                                    BridgeClient.fbRulesLink(st.fbUrl))
+                            }
+                        }
+                        else -> Toast.makeText(this,
+                            "Not verified yet — no database link " +
+                                "is saved, so the rules cannot " +
+                                "be tested. Finish step 6.4 first.",
+                            Toast.LENGTH_LONG).show()
+                    }
                 }
             }
             else -> {
@@ -1553,7 +1752,8 @@ class SetupActivity : Activity() {
 
     /** Firebase self-test; also driven by the 3s auto-check the
      *  moment a database URL is captured from the clipboard. */
-    private fun testFirebase(fb: String, status: TextView?) {
+    private fun testFirebase(fb: String, status: TextView?,
+                             onFail: (() -> Unit)? = null) {
         val p = Ui.palette(this)
         if (netBusy) return
         netBusy = true
@@ -1643,6 +1843,7 @@ class SetupActivity : Activity() {
                         status?.text = "✕ $err"
                         status?.setTextColor(p.error)
                         show()
+                        onFail?.invoke()
                     }
                 }
         }
