@@ -911,7 +911,8 @@ class SetupActivity : Activity() {
                 // "Copy of Muse Bridge", and only if
                 // neither exists opens the direct
                 // Make-a-copy link. No duplicate.
-                Store.put(this, Store.K_COPY_CHECK, "1")
+                Store.put(this, Store.K_COPY_CHECK,
+                    System.currentTimeMillis().toString())
                 EmailPicker.open(this,
                     "https://script.google.com/home")
             }

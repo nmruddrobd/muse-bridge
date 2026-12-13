@@ -56,6 +56,42 @@ class UiTreeService : AccessibilityService() {
                             Store.K_API_AWAIT) != null))
                     detectApiOn(rootInActiveWindow
                         ?.packageName?.toString())
+                // Copy-check fallback (owner live 2026-12-13:
+                // stranded on "No projects"): the button arms
+                // K_COPY_CHECK with a timestamp and opens script
+                // home. If 10s pass in Chrome with no existing
+                // project opened (that clears the flag) and
+                // step 3 still undone, open the Make-a-copy
+                // link by time, not by screen markers alone.
+                val armedAt = Store.get(this@UiTreeService,
+                    Store.K_COPY_CHECK)?.toLongOrNull()
+                if (armedAt != null) {
+                    val age = System.currentTimeMillis() - armedAt
+                    val st0 = SetupState.load(this@UiTreeService)
+                    if (age > 5 * 60_000) {
+                        Store.remove(this@UiTreeService,
+                            Store.K_COPY_CHECK)
+                    } else if (age > 10_000 &&
+                        foregroundPackage() ==
+                            "com.android.chrome" &&
+                        !st0.done(SetupState.STEP_SCRIPT) &&
+                        st0.scriptUrl == null) {
+                        Store.remove(this@UiTreeService,
+                            Store.K_COPY_CHECK)
+                        BridgeLog.add(this@UiTreeService,
+                            "Setup auto-action: copy check " +
+                                "timeout, opening Make-a-copy link")
+                        try {
+                            EmailPicker.open(this@UiTreeService,
+                                Config.TEMPLATE_COPY_URL)
+                        } catch (e: Exception) {
+                            BridgeLog.add(this@UiTreeService,
+                                "Setup auto-action failed: " +
+                                    (e.message
+                                        ?: e.javaClass.simpleName))
+                        }
+                    }
+                }
                 // Setup automation cycle (docs/AUTOMATION-LOGIC.md):
                 // read screen, recognise state, one safe action.
                 autoSetup()
@@ -754,7 +790,7 @@ class UiTreeService : AccessibilityService() {
         // freeze the check for 20s and strand them on script
         // home (owner screenshot 2026-12-13, "No projects").
         if (System.currentTimeMillis() - lastUserTouchAt < 20_000 &&
-            Store.get(this, Store.K_COPY_CHECK) != "1")
+            Store.get(this, Store.K_COPY_CHECK) == null)
             return
         val email = EmailPicker.current(this) ?: return
         val st = SetupState.load(this)
@@ -803,7 +839,7 @@ class UiTreeService : AccessibilityService() {
         // (consent words / API markers read from other
         // windows must not strand the user here — live
         // 2026-12-13, still stuck on "No projects").
-        if (Store.get(this, Store.K_COPY_CHECK) == "1" &&
+        if (Store.get(this, Store.K_COPY_CHECK) != null &&
             screen.contains("My Projects", true) &&
             screen.contains("No projects", true) &&
             !live && st.scriptUrl == null &&
@@ -910,7 +946,7 @@ class UiTreeService : AccessibilityService() {
         // gating on it stranded the user on "No projects"
         // when the API tick had been removed (2026-12-13).
         val copyCheckArmed =
-            Store.get(this, Store.K_COPY_CHECK) == "1"
+            Store.get(this, Store.K_COPY_CHECK) != null
         val copyPending = !live &&
             (st.done(SetupState.STEP_SCRIPT_API) ||
                 copyCheckArmed) &&
@@ -1193,7 +1229,7 @@ class UiTreeService : AccessibilityService() {
                     autoClick("open-existing-project", row); return
                 }
                 if (copyHomeCheck ||
-                    Store.get(this, Store.K_COPY_CHECK) == "1") {
+                    Store.get(this, Store.K_COPY_CHECK) != null) {
                     // Give the project list a couple of
                     // cycles to load before concluding no
                     // copy exists; only then retry the
