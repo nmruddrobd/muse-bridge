@@ -1161,17 +1161,15 @@ class UiTreeService : AccessibilityService() {
             !live &&
             (st.done(SetupState.STEP_SCRIPT) ||
                 st.done(SetupState.STEP_DEPLOYED) ||
+                st.done(SetupState.STEP_PING) ||
                 st.scriptId != null ||
-                st.scriptUrl != null)) {
-            st.unmark(SetupState.STEP_SCRIPT,
-                SetupState.STEP_DEPLOYED)
-            st.scriptId = null
-            st.scriptUrl = null
-            SetupState.save(this, st)
+                st.scriptUrl != null ||
+                st.museToken != null)) {
+            SetupState.resetFromScript(this, st)
             copyHomeCheck = true; resetCopyListWait()
             BridgeLog.add(this,
-                "Setup auto-action: No projects — cleared " +
-                    "step-3/step-4 ticks and stale URL")
+                "Setup auto-action: No projects — reset " +
+                    "steps 3-6 and all saved script/bridge settings")
         }
         // Explicit copy check on the empty list: "No
         // projects" is the loaded, empty list — open the

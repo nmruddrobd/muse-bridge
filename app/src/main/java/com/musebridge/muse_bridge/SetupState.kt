@@ -127,6 +127,26 @@ object SetupState {
         return st
     }
 
+    /** Full reset of Steps 3-6 (and all mirrored legacy Store keys)
+     *  when the user's Apps Script project no longer exists.
+     *  Preserves STEP_EMAIL and STEP_SCRIPT_API. */
+    fun resetFromScript(ctx: Context, st: State) {
+        st.unmark(
+            STEP_SCRIPT, STEP_UPLOADED, STEP_DEPLOYED, STEP_PING,
+            STEP_SHEET, STEP_SEEDED,
+            STEP_FB_CONSOLE, STEP_FB_PROJECT, STEP_FB_DATABASE,
+            STEP_FB_URL, STEP_FB_RULES, STEP_FIREBASE
+        )
+        st.sheetId = null
+        st.scriptId = null
+        st.scriptUrl = null
+        st.museToken = null
+        st.scriptHash = null
+        st.fbProject = null
+        st.fbUrl = null
+        save(ctx, st)
+    }
+
     /** Persist [st] under its email and mirror it into the legacy keys. */
     fun save(ctx: Context, st: State) {
         val now = System.currentTimeMillis()
