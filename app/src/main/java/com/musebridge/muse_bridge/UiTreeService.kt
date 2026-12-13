@@ -589,6 +589,14 @@ class UiTreeService : AccessibilityService() {
      *  pinch just below the URL bar to shrink a zoomed editor. */
     fun pinch(cx: Int, cy: Int, from: Int, to: Int): String {
         if (!bridgeOn()) return "ERROR bridge is OFF"
+        return pinchInternal(cx, cy, from, to)
+    }
+
+    /** Pinch without the bridge-ON gate: setup automation runs
+     *  before the bridge exists, so it cannot go through the
+     *  gated command path. Same gesture, internal use only. */
+    private fun pinchInternal(cx: Int, cy: Int, from: Int,
+        to: Int): String {
         val p1 = Path().apply {
             moveTo((cx - from / 2).toFloat(), cy.toFloat())
             lineTo((cx - to / 2).toFloat(), cy.toFloat())
@@ -622,6 +630,12 @@ class UiTreeService : AccessibilityService() {
     private val autoAttempts = mutableMapOf<String, Int>()
     private val autoCooldownUntil = mutableMapOf<String, Long>()
     private val autoNotified = mutableSetOf<String>()
+    // Step 4 zoom-out (owner, 2026-12-13): the editor zooms
+    // big during Deploy, so pinch zoom-out 3 times first.
+    // Counted across cycles (one action per cycle), remembered
+    // for the whole step-4 attempt, so one editor session gets
+    // exactly 3 pinches, never a repeat loop.
+    private var deployZoomOuts = 0
 
     private fun autoNodes(): List<ANode> {
         val out = mutableListOf<ANode>()
@@ -696,6 +710,10 @@ class UiTreeService : AccessibilityService() {
         val st = SetupState.load(this)
         val live = Store.isSetUp(this) &&
             st.done(SetupState.STEP_PING)
+        // Deployment exists: step 4 is over, forget the
+        // zoom-out count so a future fresh setup starts at 0.
+        if (live || st.done(SetupState.STEP_DEPLOYED) ||
+            st.scriptUrl != null) deployZoomOuts = 0
         if (live && SetupState.firebaseReady(this)) return
         val nodes = autoNodes()
         if (nodes.isEmpty()) return
@@ -818,6 +836,42 @@ class UiTreeService : AccessibilityService() {
         if (!live && st.done(SetupState.STEP_SCRIPT) &&
             !st.done(SetupState.STEP_DEPLOYED) &&
             st.scriptUrl == null) {
+            // Owner's rule (2026-12-13): entering the editor
+            // for Deploy zooms the text big, so zoom OUT
+            // first — two-finger pinch just below the URL bar,
+            // 3 times, before looking for the Deploy button.
+            // One pinch per cycle; the count is remembered
+            // for the whole step-4 attempt (deploy dialog and
+            // back included), so the same editor session is
+            // never pinched again. It resets only once the
+            // deployment exists (below, outside this block).
+            val inEditor = screen.contains(
+                Config.SCRIPT_PROJECT_NAME) &&
+                (screen.contains("doPost") ||
+                    screen.contains("BRIDGE_VERSION")) &&
+                exact("New deployment") == null &&
+                !screen.contains("Select type", true) &&
+                !screen.contains("Who has access", true)
+            if (inEditor && deployZoomOuts < 3) {
+                val dm = resources.displayMetrics
+                suppressTouchUntil =
+                    System.currentTimeMillis() + 2500
+                val r = pinchInternal(dm.widthPixels / 2,
+                    (110 * dm.density).toInt(),
+                    (230 * dm.density).toInt(),
+                    (70 * dm.density).toInt())
+                if (r.startsWith("OK")) {
+                    deployZoomOuts++
+                    BridgeLog.add(this,
+                        "Setup auto-action: deploy zoom-out " +
+                            "$deployZoomOuts/3")
+                } else {
+                    // Pinch refused: do not loop on it —
+                    // count it done and move on to Deploy.
+                    deployZoomOuts = 3
+                }
+                return
+            }
             val execUrl = Regex(
                 """script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
                 .containsMatchIn(screen)

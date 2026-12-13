@@ -35,8 +35,15 @@ If the user touches the screen themselves, automation pauses
    code markers (`doPost` / `BRIDGE_VERSION`). The Make-a-copy
    screen alone, a wrong project, or the template's own editor
    never ticks.
-4. **Deploy** — recognise the editor's Deploy button, then
-   New deployment → type Web app → Execute as Me →
+4. **Deploy** — first zoom OUT: entering the editor zooms
+   the text big, so on recognising the editor screen (project
+   name + code markers, no deploy dialog yet) the app pinches
+   two fingers just below the URL bar **3 times** (one pinch
+   per cycle) before looking for the Deploy button. The count
+   is remembered for the whole step-4 attempt — the same
+   editor session is never pinched again; it resets only once
+   the deployment exists. Then recognise the editor's Deploy
+   button, then New deployment → type Web app → Execute as Me →
    Who has access Anyone, tapping each safe selection itself.
    Authorize/consent: stop and show the user the exact tap;
    the app never consents for the user. When the `/exec` URL
