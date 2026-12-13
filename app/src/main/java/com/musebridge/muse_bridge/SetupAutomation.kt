@@ -25,6 +25,30 @@ internal fun UiTreeService.runSetupSteps(
     fun contains(text: String) = nodes.firstOrNull {
         it.text.contains(text, ignoreCase = true) }
     val onTemplate = screen.contains(Config.TEMPLATE_SCRIPT_ID)
+    val dm = resources.displayMetrics
+    fun onScreen(n: UiTreeService.ANode): Boolean =
+        n.cx <= 0 || (n.cx in 1 until dm.widthPixels &&
+            n.cy in 1 until dm.heightPixels)
+    val titleVisible = nodes.any {
+        val t = it.text
+        (t.contains("Copy of ${Config.SCRIPT_PROJECT_NAME}", true) ||
+            norm(t).equals(Config.SCRIPT_PROJECT_NAME, true)) &&
+            t.length < 60 &&
+            !t.contains("script.google.com", true) &&
+            onScreen(it)
+    }
+    val deployBtn = exact("Deploy")
+    val deployVisible = deployBtn != null && onScreen(deployBtn)
+    val inAppsScriptEditor = !onTemplate &&
+        !screen.contains("My Projects", true) &&
+        !screen.contains("New project", true) &&
+        (screen.contains("Code.gs") ||
+            screen.contains("Files") ||
+            screen.contains("Overview") ||
+            screen.contains("Unsaved changes", true) ||
+            screen.contains("doPost") ||
+            screen.contains("BRIDGE_VERSION") ||
+            deployBtn != null)
 
     // Step 2: API toggle Off -> turn it On. Already On is
     // detectApiOn's job; never touch an On toggle.
@@ -102,17 +126,32 @@ internal fun UiTreeService.runSetupSteps(
                     gestureFirst = true); return
             }
         }
-        // After OK / on template Overview / copy editor:
-        // zoom out x3 before Make-a-copy or rename taps.
+        // Zoom-out rule (owner 2026-12-13):
+        // - after signed-in OK / template overview: max 3
+        // - copy editor (no dialog): zoom out until BOTH
+        //   ("Copy of Muse Bridge" / "Muse Bridge") AND
+        //   "Deploy" are visible on screen (cap 6 per bout).
+        val renameDlgVisible = screen.contains("Rename", true) &&
+            nodes.any {
+                val t = norm(it.text)
+                t.equals("Cancel", true)
+            }
         val zoomKey = when {
             zoomGate.key == "after-signed-in" ->
                 "after-signed-in"
             onTemplate -> "template-overview"
-            screen.contains("Copy of " +
-                Config.SCRIPT_PROJECT_NAME) -> "copy-editor"
             else -> null
         }
         if (zoomKey != null && zoomGate(zoomKey)) return
+        if (!renameDlgVisible && inAppsScriptEditor &&
+            screen.contains("Copy of " +
+                Config.SCRIPT_PROJECT_NAME)) {
+            if (!(titleVisible && deployVisible)) {
+                if (zoomGateMax("editor-missing-btns", 6)) return
+            } else if (zoomGate.key == "editor-missing-btns") {
+                zoomGate.reset("editor-ready")
+            }
+        }
         // Copy URL opened but copy not made (live
         // 2026-12-13): Google's Make-a-copy dialog/page
         // still needs its own button tapped.
@@ -180,6 +219,8 @@ internal fun UiTreeService.runSetupSteps(
                 renameDialogOpen,
                 hasCancelAndRename) }
         if (!onTemplate && nameField != null) {
+            if (confirm == null &&
+                zoomGateMax("dialog-rename", 3)) return
             if (nameField.text.equals(
                     Config.SCRIPT_PROJECT_NAME, true)) {
                 renameSetAt = 0L; renameFailures = 0
@@ -375,21 +416,15 @@ internal fun UiTreeService.runSetupSteps(
             exact("New deployment") == null &&
             !screen.contains("Select type", true) &&
             !screen.contains("Who has access", true)
-        if (inEditor && deployZoomOuts < 3) {
-            suppressTouchUntil =
-                System.currentTimeMillis() + 2500
-            val r = zoomOutBelowBar()
-            if (r.startsWith("OK")) {
-                deployZoomOuts++
-                BridgeLog.add(this,
-                    "Setup auto-action: deploy zoom-out " +
-                        "$deployZoomOuts/3")
-            } else {
-                // Pinch refused: do not loop on it —
-                // count it done and move on to Deploy.
-                deployZoomOuts = 3
+        // Owner zoom-out rule (2026-12-13): keep zooming out
+        // whenever "Deploy" (or both title + Deploy) is missing
+        // on the editor until STEP_DEPLOYED is done.
+        if (inEditor) {
+            if (!deployVisible || !titleVisible) {
+                if (zoomGateMax("deploy-missing-btn", 6)) return
+            } else if (zoomGate.key == "deploy-missing-btn") {
+                zoomGate.reset("deploy-ready")
             }
-            return
         }
         // Web link, path 1+2: read the /exec URL straight
         // from the screen (success dialog on the second
@@ -508,6 +543,17 @@ internal fun UiTreeService.runSetupSteps(
                     return
                 }
             }
+        }
+        // Dialog zoom-out fallback (max 3): if a Deploy dialog
+        // is open but its expected button isn't on screen yet.
+        val inDeployDialog = screen.contains("Select type", true) ||
+            screen.contains("Who has access", true) ||
+            screen.contains("Execute as", true)
+        if (inDeployDialog) {
+            val expectedOk = (exact("Web app") ?: exact("Anyone")
+                ?: exact("Deploy"))?.let { onScreen(it) } == true
+            if (!expectedOk && zoomGateMax("dialog-deploy", 3))
+                return
         }
         if (screen.contains("Select type", true)) {
             exact("Web app")?.let {

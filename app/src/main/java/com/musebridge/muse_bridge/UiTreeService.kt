@@ -814,6 +814,7 @@ class UiTreeService : AccessibilityService() {
     internal var renameFailures = 0
     internal var copyNameSeenAt = 0L
     internal var makeCopyTappedAt = 0L
+    private var lastZoomAt = 0L
     // Post-authorize rescue (owner, 2026-12-13): after the
     // permission screens Google sometimes lands on a wrong
     private var lastRescueAt = 0L
@@ -844,13 +845,22 @@ class UiTreeService : AccessibilityService() {
         return pinchInternal(dm.widthPixels / 2, cy, from, to)
     }
 
-    internal fun zoomGate(key: String): Boolean {
-        if (!zoomGate.needs(key)) return false
-        suppressTouchUntil = System.currentTimeMillis() + 2500
+    internal fun zoomGate(key: String): Boolean =
+        zoomGateMax(key, 3)
+
+    /** Zoom out up to [max] times per [key] with a 1.2s
+     *  render pause between pinches. Returns true while
+     *  still zooming/waiting so the caller pauses this cycle. */
+    internal fun zoomGateMax(key: String, max: Int): Boolean {
+        if (!zoomGate.needsMax(key, max)) return false
+        val now = System.currentTimeMillis()
+        if (now - lastZoomAt < 1_200L) return true
+        lastZoomAt = now
+        suppressTouchUntil = now + 2500
         val r = zoomOutBelowBar()
         zoomGate.done(r.startsWith("OK"))
         BridgeLog.add(this, "Setup auto-action: zoom-out " +
-            "${zoomGate.count}/3 ($key)")
+            "${zoomGate.count}/$max ($key)")
         return true
     }
 
