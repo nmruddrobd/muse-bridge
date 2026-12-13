@@ -18,6 +18,26 @@ object PowerMode {
 
     fun accessibilityOn(): Boolean = UiTreeService.instance != null
 
+    /** Auto-enable UiTreeService via Shizuku or ADB if connected. */
+    fun autoEnableAccessibility(ctx: Context): Boolean {
+        if (UiTreeService.instance != null) return true
+        val useShizuku = shizukuGranted()
+        val useAdb = !useShizuku && adbConnected(ctx)
+        if (!useShizuku && !useAdb) return false
+        fun run(cmd: String): String =
+            if (useShizuku) shizukuShell(ctx, cmd) else AdbClient.shell(ctx, cmd)
+        val current = run("settings get secure enabled_accessibility_services").trim()
+        val mine = "com.musebridge.muse_bridge/.UiTreeService"
+        if (!current.contains(mine)) {
+            val next = if (current.isEmpty() || current == "null") mine
+                else "$current:$mine"
+            run("settings put secure enabled_accessibility_services '$next'")
+        }
+        run("settings put secure accessibility_enabled 1")
+        BridgeLog.add(ctx, "UI control auto-enabled via ${if (useShizuku) "Shizuku" else "ADB"}")
+        return true
+    }
+
     fun adbConnected(ctx: Context): Boolean =
         Store.get(ctx, Store.K_ADB_STATE) == "connected"
 

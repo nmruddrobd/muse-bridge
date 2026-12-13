@@ -99,6 +99,11 @@ class SetupActivity : Activity() {
         // Accessibility is mandatory for setup automation
         // (owner, 2026-12-13): ADB/Shizuku satisfy the
         if (UiTreeService.instance == null) {
+            if (PowerMode.shizukuGranted() || PowerMode.adbConnected(this)) {
+                thread {
+                    PowerMode.autoEnableAccessibility(this)
+                }
+            }
             accessibilityBlocked = true
             showAccessibilityGate()
             Ui.animateIn(root)

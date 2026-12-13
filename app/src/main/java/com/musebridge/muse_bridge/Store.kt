@@ -39,6 +39,7 @@ object Store {
     const val K_SETUP_STATE = "setup_state_v1" // per-email resource map (SetupState)
     const val K_SCRIPT_HASH = "script_hash"
     const val K_COPY_CHECK = "copy_list_check" // step 3: check file list before copying
+    const val K_RECOVERY_SECRET = "recovery_secret"
 
     // Speed (owner, 2026-12-13: settings tabs were slow):
     // every get() used to reload the KeyStore and decrypt

@@ -118,10 +118,12 @@ class BridgeService : Service() {
             server.reuseAddress = true
             server.bind(java.net.InetSocketAddress(
                 java.net.InetAddress.getByName("127.0.0.1"), 8766))
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
             while (running) {
                 val socket = server.accept()
-                thread(isDaemon = true) {
+                pool.execute {
                     try {
+                        socket.soTimeout = 5000
                         val reader = socket.getInputStream().bufferedReader()
                         val requestLine = reader.readLine() ?: ""
                         var token = ""
@@ -135,21 +137,30 @@ class BridgeService : Service() {
                             if (lower.startsWith("content-length:"))
                                 length = line.substringAfter(':').trim().toIntOrNull() ?: 0
                         }
-                        val body = if (length > 0) {
-                            val buf = CharArray(length)
-                            var read = 0
-                            while (read < length) {
-                                val n = reader.read(buf, read, length - read)
-                                if (n < 0) break
-                                read += n
-                            }
-                            String(buf, 0, read)
-                        } else ""
                         val expected = Store.get(this, Store.K_MUSE_TOKEN)
+                        val tokenOk = expected != null &&
+                            java.security.MessageDigest.isEqual(
+                                token.toByteArray(Charsets.UTF_8),
+                                expected.toByteArray(Charsets.UTF_8)
+                            )
+                        val maxBody = 64 * 1024
                         val reply = when {
-                            expected == null || token != expected ->
-                                "ERROR bad token"
-                            else -> handleUiCommand(body.trim())
+                            !tokenOk -> "ERROR bad token"
+                            length < 0 || length > maxBody ->
+                                "ERROR body too large"
+                            else -> {
+                                val body = if (length > 0) {
+                                    val buf = CharArray(length)
+                                    var read = 0
+                                    while (read < length) {
+                                        val n = reader.read(buf, read, length - read)
+                                        if (n < 0) break
+                                        read += n
+                                    }
+                                    String(buf, 0, read)
+                                } else ""
+                                handleUiCommand(body.trim())
+                            }
                         }
                         val bytes = reply.toByteArray(Charsets.UTF_8)
                         val out = socket.getOutputStream()

@@ -259,19 +259,9 @@ class MainActivity : Activity() {
      *  on by itself (preserving other services) — no manual step. */
     private fun autoEnableUiControl() {
         if (UiTreeService.instance != null) return
-        if (!PowerMode.shizukuGranted() &&
-            Store.get(this, Store.K_ADB_STATE) != "connected") return
+        if (!PowerMode.shizukuGranted() && !PowerMode.adbConnected(this)) return
         thread {
-            val current = PowerMode.shizukuShell(this,
-                "settings get secure enabled_accessibility_services").trim()
-            val mine = "com.musebridge.muse_bridge/.UiTreeService"
-            if (!current.contains(mine)) {
-                val next = if (current.isEmpty() || current == "null") mine
-                    else "$current:$mine"
-                PowerMode.shizukuShell(this,
-                    "settings put secure enabled_accessibility_services '$next'")
-                BridgeLog.add(this, "UI control auto-enabled via Shizuku")
-            }
+            PowerMode.autoEnableAccessibility(this)
             runOnUiThread { refreshMap() }
         }
     }

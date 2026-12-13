@@ -19,3 +19,7 @@ app/.gradle/
 app/local.properties
 build-ci/
 bridge-access.json
+
+caller-venv/
+**/__pycache__/
+*.pyc

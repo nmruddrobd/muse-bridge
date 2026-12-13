@@ -127,6 +127,12 @@ function doGet() {
  * Bootstrap only — everyday transport is Firebase, no Sheet fallback.
  */
 function doPost(e) {
+  var cache = CacheService.getScriptCache();
+  var hits = Number(cache.get('rl_hits') || '0') + 1;
+  cache.put('rl_hits', String(hits), 60);
+  if (hits > 120) {
+    return json_({ ok: false, error: 'rate_limited' });
+  }
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -356,6 +362,11 @@ function claim_(body) {
   sheet_(SHEETS.TOKENS).appendRow(
     [label, hash, nowIso, false, nowIso,
      new Date(Date.now() + TOKEN_TTL_MS).toISOString()]);
+  var recHash = String(body.recovery_hash || '');
+  if (/^[0-9a-f]{64}$/.test(recHash)) {
+    PropertiesService.getScriptProperties()
+      .setProperty('RECOVERY_HASH', recHash);
+  }
   setInfo_('status', 'online');
   log_(label, 'claim', 'ok');
   return json_({ ok: true, label: label,
@@ -375,6 +386,15 @@ function claimRecover_(body) {
   var hash = String(body.token_hash || '');
   if (!/^[0-9a-f]{64}$/.test(hash)) {
     return json_({ ok: false, error: 'bad_hash' });
+  }
+  var savedRec = PropertiesService.getScriptProperties()
+    .getProperty('RECOVERY_HASH') || '';
+  if (savedRec) {
+    var recSecret = String(body.recovery_secret || '');
+    if (!recSecret || sha256Hex_(recSecret) !== savedRec) {
+      log_('UNKNOWN', 'claim_recover', 'rejected: bad_recovery_secret');
+      return json_({ ok: false, error: 'bad_recovery_secret' });
+    }
   }
   setup();
   var rows = sheet_(SHEETS.TOKENS).getDataRange().getValues();
