@@ -41,14 +41,6 @@ class SetupActivity : Activity() {
     // 3-second auto-check (owner's design): while the wizard is
     // alive the app itself watches every step 1-6 and Firebase sub-step 6.1-6.6 — direct state,
     // clipboard, bridge ping, fast-Firebase test, and on-screen markers
-    // via the accessibility tree — and the moment a step truly
-    // completes it posts an "OK" notification and auto-advances.
-    // Never a false OK: a step is only marked on real evidence.
-    // The manual buttons are "check it for me" buttons, not blind
-    // ticks (owner-found bug 2026-12-13: tapping complete without
-    // doing steps 2/3 ticked them) — they verify first, and with
-    // no proof they open the exact page so this auto-check can
-    // see the evidence itself.
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var knownDone: BooleanArray? = null
     private var knownSubDone: BooleanArray? = null
@@ -70,6 +62,14 @@ class SetupActivity : Activity() {
     private var dupWarning: String? = null
     @Volatile private var lastFbError: String? = null
     @Volatile private var lastFbTestUrl: String? = null
+    // Bounded auto-retry (fix 2026-12-13): a failed claim /
+    // Firebase test retries by itself up to 3 times, 30s
+    // apart, instead of stopping forever on first failure.
+    @Volatile private var connectFailCount = 0
+    @Volatile private var connectRetryAt = 0L
+    @Volatile private var fbFailCount = 0
+    @Volatile private var fbRetryAt = 0L
+    private var pickerAutoOpened = false
     private val autoCheck = object : Runnable {
         override fun run() {
             try { checkSteps() } catch (e: Exception) { /* keep watching */ }
@@ -100,6 +100,17 @@ class SetupActivity : Activity() {
         show()
         Ui.animateIn(root)
         handler.post(autoCheck)
+        // Step 1 (fix 2026-12-13): no Gmail picked yet —
+        // open the picker ourselves, once. Cancelling it
+        // does not reopen; the buttons stay for that.
+        if (EmailPicker.current(this) == null &&
+            !pickerAutoOpened) {
+            pickerAutoOpened = true
+            handler.postDelayed({
+                if (EmailPicker.current(this) == null)
+                    EmailPicker.pick(this)
+            }, 800)
+        }
     }
 
     override fun onDestroy() {
@@ -150,9 +161,6 @@ class SetupActivity : Activity() {
         // Step 2 marker: the API row on screen saying On / checked.
         // Live-verified 2026-12-13: Google renders the whole row as
         // ONE button node whose text is "Google Apps Script API On"
-        // (or "... Off") — there is no separate "On" node and the
-        // node is not checkable, so looking for a lone "On" beside
-        // the label never matched and the wizard never advanced.
         val apiCombinedOn = nodes.any {
             Regex("""(?i)Google Apps Script API\W+On\b""")
                 .containsMatchIn(it.first)
@@ -164,39 +172,34 @@ class SetupActivity : Activity() {
         // Detail page shape (owner's screenshot 2026-12-13):
         // header "Google Apps Script API", its own lone "On"
         // label far below the header, description paragraph
-        // also containing the label — proximity to the first
-        // label node is not reliable there. A lone "On" with
-        // no lone/combined "Off" on a page naming the API is
-        // real evidence; "Off" anywhere vetoes it.
-        val apiOffSeen = nodes.any {
-            it.first.equals("Off", true) ||
-                Regex("""(?i)Google Apps Script API\W+Off\b""")
-                    .containsMatchIn(it.first) }
-        val apiSeenOn = !apiOffSeen && (apiCombinedOn ||
-            (apiRow != null && nodes.any {
-                it.first.equals("On", true) ||
-                    (kotlin.math.abs(it.second - apiRow.second) < 160 &&
-                        it.third)
-            }))
+        val apiCombinedOff = nodes.any {
+            Regex("""(?i)Google Apps Script API\W+Off\b""")
+                .containsMatchIn(it.first) }
+        val loneOnNode = nodes.filter {
+            it.first.equals("On", true) }
+            .minByOrNull {
+                kotlin.math.abs(it.second - (apiRow?.second ?: it.second)) }
+        val loneOffNode = nodes.filter {
+            it.first.equals("Off", true) }
+            .minByOrNull {
+                kotlin.math.abs(it.second - (apiRow?.second ?: it.second)) }
+        val offNearer = loneOffNode != null &&
+            (loneOnNode == null ||
+                kotlin.math.abs(loneOffNode.second -
+                    (apiRow?.second ?: 0)) <
+                    kotlin.math.abs(loneOnNode.second -
+                        (apiRow?.second ?: 0)))
+        val apiOffSeen = apiCombinedOff ||
+            (!apiCombinedOn && apiRow != null && offNearer)
+        val apiSeenOn = apiCombinedOn ||
+            (!apiCombinedOff && apiRow != null &&
+                ((loneOnNode != null && !offNearer) ||
+                    nodes.any {
+                        kotlin.math.abs(it.second - apiRow.second) < 160 &&
+                            it.third }))
         // Step 3 marker (owner decision 2026-12-13, simple
         // proof): the user's OWN project named exactly
         // "Muse Bridge" in the picked account's file list /
-        // editor ticks — no code markers (doPost /
-        // BRIDGE_VERSION) needed, zoom makes code reading
-        // unreliable. Guards: "Copy of Muse Bridge" is not
-        // done (rename first, no rename no tick); the
-        // template's own editor (Viewer role, template ID
-        // in the address bar) never ticks; a Make-a-copy
-        // screen never ticks. Own-project evidence: list
-        // row "Owned by Me", Owner/Me, My Projects list, a
-        // known copy script ID in the URL, or the editor's
-        // Deploy button without a Viewer role.
-        // Strict row/name node only (owner-found false tick
-        // 2026-12-13): "Muse Bridge" anywhere in any window
-        // (a notification, our own banner) plus "My Projects"
-        // ticked step 3 on the "No projects" page itself.
-        // Proof is a node that IS the project name (list row
-        // or editor title), never a substring of other text.
         val nameNode = nodes.any {
             it.first.equals(Config.SCRIPT_PROJECT_NAME, true) ||
                 it.first.startsWith(
@@ -211,11 +214,13 @@ class SetupActivity : Activity() {
                 screen.contains(st.scriptId!!)) ||
             (screen.contains("Deploy") &&
                 !screen.contains("Viewer", true))
+        // No veto from "Copy of …" / "Make a copy" text
+        // elsewhere on screen (fix 2026-12-13): real
+        // project + copy both listed still ticks. The
+        // template's own editor (its ID in the address
+        // bar, Viewer role) still never ticks.
         val codeSeen = nameNode && ownProject &&
             !noProjectsSeen &&
-            !screen.contains(
-                "Copy of ${Config.SCRIPT_PROJECT_NAME}") &&
-            !screen.contains("Make a copy", ignoreCase = true) &&
             !screen.contains(Config.TEMPLATE_SCRIPT_ID)
         // Step 4 marker: a deployment URL on screen or clipboard.
         // Only a real /exec URL proves deployment.
@@ -225,10 +230,6 @@ class SetupActivity : Activity() {
         // Firebase sub-step markers 6.1-6.6 (owner's design):
         // before teaching a job, check whether it is already done
         // — console already open, project already there under our
-        // fixed name, database already made, link already copied.
-        // Evidence ticks the sub-step and the wizard moves on by
-        // itself; only missing jobs get the guide. Screen text is
-        // only trusted for the exact job it proves.
         val screenFbUrl = Regex(
             """https://[a-z0-9-]+(-default-rtdb)?\.(firebaseio\.com|[a-z0-9-]+\.firebasedatabase\.app)""")
             .find(screen)?.value?.let { BridgeClient.cleanFbUrl(it) }
@@ -236,9 +237,12 @@ class SetupActivity : Activity() {
         // copied link from another project must not tick 6.1-6.4
         // or overwrite the saved URL.
         val anyFbUrl = (clipFbUrl ?: screenFbUrl)?.takeIf {
-            BridgeClient.fbProjectId(it)
-                ?.startsWith(Config.FIREBASE_PROJECT_NAME) == true ||
-                (st.fbUrl != null && it == st.fbUrl)
+            val pid = BridgeClient.fbProjectId(it)
+            pid?.startsWith(Config.FIREBASE_PROJECT_NAME) == true ||
+                (st.fbUrl != null && it == st.fbUrl) ||
+                st.fbProject == null ||
+                pid == st.fbProject ||
+                pid?.startsWith(st.fbProject ?: "\u0000") == true
         }
         val fbConsoleSeen = screen.contains("Firebase console") ||
             screen.contains("Get started by setting up a Firebase project") ||
@@ -283,26 +287,38 @@ class SetupActivity : Activity() {
      *  link / passed Firebase test is proof enough — a real
      *  setup is never broken by this. Runs once per email. */
     private fun auditLegacyTicks(st: SetupState.State, live: Boolean) {
-        if (st.done(TICK_AUDIT)) return
-        val scriptProof = live || st.scriptUrl != null
-        if (!scriptProof) {
-            // v2 (2026-12-13): step 3 ticked from "Muse
-            // Bridge" text in any window + "My Projects",
-            // even on "No projects". Remove it; it re-ticks
-            // only from a real project row/editor. Step 2
-            // keeps its tick when On was actually seen.
-            st.unmark(SetupState.STEP_SCRIPT,
-                SetupState.STEP_DEPLOYED)
-            if (Store.get(this, Store.K_API_SEEN_AT) == null)
-                st.unmark(SetupState.STEP_SCRIPT_API)
+        // Runs every pass (fix 2026-12-13), not once: a
+        // tick whose proof is gone comes off whenever that
+        // is seen. Only definitive missing proof un-ticks
+        // — a marker absent from the current screen does
+        // not. Real setups (live / saved links) are kept.
+        var dirty = false
+        fun un(vararg steps: String) {
+            for (s in steps) if (st.done(s)) {
+                st.unmark(s); dirty = true
+            }
         }
-        if (st.fbUrl == null) st.unmark(SetupState.STEP_FB_CONSOLE,
-            SetupState.STEP_FB_PROJECT, SetupState.STEP_FB_DATABASE,
-            SetupState.STEP_FB_URL)
-        if (!(st.done(SetupState.STEP_FIREBASE) && st.fbUrl != null))
-            st.unmark(SetupState.STEP_FB_RULES)
-        st.mark(TICK_AUDIT)
-        SetupState.save(this, st)
+        if (!st.done(TICK_AUDIT)) {
+            if (!live && st.scriptUrl == null) {
+                un(SetupState.STEP_SCRIPT,
+                    SetupState.STEP_DEPLOYED)
+                if (Store.get(this, Store.K_API_SEEN_AT) == null)
+                    un(SetupState.STEP_SCRIPT_API)
+            }
+            st.mark(TICK_AUDIT); dirty = true
+        }
+        // Deployed/ping ticks need their proof present.
+        if (!live && st.scriptUrl == null)
+            un(SetupState.STEP_DEPLOYED)
+        if (!Store.isSetUp(this)) un(SetupState.STEP_PING)
+        // Firebase ticks past the link need the link.
+        if (st.fbUrl == null) {
+            un(SetupState.STEP_FB_DATABASE,
+                SetupState.STEP_FB_URL,
+                SetupState.STEP_FB_RULES,
+                SetupState.STEP_FIREBASE)
+        }
+        if (dirty) SetupState.save(this, st)
     }
 
     /** Manual check button (owner-found bug 2026-12-13): never
@@ -378,6 +394,10 @@ class SetupActivity : Activity() {
         }
         val st = SetupState.load(this)
         val email = EmailPicker.current(this)
+        if (email != null && !st.done(SetupState.STEP_EMAIL)) {
+            st.mark(SetupState.STEP_EMAIL)
+            SetupState.save(this, st)
+        }
         val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
         auditLegacyTicks(st, live)
         val ev = evidence(st)
@@ -421,10 +441,6 @@ class SetupActivity : Activity() {
         // Post-authorize rescue lives in UiTreeService now:
         // this activity's handler sleeps while the user is in
         // Chrome, so a rescue here never fired (owner,
-        // 2026-12-13). The always-alive accessibility service
-        // recognises the wrong-link screens, returns to the
-        // editor under the picked Gmail, and restarts Deploy
-        // by itself — see docs/AUTOMATION-LOGIC.md step 4.
 
         val fbRulesSeen = ev.fbRulesSeen
         val seenProjectId = ev.seenProjectId
@@ -451,10 +467,6 @@ class SetupActivity : Activity() {
         // Proof broken = tick off (owner-approved logic
         // 2026-12-13, every step): only definitive negative
         // evidence un-ticks — API seen OFF (above), Firebase
-        // test refused (testFirebase). A marker simply not
-        // being on the current screen is NOT proof of breakage
-        // (the user may be on another page), so it never
-        // un-ticks by itself.
         if (apiSeenOn) {
             if (Store.get(this, Store.K_API_OFF) == "1") {
                 Store.remove(this, Store.K_API_OFF)
@@ -478,10 +490,6 @@ class SetupActivity : Activity() {
         // Definitive negative evidence (owner, 2026-12-13):
         // script home under the picked Gmail says "No
         // projects" — there is no own "Muse Bridge" project,
-        // so a step-3 tick is false and comes off, and a
-        // saved scriptId naming a trashed copy is forgotten.
-        // A live bridge / saved /exec URL is stronger proof
-        // and is never broken by an empty list (wrong account).
         if (ev.noProjectsSeen && !live && st.scriptUrl == null &&
             (st.done(SetupState.STEP_SCRIPT) ||
                 st.done(SetupState.STEP_DEPLOYED) ||
@@ -619,20 +627,21 @@ class SetupActivity : Activity() {
         // Manage deployments and saved itself (clipboard can
         // only be read while this app is foreground).
         val capturedUrl = clipScriptUrl ?: st.scriptUrl
+        val connectRetryDue = capturedUrl != lastFailedUrl ||
+            (connectFailCount < 3 && now >= connectRetryAt)
         if (!live && capturedUrl != null &&
-            capturedUrl != lastFailedUrl &&
+            connectRetryDue &&
             done[3]) {
             lastNetAt = now
-            connectUrl(capturedUrl, null)
+            connectUrl(capturedUrl, null, auto = true)
         } else if (live && subDone[3] && !subDone[5]) {
             // The moment the database link is captured, testing
             // starts by itself (owner's design) — no paste button,
             // no waiting for the rules sub-step. If the rules are
-            // already published it passes and skips ahead; if not,
-            // the error is told plainly and step 6.5 is next. The
-            // same link is not re-tested in a loop.
             val fb = clipFbUrl ?: st.fbUrl
-            if (fb != null && (subDone[4] || fb != lastFbTestUrl)) {
+            val fbRetryDue = subDone[4] || fb != lastFbTestUrl ||
+                (fbFailCount < 3 && now >= fbRetryAt)
+            if (fb != null && fbRetryDue) {
                 lastNetAt = now
                 testFirebase(fb, null)
             }
@@ -744,6 +753,23 @@ class SetupActivity : Activity() {
             "1-5), then Firebase (step 6). Your pair for Muse " +
             "appears only at the very end, when Firebase is ready " +
             "— before that it would be incomplete.", 14.5f)
+        // Accessibility off = automation off, said plainly
+        // here in setup (fix 2026-12-13), never silent.
+        if (UiTreeService.instance == null) {
+            Ui.text(intro, "⚠ UI control (Accessibility) is OFF — " +
+                "automation will NOT run: the app cannot see " +
+                "or tap the browser pages, so steps will not " +
+                "tick by themselves. Turn it on to let the " +
+                "app do the safe taps for you.", 14.5f, p.error,
+                bold = true)
+            Ui.primaryButton(intro, "Turn on UI control") {
+                try {
+                    startActivity(Intent(
+                        android.provider.Settings
+                            .ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (e: Exception) { }
+            }
+        }
 
         // ONE-NAME REUSE: the saved per-email record is checked
         // here and reused silently (see Config). Internal
@@ -776,9 +802,6 @@ class SetupActivity : Activity() {
         // ---- Step 2: turn ON Apps Script API ----
         // Without this toggle Google refuses to create/open scripts
         // ("Sorry, unable to open the file at this time"), so
-        // it is a real setup step, not a footnote. The user does it
-        // themselves under their picked Gmail; the app only opens the
-        // right settings page and records their confirmation.
         val cApi = Ui.card(body)
         val apiOn = Store.get(this, Store.K_API_OFF) != "1" &&
             (st.done(SetupState.STEP_SCRIPT_API) || live)
@@ -837,14 +860,6 @@ class SetupActivity : Activity() {
         // ---- Step 3: standalone script project ----
         // Bound scripts (Extensions -> Apps Script) fail on phones
         // with several Google accounts, so the bridge is a standalone
-        // project. Main path (owner decision 2026-12-13, back
-        // to the first system): one tap opens the template's
-        // direct Make-a-copy link under the picked account.
-        // Even if Google then shows "unable to open", the copy
-        // was still made — the app checks for it and never
-        // copies again blindly. Nothing to paste.
-        // Copy-paste stays as a fallback below. On claim the script
-        // creates its own Sheet once and reuses it on retries.
         val cScript = Ui.card(body)
         val scriptDone = st.done(SetupState.STEP_SCRIPT) || live
         stepHead(cScript, scriptDone, "3 · Create the bridge script")
@@ -906,11 +921,6 @@ class SetupActivity : Activity() {
                 // Before copying, check the file list
                 // (owner, 2026-12-13): open script home
                 // under the picked Gmail first. The
-                // automation opens an existing "Muse
-                // Bridge" (tick, no copy), renames a
-                // "Copy of Muse Bridge", and only if
-                // neither exists opens the direct
-                // Make-a-copy link. No duplicate.
                 Store.put(this, Store.K_COPY_CHECK,
                     System.currentTimeMillis().toString())
                 EmailPicker.open(this,
@@ -1270,7 +1280,8 @@ class SetupActivity : Activity() {
         }
     }
 
-    private fun connectUrl(raw: String, status: TextView?) {
+    private fun connectUrl(raw: String, status: TextView?,
+                           auto: Boolean = false) {
         val p = Ui.palette(this)
         if (raw.isNotBlank()) lastEnteredUrl = raw.trim()
         val url = BridgeClient.cleanScriptUrl(raw)
@@ -1289,7 +1300,10 @@ class SetupActivity : Activity() {
         }
         netBusy = true
         lastCheckText = "claim + ping running now"
-        if (url == lastFailedUrl) lastFailedUrl = null // manual retry
+        if (!auto && url == lastFailedUrl) {
+            // Manual retry resets the auto-retry budget.
+            lastFailedUrl = null; connectFailCount = 0
+        }
         status?.text = "◐ Claiming the bridge and testing…"
         status?.setTextColor(p.accent)
         thread {
@@ -1319,6 +1333,7 @@ class SetupActivity : Activity() {
                         }
                         lastConnectError = null
                         lastFailedUrl = null
+                        connectFailCount = 0
                         val s2 = SetupState.load(this)
                         s2.mark(SetupState.STEP_SCRIPT)
                         s2.mark(SetupState.STEP_SCRIPT_API)
@@ -1413,6 +1428,9 @@ class SetupActivity : Activity() {
             "stays in the box)"
         lastConnectError = detail
         lastFailedUrl = url
+        connectFailCount++
+        connectRetryAt =
+            System.currentTimeMillis() + 30_000
         val key = url + "|" + detail
         if (lastErrorNotified != key) {
             lastErrorNotified = key
@@ -1724,11 +1742,16 @@ class SetupActivity : Activity() {
                     // Only THIS project's link counts — a link
                     // from another project proves nothing here.
                     val pid = BridgeClient.fbProjectId(fb)
-                    if (pid?.startsWith(
+                    // Relaxed (fix 2026-12-13): reject only
+                    // a link from a different KNOWN project.
+                    if (st.fbProject != null &&
+                        pid != null &&
+                        !pid.startsWith(st.fbProject!!) &&
+                        pid?.startsWith(
                             Config.FIREBASE_PROJECT_NAME) != true &&
                         fb != st.fbUrl) {
                         status.text = "✕ That link is not from " +
-                            "your ${Config.FIREBASE_PROJECT_NAME} " +
+                            "your ${st.fbProject} " +
                             "project — copy the link at the top " +
                             "of its database page."
                         status.setTextColor(p.error)
@@ -1873,6 +1896,8 @@ class SetupActivity : Activity() {
                         BridgeClient.touchToken(this)
                         lastCheckText = "Firebase live ✓"
                         lastFbError = null
+                        fbFailCount = 0
+                        lastFbTestUrl = null
                         val s2 = SetupState.load(this)
                         s2.fbUrl = fb
                         s2.fbProject = BridgeClient.fbProjectId(fb)
@@ -1916,6 +1941,9 @@ class SetupActivity : Activity() {
                         lastCheckText = "Firebase refused — the " +
                             "error and the fix are on this card"
                         lastFbTestUrl = fb
+                        fbFailCount++
+                        fbRetryAt =
+                            System.currentTimeMillis() + 30_000
                         val err = "Firebase refused the test. This " +
                             "usually means the database rules are " +
                             "not published yet — finish step 6.5 " +

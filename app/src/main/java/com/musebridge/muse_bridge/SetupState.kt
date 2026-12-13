@@ -119,8 +119,10 @@ object SetupState {
         )
         if (st.sheetId != null) st.mark(STEP_SHEET)
         if (st.sheetId != null && st.museToken != null) st.mark(STEP_SEEDED)
-        if (st.scriptId != null) st.mark(STEP_SCRIPT)
-        if (st.scriptUrl != null) { st.mark(STEP_UPLOADED); st.mark(STEP_DEPLOYED) }
+        // A saved script ID / URL alone is NOT proof (fix
+        // 2026-12-13): the ID may name a trashed copy and the
+        // URL may be dead. Steps 3/4 re-tick only from screen
+        // evidence or a live ping, never from legacy keys.
         if (email.isNotEmpty() && (st.sheetId != null || st.fbProject != null)) save(ctx, st)
         return st
     }

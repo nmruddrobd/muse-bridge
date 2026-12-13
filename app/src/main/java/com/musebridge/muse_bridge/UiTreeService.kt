@@ -47,13 +47,10 @@ class UiTreeService : AccessibilityService() {
     private val apiPoll = object : Runnable {
         override fun run() {
             try {
-                if (EmailPicker.current(this@UiTreeService) != null &&
-                    (!SetupState.load(this@UiTreeService)
-                        .done(SetupState.STEP_SCRIPT_API) ||
-                        Store.get(this@UiTreeService,
-                            Store.K_API_OFF) == "1" ||
-                        Store.get(this@UiTreeService,
-                            Store.K_API_AWAIT) != null))
+                // Always watch while an email is picked: a
+                // later switch to Off must be noticed too,
+                // not only the first On (fix 2026-12-13).
+                if (EmailPicker.current(this@UiTreeService) != null)
                     detectApiOn(rootInActiveWindow
                         ?.packageName?.toString())
                 // Copy-check fallback (owner live 2026-12-13:
@@ -105,8 +102,18 @@ class UiTreeService : AccessibilityService() {
         // the app itself just made are suppressed briefly.
         if (event?.eventType ==
                 AccessibilityEvent.TYPE_TOUCH_INTERACTION_START &&
-            System.currentTimeMillis() > suppressTouchUntil)
-            lastUserTouchAt = System.currentTimeMillis()
+            System.currentTimeMillis() > suppressTouchUntil) {
+            val now = System.currentTimeMillis()
+            // Short pause for a stray touch; only repeated
+            // touching (user really working) earns a longer
+            // one, so automation still gets its turn.
+            userTouchStreak =
+                if (now - lastUserTouchAt < 3000)
+                    userTouchStreak + 1 else 1
+            touchPauseMs =
+                if (userTouchStreak >= 3) 12_000 else 4_000
+            lastUserTouchAt = now
+        }
         detectAutostart(event?.packageName?.toString())
         detectApiOn(event?.packageName?.toString())
     }
@@ -141,12 +148,26 @@ class UiTreeService : AccessibilityService() {
             val combinedOff = nodes.any {
                 Regex("""(?i)Google Apps Script API\W+Off\b""")
                     .containsMatchIn(it.first) }
-            val loneOn = nodes.any { it.first.equals("On", true) }
-            val loneOff = nodes.any { it.first.equals("Off", true) }
-            val on = (combinedOn && !combinedOff) ||
-                (loneOn && !loneOff && !combinedOff)
-            val off = (combinedOff && !combinedOn) ||
-                (loneOff && !loneOn && !combinedOn)
+            // Own row only (fix 2026-12-13): another row's
+            // Off must not veto this API's On. Combined
+            // "…API On/Off" text wins; else the lone On/Off
+            // nearest the API label is this row's state.
+            val labelCy = nodes.firstOrNull {
+                it.first.contains("Google Apps Script API")
+            }?.second ?: 0
+            val loneOn = nodes.filter {
+                it.first.equals("On", true) }
+                .minByOrNull { kotlin.math.abs(it.second - labelCy) }
+            val loneOff = nodes.filter {
+                it.first.equals("Off", true) }
+                .minByOrNull { kotlin.math.abs(it.second - labelCy) }
+            val loneOnNear = loneOn != null &&
+                (loneOff == null ||
+                    kotlin.math.abs(loneOn.second - labelCy) <=
+                        kotlin.math.abs(loneOff.second - labelCy))
+            val loneOffNear = loneOff != null && !loneOnNear
+            val on = combinedOn || (!combinedOff && loneOnNear)
+            val off = combinedOff || (!combinedOn && loneOffNear)
             // Turned OFF later (owner's question 2026-12-13):
             // the app must know and say so — step 2 un-ticks,
             // the map stops claiming all-ready, and turning it
@@ -379,7 +400,7 @@ class UiTreeService : AccessibilityService() {
         val out = mutableListOf<Triple<String, Int, Boolean>>()
         val rect = Rect()
         fun walk(n: AccessibilityNodeInfo?) {
-            if (n == null || out.size >= 300) return
+            if (n == null || out.size >= 900) return
             val text = (n.text?.toString()
                 ?: n.contentDescription?.toString() ?: "")
                 .replace("\n", " ").trim()
@@ -396,8 +417,10 @@ class UiTreeService : AccessibilityService() {
             for (i in 0 until n.childCount) walk(n.getChild(i))
         }
         try {
+            // Foreground window only (fix 2026-12-13):
+            // background-window text must not tick, un-tick
+            // or trip gates for the screen in front.
             walk(rootInActiveWindow)
-            for (w in windows) walk(w.root)
         } catch (e: Exception) { /* markers unavailable */ }
         return out
     }
@@ -663,9 +686,11 @@ class UiTreeService : AccessibilityService() {
 
     @Volatile private var lastUserTouchAt = 0L
     @Volatile private var suppressTouchUntil = 0L
+    @Volatile private var userTouchStreak = 0
+    @Volatile private var touchPauseMs = 4_000L
     private val autoAttempts = mutableMapOf<String, Int>()
     private val autoCooldownUntil = mutableMapOf<String, Long>()
-    private val autoNotified = mutableSetOf<String>()
+    private val autoNotifiedAt = mutableMapOf<String, Long>()
     // Step 4 zoom-out (owner, 2026-12-13): the editor zooms
     // big during Deploy, so pinch zoom-out 3 times first.
     // Counted across cycles (one action per cycle), remembered
@@ -733,8 +758,10 @@ class UiTreeService : AccessibilityService() {
             for (i in 0 until n.childCount) walk(n.getChild(i))
         }
         try {
+            // Foreground window only (fix 2026-12-13): the
+            // consent gate and every marker judge the screen
+            // in front, never a background window.
             walk(rootInActiveWindow)
-            for (w in windows) walk(w.root)
         } catch (e: Exception) { /* markers unavailable */ }
         return out
     }
@@ -750,18 +777,6 @@ class UiTreeService : AccessibilityService() {
         if (consentWords.any { t.contains(it) }) return false
         val now = System.currentTimeMillis()
         if (now < (autoCooldownUntil[key] ?: 0L)) return false
-        val tries = (autoAttempts[key] ?: 0) + 1
-        autoAttempts[key] = tries
-        if (tries > 3) {
-            autoCooldownUntil[key] = now + 5 * 60_000
-            autoAttempts[key] = 0
-            autoNotify("stuck:$key", "Setup needs your hand",
-                "The app tried \"$key\" 3 times and the screen " +
-                    "did not change. Please tap it yourself — " +
-                    "the app keeps watching and ticks the step " +
-                    "when it sees the result.")
-            return false
-        }
         suppressTouchUntil = now + 2500
         var target: AccessibilityNodeInfo? = node.info
         while (target != null && !target.isClickable)
@@ -770,12 +785,37 @@ class UiTreeService : AccessibilityService() {
             AccessibilityNodeInfo.ACTION_CLICK) == true ||
             (node.cx > 0 && node.cy > 0 &&
                 gesture(node.cx, node.cy, 60))
-        if (ok) BridgeLog.add(this, "Setup auto-action: $key")
-        return ok
+        if (ok) {
+            // Success resets (fix 2026-12-13): only failures
+            // count toward cooldown, never successful taps.
+            autoAttempts.remove(key)
+            autoCooldownUntil.remove(key)
+            autoNotifiedAt.remove("stuck:$key")
+            BridgeLog.add(this, "Setup auto-action: $key")
+            return true
+        }
+        val tries = (autoAttempts[key] ?: 0) + 1
+        autoAttempts[key] = tries
+        if (tries >= 3) {
+            // Short cooldown, then it tries again and tells
+            // the user again — never 5 silent minutes.
+            autoCooldownUntil[key] = now + 60_000
+            autoAttempts[key] = 0
+            autoNotify("stuck:$key", "Setup needs your hand",
+                "The app could not tap \"$key\" — please tap " +
+                    "it yourself. The app keeps watching, " +
+                    "retries in a minute, and ticks the step " +
+                    "when it sees the result.")
+        }
+        return false
     }
 
     private fun autoNotify(key: String, title: String, body: String) {
-        if (!autoNotified.add(key)) return
+        // Throttled, not once-ever (fix 2026-12-13): a
+        // second stall must tell the user again.
+        val now = System.currentTimeMillis()
+        if (now - (autoNotifiedAt[key] ?: 0L) < 60_000) return
+        autoNotifiedAt[key] = now
         StepNotify.show(this, title, body,
             SetupActivity::class.java, autoCancel = true)
     }
@@ -789,7 +829,7 @@ class UiTreeService : AccessibilityService() {
         // a copy in my account" — that very tap must not
         // freeze the check for 20s and strand them on script
         // home (owner screenshot 2026-12-13, "No projects").
-        if (System.currentTimeMillis() - lastUserTouchAt < 20_000 &&
+        if (System.currentTimeMillis() - lastUserTouchAt < touchPauseMs &&
             Store.get(this, Store.K_COPY_CHECK) == null)
             return
         val email = EmailPicker.current(this) ?: return
@@ -806,8 +846,19 @@ class UiTreeService : AccessibilityService() {
         val nodes = autoNodes()
         if (nodes.isEmpty()) return
         val screen = nodes.joinToString("\n") { it.text }
+        // Tolerant match (fix 2026-12-13): trim/collapse
+        // spaces, case-insensitive, and allow trailing
+        // words/punctuation after the label — but never a
+        // bare substring, so "Copy" cannot match
+        // "Copy of Muse Bridge".
+        fun norm(s: String) =
+            s.trim().replace(Regex("\\s+"), " ")
         fun exact(text: String) = nodes.firstOrNull {
-            it.text.equals(text, ignoreCase = true) }
+            val t = norm(it.text); val w = norm(text)
+            t.equals(w, true) ||
+                (t.startsWith(w, true) &&
+                    t.length > w.length &&
+                    !t[w.length].isLetterOrDigit()) }
         fun contains(text: String) = nodes.firstOrNull {
             it.text.contains(text, ignoreCase = true) }
 
@@ -1040,14 +1091,31 @@ class UiTreeService : AccessibilityService() {
             Store.get(this, Store.K_API_AWAIT) != null
         if (apiPending &&
             screen.contains("Google Apps Script API")) {
-            val off = nodes.any {
-                it.text.equals("Off", true) ||
-                    Regex("""(?i)Google Apps Script API\W+Off\b""")
-                        .containsMatchIn(it.text) }
-            val on = nodes.any {
-                it.text.equals("On", true) ||
-                    Regex("""(?i)Google Apps Script API\W+On\b""")
-                        .containsMatchIn(it.text) }
+            // Own row only: combined text wins, else the
+            // lone On/Off nearest the API label. Another
+            // row's Off never vetoes (fix 2026-12-13).
+            val combinedOff = nodes.any {
+                Regex("""(?i)Google Apps Script API\W+Off\b""")
+                    .containsMatchIn(it.text) }
+            val combinedOn = nodes.any {
+                Regex("""(?i)Google Apps Script API\W+On\b""")
+                    .containsMatchIn(it.text) }
+            val labelNode = contains("Google Apps Script API")
+            val loneOn = nodes.filter {
+                it.text.equals("On", true) }
+                .minByOrNull {
+                    kotlin.math.abs(it.cy - (labelNode?.cy ?: it.cy)) }
+            val loneOff = nodes.filter {
+                it.text.equals("Off", true) }
+                .minByOrNull {
+                    kotlin.math.abs(it.cy - (labelNode?.cy ?: it.cy)) }
+            val offNear = loneOff != null &&
+                (loneOn == null ||
+                    kotlin.math.abs(loneOff.cy - (labelNode?.cy ?: 0)) <
+                        kotlin.math.abs(loneOn.cy - (labelNode?.cy ?: 0)))
+            val off = combinedOff || (!combinedOn && offNear)
+            val on = combinedOn || (!combinedOff && loneOn != null &&
+                !offNear)
             if (off && !on) {
                 // Detail page switch first, else the list row
                 // (opens the detail page; next cycle flips it).
@@ -1064,7 +1132,8 @@ class UiTreeService : AccessibilityService() {
                     autoClick("api-toggle-on", target); return
                 }
             }
-            return // On, or page still loading: detectApiOn ticks
+            if (on) return // detectApiOn ticks + brings back
+            // Ambiguous/loading: do not block step 3 below.
         }
 
         // Step 3: copy. Existing project first (no duplicate):
@@ -1152,6 +1221,10 @@ class UiTreeService : AccessibilityService() {
                 val confirm = exact("Rename") ?: exact("OK")
                 val nameNode = exact(
                     "Copy of ${Config.SCRIPT_PROJECT_NAME}")
+                    ?: nodes.firstOrNull {
+                        it.text.contains(
+                            "Copy of ${Config.SCRIPT_PROJECT_NAME}",
+                            true) && it.text.length < 60 }
                 // Confirm only when a name field is/was up;
                 // otherwise the name itself opens the dialog.
                 val target = if (nameBoxUp) confirm
@@ -1169,7 +1242,10 @@ class UiTreeService : AccessibilityService() {
                         "name in the editor and rename it " +
                         "to exactly \"Muse Bridge\" — " +
                         "step 3 ticks only after that.")
-                return
+                // No return (fix 2026-12-13): a stuck rename
+                // must not freeze the rest of step 3 — the
+                // list check below can still open the real
+                // project if one exists.
             }
             // Rename dialog with the exact name already set:
             // confirm it (field shows Muse Bridge, not a
@@ -1215,14 +1291,17 @@ class UiTreeService : AccessibilityService() {
             if ((screen.contains("New project", true) ||
                     screen.contains("My Projects", true)) &&
                 !screen.contains("doPost")) {
-                val row = nodes.firstOrNull {
-                    it.text.startsWith(
-                        "Copy of ${Config.SCRIPT_PROJECT_NAME}") ||
-                        it.text.equals(
-                            Config.SCRIPT_PROJECT_NAME, true) ||
+                // Real project first, copy second — both in
+                // the list must not stall (fix 2026-12-13).
+                val row = exact(Config.SCRIPT_PROJECT_NAME)
+                    ?: nodes.firstOrNull {
                         it.text.startsWith(
-                            "${Config.SCRIPT_PROJECT_NAME} - " +
-                                "Apps Script project") }
+                            "${Config.SCRIPT_PROJECT_NAME} -",
+                            true) }
+                    ?: nodes.firstOrNull {
+                        it.text.startsWith(
+                            "Copy of ${Config.SCRIPT_PROJECT_NAME}",
+                            true) }
                 if (row != null) {
                     copyHomeCheck = false; copyHomeCycles = 0
                     Store.remove(this, Store.K_COPY_CHECK)
@@ -1258,7 +1337,15 @@ class UiTreeService : AccessibilityService() {
                     return
                 }
             }
-            return
+            // Only hold the cycle on step-3 screens; on any
+            // other screen fall through so later steps the
+            // user already reached still get automation.
+            if (onTemplate ||
+                screen.contains("My Projects", true) ||
+                screen.contains("New project", true) ||
+                screen.contains(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}") ||
+                exact("Make a copy") != null) return
         }
 
         // Step 4: deploy selections. Consent stops above.
@@ -1274,10 +1361,16 @@ class UiTreeService : AccessibilityService() {
             // back included), so the same editor session is
             // never pinched again. It resets only once the
             // deployment exists (below, outside this block).
+            // Editor = project name + Deploy button (or
+            // code/Overview markers). Code markers alone
+            // must not gate Deploy (fix 2026-12-13: zoom
+            // hides code nodes, name+Deploy still show).
             val inEditor = screen.contains(
                 Config.SCRIPT_PROJECT_NAME) &&
-                (screen.contains("doPost") ||
-                    screen.contains("BRIDGE_VERSION")) &&
+                (exact("Deploy") != null ||
+                    screen.contains("doPost") ||
+                    screen.contains("BRIDGE_VERSION") ||
+                    screen.contains("Project Details", true)) &&
                 exact("New deployment") == null &&
                 !screen.contains("Select type", true) &&
                 !screen.contains("Who has access", true)
@@ -1309,9 +1402,9 @@ class UiTreeService : AccessibilityService() {
             // Shape-validated; a saved URL is proof deploy
             // succeeded, so we never deploy again.
             val execFound = Regex(
-                """https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
-                .find(screen)?.value
-                ?.let { BridgeClient.cleanScriptUrl(it) }
+                """script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
+                .find(screen.replace(Regex("\\s+"), ""))?.value
+                ?.let { BridgeClient.cleanScriptUrl("https://$it") }
             if (execFound != null) {
                 st.scriptUrl = execFound
                 st.mark(SetupState.STEP_DEPLOYED)
@@ -1428,8 +1521,30 @@ class UiTreeService : AccessibilityService() {
                 (contains("Select type") ?: exact("settings"))
                     ?.let { autoClick("select-type", it); return }
             }
+            // Execute as: Me (fix 2026-12-13 — was never
+            // selected). Dropdown showing another choice:
+            // open it; "Me" option showing: pick it.
+            if (screen.contains("Execute as", true)) {
+                val meOpt = nodes.firstOrNull {
+                    it.text.trim().equals("Me", true) ||
+                        it.text.trim().startsWith("Me (", true) }
+                val otherOpt = nodes.firstOrNull {
+                    it.text.contains("User accessing", true) ||
+                        it.text.contains("Anyone with Google", true) }
+                if (meOpt != null && otherOpt != null) {
+                    autoClick("execute-as-me", meOpt); return
+                }
+                if (meOpt == null && otherOpt != null) {
+                    autoClick("execute-as-dropdown", otherOpt)
+                    return
+                }
+            }
             if (screen.contains("Who has access", true)) {
                 val anyone = exact("Anyone")
+                    ?: nodes.firstOrNull {
+                        it.text.startsWith("Anyone", true) &&
+                            !it.text.contains("Google account", true) &&
+                            it.text.length < 40 }
                 val onlyMe = nodes.firstOrNull {
                     it.text.contains("Only myself", true) ||
                         it.text.contains("Only me", true) }
@@ -1520,7 +1635,8 @@ class UiTreeService : AccessibilityService() {
                     target = target.parent
                 val ok = target?.performAction(
                     AccessibilityNodeInfo.ACTION_CLICK) == true ||
-                    gesture(deployBtn.cx, deployBtn.cy, 60)
+                    (deployBtn.cx > 0 && deployBtn.cy > 0 &&
+                        gesture(deployBtn.cx, deployBtn.cy, 60))
                 if (ok) BridgeLog.add(this,
                     "Setup auto-action: deploy-menu " +
                         "$deployMenuTries/3")
@@ -1545,80 +1661,110 @@ class UiTreeService : AccessibilityService() {
         }
 
         // Step 6: Firebase sub-steps (live bridge only).
+        // Fix 2026-12-13: sub-steps no longer return
+        // unconditionally — one missed sub-tick must not
+        // close everything after it. Each block acts only
+        // on its own screen and otherwise falls through.
         if (!live) return
         val fbUrl = st.fbUrl
+        // 6.1 console open: marker on the foreground screen
+        // is proof; tick it here too, not only in wizard.
+        if (!st.done(SetupState.STEP_FB_CONSOLE) &&
+            (screen.contains("console.firebase.google.com", true) ||
+                screen.contains("Firebase console", true) ||
+                screen.contains("Create a project", true) ||
+                screen.contains("Project overview", true))) {
+            st.mark(SetupState.STEP_FB_CONSOLE)
+            SetupState.save(this, st)
+        }
         // 6.2 existing project card; creation only once the
         // user is already on the create screens (duplicate
-        // safety: the app never starts creation from the list).
-        if (!st.done(SetupState.STEP_FB_PROJECT)) {
-            if (screen.contains("Firebase", true) &&
-                !screen.contains("Project overview", true)) {
-                val card = nodes.firstOrNull {
-                    it.text.contains(
+        // safety: never start creating from the list).
+        if (!st.done(SetupState.STEP_FB_PROJECT) &&
+            screen.contains("Firebase", true) &&
+            !screen.contains("Project overview", true) &&
+            !screen.contains("Realtime Database", true)) {
+            val createScreen =
+                screen.contains("Create a project", true) ||
+                    screen.contains("project name", true)
+            val card = nodes.filter {
+                it.text.contains(
+                    Config.FIREBASE_PROJECT_NAME, true) &&
+                    !it.text.contains("console", true) &&
+                    !it.text.contains("http", true) &&
+                    it.text.length < 80 }
+                .minByOrNull { it.text.length }
+            if (card != null && !createScreen) {
+                autoClick("fb-open-project", card); return
+            }
+            if (createScreen) {
+                val nameField = nodes.firstOrNull {
+                    it.info.isEditable && !it.info.isPassword }
+                if (nameField != null &&
+                    !nameField.text.equals(
                         Config.FIREBASE_PROJECT_NAME, true) &&
-                        !it.text.contains("console", true) }
-                val createScreen =
-                    screen.contains("Create a project", true) ||
-                        screen.contains("project name", true)
-                if (card != null && !createScreen) {
-                    autoClick("fb-open-project", card); return
+                    nameField.text.isNotBlank() &&
+                    !nameField.text.contains("project", true)) {
+                    return // user typed something else: their call
                 }
-                if (createScreen) {
-                    val nameField = nodes.firstOrNull {
-                        it.info.isEditable && !it.info.isPassword }
-                    if (nameField != null &&
-                        !nameField.text.equals(
-                            Config.FIREBASE_PROJECT_NAME, true) &&
-                        nameField.text.isNotBlank() &&
-                        !nameField.text.contains("project", true)) {
-                        // User typed something else: their call.
+                if (nameField != null && nameField.text.isBlank()) {
+                    suppressTouchUntil =
+                        System.currentTimeMillis() + 2500
+                    val args = Bundle().apply {
+                        putCharSequence(
+                            AccessibilityNodeInfo
+                                .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                            Config.FIREBASE_PROJECT_NAME)
+                    }
+                    if (nameField.info.performAction(
+                            AccessibilityNodeInfo.ACTION_SET_TEXT,
+                            args)) {
+                        BridgeLog.add(this,
+                            "Setup auto-action: fb name")
                         return
                     }
-                    if (nameField != null &&
-                        nameField.text.isBlank()) {
-                        suppressTouchUntil =
-                            System.currentTimeMillis() + 2500
-                        val args = Bundle().apply {
-                            putCharSequence(
-                                AccessibilityNodeInfo
-                                    .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                                Config.FIREBASE_PROJECT_NAME)
-                        }
-                        if (nameField.info.performAction(
-                                AccessibilityNodeInfo
-                                    .ACTION_SET_TEXT, args)) {
-                            BridgeLog.add(this,
-                                "Setup auto-action: fb name")
-                            return
-                        }
-                    }
-                    // Analytics toggle: turn OFF if it is on.
-                    val analytics = contains("Google Analytics")
-                    val toggle = nodes.filter {
-                        it.info.isCheckable && it.info.isChecked }
-                        .minByOrNull {
-                            kotlin.math.abs(
-                                it.cy - (analytics?.cy ?: it.cy)) }
-                    if (analytics != null && toggle != null &&
-                        kotlin.math.abs(toggle.cy - analytics.cy) <
-                            400) {
-                        autoClick("fb-analytics-off", toggle); return
-                    }
-                    exact("Create project")?.let {
-                        if (screen.contains(
-                                Config.FIREBASE_PROJECT_NAME))
-                            autoClick("fb-create-project", it)
-                        return }
-                    exact("Continue")?.let {
-                        if (screen.contains(
-                                Config.FIREBASE_PROJECT_NAME))
-                            autoClick("fb-create-continue", it)
-                        return }
                 }
+                val analytics = contains("Google Analytics")
+                val toggle = nodes.filter {
+                    it.info.isCheckable && it.info.isChecked &&
+                        !it.text.contains("terms", true) &&
+                        !it.text.contains("agree", true) }
+                    .minByOrNull {
+                        kotlin.math.abs(
+                            it.cy - (analytics?.cy ?: it.cy)) }
+                if (analytics != null && toggle != null &&
+                    kotlin.math.abs(toggle.cy - analytics.cy) < 250) {
+                    autoClick("fb-analytics-off", toggle); return
+                }
+                exact("Create project")?.let {
+                    if (screen.contains(
+                            Config.FIREBASE_PROJECT_NAME)) {
+                        autoClick("fb-create-project", it); return
+                    } }
+                exact("Continue")?.let {
+                    if (screen.contains(
+                            Config.FIREBASE_PROJECT_NAME)) {
+                        autoClick("fb-create-continue", it); return
+                    } }
             }
-            return
         }
-        // 6.3 database creation sequence.
+        if (screen.contains("Project overview", true) &&
+            !st.done(SetupState.STEP_FB_PROJECT)) {
+            st.mark(SetupState.STEP_FB_CONSOLE)
+            st.mark(SetupState.STEP_FB_PROJECT)
+            SetupState.save(this, st)
+        }
+        // 6.3 database creation sequence; Data+Rules tabs
+        // on the database page are proof it exists.
+        if (screen.contains("Realtime Database", true) &&
+            screen.contains("Data", true) &&
+            screen.contains("Rules", true) &&
+            !st.done(SetupState.STEP_FB_DATABASE)) {
+            st.mark(SetupState.STEP_FB_CONSOLE)
+            st.mark(SetupState.STEP_FB_PROJECT)
+            st.mark(SetupState.STEP_FB_DATABASE)
+            SetupState.save(this, st)
+        }
         if (!st.done(SetupState.STEP_FB_DATABASE) &&
             screen.contains("Realtime Database", true)) {
             exact("Create database")?.let {
@@ -1633,58 +1779,68 @@ class UiTreeService : AccessibilityService() {
                 exact("Enable")?.let {
                     autoClick("fb-database-enable", it); return }
             }
-            exact("Next")?.let {
-                autoClick("fb-database-next", it); return }
-            return
+            // Next only inside the creation dialog, never
+            // as a stray button on another screen.
+            if (screen.contains("Create database", true) ||
+                screen.contains("locked mode", true) ||
+                screen.contains("database location", true))
+                exact("Next")?.let {
+                    autoClick("fb-database-next", it); return }
         }
         // 6.4 link on screen: wizard captures it; Copy helps.
         if (!st.done(SetupState.STEP_FB_URL) && fbUrl == null &&
             Regex("""firebaseio\.com|firebasedatabase\.app""")
                 .containsMatchIn(screen)) {
             exact("Copy")?.let {
-                autoClick("fb-copy-url", it) }
-            return
+                autoClick("fb-copy-url", it); return }
         }
-        // 6.5 rules: fill the editor, then Publish. The
-        // passing live test is still the tick proof.
+        // 6.5 rules: fill the editor first — Publish may
+        // only appear after editing (fix 2026-12-13).
         if (!st.done(SetupState.STEP_FB_RULES) &&
             screen.contains("Rules", true)) {
             val publish = exact("Publish")
-            if (publish != null) {
-                val editor = nodes.firstOrNull {
-                    it.info.isEditable && !it.info.isPassword &&
-                        (it.text.contains("rules", true) ||
-                            it.text.contains(".read", true)) }
-                if (editor != null &&
-                    !screen.contains("\$hash.length")) {
-                    suppressTouchUntil =
-                        System.currentTimeMillis() + 2500
-                    val args = Bundle().apply {
-                        putCharSequence(
-                            AccessibilityNodeInfo
-                                .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                            BridgeClient.fbRules())
-                    }
-                    if (editor.info.performAction(
-                            AccessibilityNodeInfo.ACTION_SET_TEXT,
-                            args)) {
-                        BridgeLog.add(this,
-                            "Setup auto-action: fb rules fill")
-                        return
-                    }
-                    autoNotify("fb-rules-paste",
-                        "Paste the rules",
-                        "The app could not fill the rules box. " +
-                            "The rules are on your clipboard — " +
-                            "tap inside the box, select all, " +
-                            "paste, then Publish.")
+            val editor = nodes.firstOrNull {
+                it.info.isEditable && !it.info.isPassword &&
+                    (it.text.contains("rules", true) ||
+                        it.text.contains(".read", true) ||
+                        it.text.contains("auth", true)) }
+            if (editor != null &&
+                !screen.contains("\$hash.length")) {
+                suppressTouchUntil =
+                    System.currentTimeMillis() + 2500
+                val args = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo
+                            .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        BridgeClient.fbRules())
+                }
+                if (editor.info.performAction(
+                        AccessibilityNodeInfo.ACTION_SET_TEXT,
+                        args)) {
+                    BridgeLog.add(this,
+                        "Setup auto-action: fb rules fill")
                     return
                 }
-                if (screen.contains("\$hash.length")) {
-                    autoClick("fb-rules-publish", publish); return
-                }
+                autoNotify("fb-rules-paste",
+                    "Paste the rules",
+                    "The app could not fill the rules box. " +
+                        "The rules are on your clipboard — " +
+                        "tap inside the box, select all, " +
+                        "paste, then Publish.")
+                return
             }
-            return
+            if (editor == null && publish == null &&
+                !screen.contains("\$hash.length")) {
+                // Rules page but no editor yet: open Edit.
+                exact("Edit rules")?.let {
+                    autoClick("fb-rules-edit", it); return }
+                exact("Edit")?.let {
+                    autoClick("fb-rules-edit", it); return }
+            }
+            if (publish != null &&
+                screen.contains("\$hash.length")) {
+                autoClick("fb-rules-publish", publish); return
+            }
         }
     }
 }
