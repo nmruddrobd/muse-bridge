@@ -782,8 +782,11 @@ class SetupActivity : Activity() {
         // Bound scripts (Extensions -> Apps Script) fail on phones
         // with several Google accounts, so the bridge is a standalone
         // project. Main path: one tap opens the public template
-        // (?newcopy=true) under the picked account and Google makes
-        // the user's own copy, code included — nothing to paste.
+        // editor (/home/projects/<id>/edit — the only URL shape
+        // that opens for a non-owner account, live-proven
+        // 2026-12-13) under the picked account, and the app taps
+        // Overview -> Make a copy itself, code included — nothing
+        // to paste.
         // Copy-paste stays as a fallback below. On claim the script
         // creates its own Sheet once and reuses it on retries.
         val cScript = Ui.card(body)
@@ -822,8 +825,10 @@ class SetupActivity : Activity() {
                 "Tap “Make a copy in my account” below — it " +
                 "opens under $email. If Google asks you to " +
                 "sign in, sign in as $email.",
-                "Google asks “Make a copy” — tap it. If a name " +
-                "box appears, name it exactly " +
+                "The template editor opens — with UI control " +
+                "on, the app itself taps Overview, then " +
+                "“Make a copy”. If a name box appears, name " +
+                "it exactly " +
                 "“${Config.SCRIPT_PROJECT_NAME}”. Always this " +
                 "one name — setup finds your project by it later " +
                 "and reuses it; never make a second project.",
@@ -838,13 +843,17 @@ class SetupActivity : Activity() {
                 Ui.text(cScript, "${i + 1}.  $t", 14.5f, p.text)
             }
             Ui.primaryButton(cScript, "Make a copy in my account") {
-                // AccountChooser, not authuser: authuser on the
-                // copy link dies at /accounts?authuser=… with
-                // "unable to open the file" (live, 2026-12-13).
-                EmailPicker.openViaChooser(this,
-                    "https://script.google.com/d/" +
-                        Config.TEMPLATE_SCRIPT_ID +
-                        "/edit?newcopy=true")
+                // /home/projects/<id>/edit + authuser=<picked>:
+                // live-proven 2026-12-13. The old /d/<id>/edit
+                // shapes (newcopy, authuser, /u/<n>/, and the
+                // AccountChooser wrap) all died at "unable to
+                // open the file" or dropped the destination for
+                // a non-owner account. This shape opens the
+                // template editor under the picked account; the
+                // accessibility cycle then taps Overview ->
+                // Make a copy.
+                EmailPicker.open(this,
+                    Config.TEMPLATE_EDITOR_URL)
             }
             Ui.ghostButton(cScript, "Check — I made my copy ✓") {
                 verifyManual(SetupState.STEP_SCRIPT,

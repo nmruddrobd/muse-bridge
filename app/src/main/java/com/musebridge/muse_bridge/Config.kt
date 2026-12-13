@@ -30,8 +30,19 @@ object Config {
     /** Public template script ID — a public identifier, NOT a
      *  secret. The template lives in the musebridgeapp account
      *  and holds code only, no personal data. Setup step 3 opens
-     *  it with ?newcopy=true so Google makes the user's own copy
-     *  inside their own account; the copy is theirs alone. */
+     *  its editor under the picked account and the app taps
+     *  Overview -> Make a copy, so Google makes the user's own
+     *  copy inside their own account; the copy is theirs alone.
+     *  Live-proven 2026-12-13: /d/<id>/edit (with or without
+     *  ?newcopy=true, authuser, or /u/<n>/) dies with "Sorry,
+     *  unable to open the file" for a non-owner account, while
+     *  /home/projects/<id>/edit opens the template editor fine
+     *  under that same account. */
     const val TEMPLATE_SCRIPT_ID =
         "18zym-Y55iCcUC33uYJFtweEcKKDipNHdoiaESFn7FfU4n70v6CFMVhrU"
+
+    /** Template editor URL that opens for a non-owner account. */
+    const val TEMPLATE_EDITOR_URL =
+        "https://script.google.com/home/projects/" +
+            TEMPLATE_SCRIPT_ID + "/edit"
 }

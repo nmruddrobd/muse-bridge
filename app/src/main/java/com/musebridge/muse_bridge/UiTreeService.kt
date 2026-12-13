@@ -855,16 +855,17 @@ class UiTreeService : AccessibilityService() {
                         "rescue $rescueCount")
                 try {
                     if (copyPending) {
-                        // Step 3 wrong link: reopen the
-                        // template copy through AccountChooser
-                        // (authuser is what broke it).
-                        EmailPicker.openViaChooser(this,
-                            "https://script.google.com/d/" +
-                                Config.TEMPLATE_SCRIPT_ID +
-                                "/edit?newcopy=true")
+                        // Step 3 wrong link: reopen the template
+                        // editor in the only URL shape that opens
+                        // for a non-owner account (live-proven
+                        // 2026-12-13); authuser keeps it under
+                        // the picked Gmail.
+                        EmailPicker.open(this,
+                            Config.TEMPLATE_EDITOR_URL)
                     } else {
                         val target = st.scriptId?.let {
-                            "https://script.google.com/d/$it/edit"
+                            "https://script.google.com/home/" +
+                                "projects/$it/edit"
                         } ?: "https://script.google.com/home"
                         EmailPicker.open(this, target)
                     }
@@ -913,9 +914,21 @@ class UiTreeService : AccessibilityService() {
 
         // Step 3: copy. Existing project first (no duplicate):
         // on script home, open the existing Muse Bridge row.
+        // Template path: the button opens the template editor
+        // (/home/projects/<template>/edit under the picked
+        // account); here the app dismisses the signed-in popup
+        // and taps Overview, whose page carries Make a copy.
         if (!live && st.done(SetupState.STEP_SCRIPT_API) &&
             !st.done(SetupState.STEP_SCRIPT) &&
             st.scriptUrl == null) {
+            val onTemplate =
+                screen.contains(Config.TEMPLATE_SCRIPT_ID)
+            if (onTemplate &&
+                screen.contains("currently signed in as", true)) {
+                exact("OK")?.let {
+                    autoClick("signed-in-ok", it); return
+                }
+            }
             val makeCopy = exact("Make a copy")
             if (makeCopy != null &&
                 screen.contains(Config.SCRIPT_PROJECT_NAME)) {
@@ -941,6 +954,18 @@ class UiTreeService : AccessibilityService() {
                     }
                 }
                 autoClick("make-a-copy", makeCopy); return
+            }
+            if (onTemplate) {
+                // Template editor, no Make a copy yet: open the
+                // Overview page (left rail), which carries the
+                // Make a copy action at its top right.
+                val overview = exact("Overview")
+                    ?: contains("Project overview")
+                    ?: exact("Project Overview")
+                if (overview != null) {
+                    autoClick("template-overview", overview)
+                    return
+                }
             }
             if (screen.contains("New project", true) &&
                 !screen.contains("doPost")) {

@@ -101,30 +101,6 @@ object EmailPicker {
         return base + sep + "authuser=" + Uri.encode(email)
     }
 
-    /** Open [base] forcing the picked account through Google's
-     *  AccountChooser instead of ?authuser=. Live bug
-     *  (2026-12-13): the template copy link with
-     *  ?newcopy=true&authuser=<email> redirected to
-     *  script.google.com/accounts?authuser=… and died with
-     *  "Sorry, unable to open the file" when that email was
-     *  not the signed-in Chrome account. AccountChooser with
-     *  Email= selects the picked account when signed in, and
-     *  asks to sign in as that email when it is not — either
-     *  way the copy lands in the picked account, never the
-     *  wrong one. */
-    fun openViaChooser(ctx: android.content.Context,
-        base: String) {
-        val email = current(ctx)
-        if (email == null) { open(ctx, base); return }
-        val url = "https://accounts.google.com/AccountChooser" +
-            "?Email=" + Uri.encode(email) +
-            "&continue=" + Uri.encode(base)
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        if (ctx !is Activity)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(intent)
-    }
-
     fun open(ctx: android.content.Context, base: String) {
         val intent = Intent(Intent.ACTION_VIEW,
             Uri.parse(authUserUrl(ctx, base)))

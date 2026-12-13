@@ -28,17 +28,18 @@ If the user touches the screen themselves, automation pauses
    sees "On". Page not open: the wizard button opens it.
 3. **Copy** — first look for an existing "Muse Bridge" project:
    if it exists, open and verify that one (never a duplicate
-   copy). If none, open the template link through
-   accounts.google.com/AccountChooser?Email=<picked>&
-   continue=<copy link> — NOT ?authuser=, which redirects
-   to script.google.com/accounts?authuser=… and dies with
-   "unable to open the file" when the picked email is not
-   the signed-in Chrome account (live bug, 2026-12-13).
-   AccountChooser selects the picked account, or asks to
-   sign in as it. If the wrong-link screen still appears
-   in step 3, the rescue reopens the copy link the same
-   way (cooldown/cap as step 4). Then recognise the
-   Make-a-copy screen and tap "Make a copy" itself (fixing a
+   copy). If none, open the template editor as
+   script.google.com/home/projects/<template-id>/edit
+   ?authuser=<picked> — live-proven 2026-12-13: every
+   /d/<id>/edit shape (newcopy, authuser, /u/<n>/, and the
+   AccountChooser wrap) dies with "unable to open the file"
+   or drops the destination for a non-owner account, while
+   /home/projects/<id>/edit opens the template editor under
+   the picked account. If the wrong-link screen still appears
+   in step 3, the rescue reopens the same editor link
+   (cooldown/cap as step 4). In the template editor the app
+   dismisses the signed-in popup and taps Overview, then
+   taps "Make a copy" itself (fixing a
    "Copy of ..." name to exactly "Muse Bridge" first). Tick
    only when the editor shows project name "Muse Bridge" AND
    code markers (`doPost` / `BRIDGE_VERSION`). The Make-a-copy
