@@ -26,18 +26,14 @@ internal fun UiTreeService.runSetupSteps(
         it.text.contains(text, ignoreCase = true) }
     val onTemplate = screen.contains(Config.TEMPLATE_SCRIPT_ID)
     val dm = resources.displayMetrics
-    // Require real positive in-viewport bounds first; accept
-    // Chrome's 0x0 bounds fallback only after >=3 pinches so
-    // off-screen 0x0 nodes don't skip zooming out.
-    fun onScreen(n: UiTreeService.ANode,
-                 allowZeroFallback: Boolean = zoomGate.count >= 3): Boolean {
+    // Require real positive in-viewport bounds so off-screen
+    // 0x0 nodes never stop zooming out early.
+    fun onScreen(n: UiTreeService.ANode): Boolean {
         val r = android.graphics.Rect()
         n.info.getBoundsInScreen(r)
-        if (r.width() > 0 && r.height() > 0) {
-            return r.left >= -8 && r.right <= dm.widthPixels + 8 &&
-                r.top >= 0 && r.bottom <= dm.heightPixels
-        }
-        return allowZeroFallback
+        return r.width() > 0 && r.height() > 0 &&
+            r.left >= -8 && r.right <= dm.widthPixels + 8 &&
+            r.top >= 0 && r.bottom <= dm.heightPixels
     }
     val titleVisible = nodes.any {
         val t = it.text
@@ -157,7 +153,7 @@ internal fun UiTreeService.runSetupSteps(
             screen.contains("Copy of " +
                 Config.SCRIPT_PROJECT_NAME)) {
             if (!(titleVisible && deployVisible)) {
-                if (zoomGateMax("editor-missing-btns", 6)) return
+                if (zoomGateMax("editor-missing-btns", 10)) return
             } else if (zoomGate.key == "editor-missing-btns") {
                 zoomGate.reset("editor-ready")
             }
@@ -434,7 +430,7 @@ internal fun UiTreeService.runSetupSteps(
         // on the editor until STEP_DEPLOYED is done.
         if (inEditor) {
             if (!deployVisible || !titleVisible) {
-                if (zoomGateMax("deploy-missing-btn", 6)) return
+                if (zoomGateMax("deploy-missing-btn", 10)) return
             } else if (zoomGate.key == "deploy-missing-btn") {
                 zoomGate.reset("deploy-ready")
             }

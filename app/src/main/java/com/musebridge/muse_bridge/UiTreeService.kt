@@ -1342,7 +1342,7 @@ class UiTreeService : AccessibilityService() {
         // first; once settled, wait 1s before acting.
         if (looksZoomedIn(nodes)) {
             settledAfterZoomAt = 0L
-            if (zoomGateMax("auto-zoomin", 6)) return
+            if (zoomGateMax("auto-zoomin", 10)) return
         } else if (zoomGate.key == "auto-zoomin") {
             val now = System.currentTimeMillis()
             if (settledAfterZoomAt == 0L) {
