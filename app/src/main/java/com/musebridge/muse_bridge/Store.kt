@@ -40,9 +40,22 @@ object Store {
     const val K_SCRIPT_HASH = "script_hash"
     const val K_COPY_CHECK = "copy_list_check" // step 3: check file list before copying
 
+    // Speed (owner, 2026-12-13: settings tabs were slow):
+    // every get() used to reload the KeyStore and decrypt
+    // again, and one tab switch did that dozens of times
+    // on the UI thread. Cache the key and decrypted values
+    // in memory; put/remove keep the cache exact.
+    @Volatile private var cachedKey: SecretKey? = null
+    private val valueCache =
+        java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val nullCache =
+        java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     private fun key(): SecretKey {
+        cachedKey?.let { return it }
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
+            cachedKey = it.secretKey; return it.secretKey }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(
             KeyGenParameterSpec.Builder(
@@ -53,10 +66,11 @@ object Store {
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .build()
         )
-        return gen.generateKey()
+        val k = gen.generateKey(); cachedKey = k; return k
     }
 
     fun put(ctx: Context, name: String, value: String) {
+        valueCache[name] = value; nullCache.remove(name)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val ct = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
@@ -67,9 +81,12 @@ object Store {
     }
 
     fun get(ctx: Context, name: String): String? {
+        valueCache[name]?.let { return it }
+        if (name in nullCache) return null
         val stored = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(name, null) ?: return null
-        return try {
+            .getString(name, null)
+        if (stored == null) { nullCache.add(name); return null }
+        val v = try {
             val packed = Base64.decode(stored, Base64.NO_WRAP)
             val iv = packed.copyOfRange(0, 12)
             val ct = packed.copyOfRange(12, packed.size)
@@ -79,9 +96,13 @@ object Store {
         } catch (e: Exception) {
             null
         }
+        if (v != null) valueCache[name] = v
+        else nullCache.add(name)
+        return v
     }
 
     fun remove(ctx: Context, name: String) {
+        valueCache.remove(name); nullCache.add(name)
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(name).apply()
     }
 

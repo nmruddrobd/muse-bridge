@@ -350,8 +350,13 @@ class WizardActivity : Activity() {
     }
 
     private fun refreshStates() {
+        // Tab switch speed (owner, 2026-12-13): only the
+        // visible section's rows re-check. Hidden tabs keep
+        // their last state and refresh when shown — a tab
+        // tap no longer runs every check in the screen.
         val p = Ui.palette(this)
         for ((view, done) in stateViews) {
+            if (!view.isShown) continue
             val state = try { done() } catch (e: Exception) { "todo" }
             view.text = when (state) {
                 "done" -> "● Done — verified"
@@ -365,6 +370,7 @@ class WizardActivity : Activity() {
             })
         }
         for ((view, status) in statusViews) {
+            if (!view.isShown) continue
             view.text = try { status() } catch (e: Exception) { "" }
         }
     }

@@ -78,6 +78,7 @@ object HealthCheck {
             else -> "unknown" }
         Store.put(ctx, "health_$id",
             "$s|${System.currentTimeMillis()}|$reason")
+        cachedList = null; cachedAt = 0L
     }
 
     private fun probe(ctx: Context, id: String):
@@ -102,9 +103,28 @@ object HealthCheck {
         caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     } catch (e: Exception) { true } // cannot tell: do not false-alarm
 
-    /** The whole list, computed now. Cheap local checks live;
-     *  probe items read their last recorded probe. */
+    // Speed (owner, 2026-12-13): item() used to run the
+    // WHOLE evaluate() per call, and one settings tab
+    // switch called item() six times on the UI thread.
+    // Cache the list briefly; recordProbe clears it so a
+    // fresh probe is never hidden by the cache.
+    @Volatile private var cachedAt = 0L
+    @Volatile private var cachedList: List<Item>? = null
+
+    /** The whole list, computed now (2s cache). Cheap local
+     *  checks live; probe items read their last probe. */
     fun evaluate(ctx: Context): List<Item> {
+        val hit = cachedList
+        if (hit != null &&
+            System.currentTimeMillis() - cachedAt < 2000)
+            return hit
+        val fresh = evaluateFresh(ctx)
+        cachedList = fresh
+        cachedAt = System.currentTimeMillis()
+        return fresh
+    }
+
+    private fun evaluateFresh(ctx: Context): List<Item> {
         val now = System.currentTimeMillis()
         val out = mutableListOf<Item>()
         val setUp = Store.isSetUp(ctx)
