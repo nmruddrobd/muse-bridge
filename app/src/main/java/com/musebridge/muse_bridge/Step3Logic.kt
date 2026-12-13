@@ -37,6 +37,10 @@ object Step3Logic {
         if (isNoProjects(screen)) return false
         if (screen.contains(Config.TEMPLATE_SCRIPT_ID))
             return false
+        if (screen.contains("Rename Project", true) ||
+            (texts.any { it.equals("Cancel", true) } &&
+                texts.any { it.equals("Rename", true) }))
+            return false
         val nameNode = texts.any {
             it.equals(Config.SCRIPT_PROJECT_NAME, true) ||
                 it.startsWith(
