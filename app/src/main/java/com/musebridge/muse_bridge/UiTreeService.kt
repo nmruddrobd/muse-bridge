@@ -1314,7 +1314,23 @@ class UiTreeService : AccessibilityService() {
             // 2026-12-13): Google's Make-a-copy dialog/page
             // still needs its own button tapped.
             if (Step3Logic.isMakeCopyPage(screen)) {
-                (exact("Make a copy") ?: contains("Make a copy"))?.let {
+                val star = nodes.firstOrNull {
+                    it.text.contains("star", true) ||
+                        it.text.contains("favorite", true) }
+                val leftOfStar = if (star != null &&
+                    screen.contains("Project Details", true) &&
+                    screen.contains("Viewer", true)) {
+                    nodes.filter {
+                        it.cx in 1 until star.cx &&
+                            kotlin.math.abs(it.cy - star.cy) < 60 &&
+                            !it.text.contains("Muse Bridge", true) &&
+                            !it.text.contains("Project Details", true)
+                    }.maxByOrNull { it.cx }
+                } else null
+                (exact("Make a copy")
+                    ?: contains("Make a copy")
+                    ?: contains("Copy project")
+                    ?: leftOfStar)?.let {
                     autoClick("make-a-copy-dialog", it,
                         gestureFirst = true); return
                 }
