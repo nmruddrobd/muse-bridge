@@ -706,41 +706,17 @@ class SetupActivity : Activity() {
         }
     }
 
-    private fun copy(label: String, value: String) {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(label, value))
-        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
-    }
+    private fun copy(label: String, value: String) =
+        SetupUiHelpers.copy(this, label, value)
 
-    /** Real cropped screenshot, marked, with a one-line caption.
-     *  The picture teaches; the text only names the next screen. */
-    private fun guideImage(card: LinearLayout, res: Int, caption: String) {
-        val iv = ImageView(this).apply {
-            setImageResource(res)
-            adjustViewBounds = true
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(0, Ui.dp(this@SetupActivity, 8), 0,
-                    Ui.dp(this@SetupActivity, 4))
-            }
-        }
-        card.addView(iv)
-        Ui.text(card, caption, 13.5f, Ui.palette(this).text)
-    }
+    private fun guideImage(card: LinearLayout, res: Int, caption: String) =
+        SetupUiHelpers.guideImage(this, card, res, caption)
 
-    private fun stepHead(card: LinearLayout, done: Boolean, title: String) {
-        val p = Ui.palette(this)
-        Ui.text(card, (if (done) "●  " else "○  ") + title, 17f,
-            if (done) p.success else p.text, bold = true)
-    }
+    private fun stepHead(card: LinearLayout, done: Boolean, title: String) =
+        SetupUiHelpers.stepHead(this, card, done, title)
 
     private fun fmtDate(ms: Long): String =
-        if (ms == 0L) "date not recorded (saved before dates were kept)"
-        else java.text.SimpleDateFormat("dd MMM yyyy, h:mm a",
-            java.util.Locale.US).format(java.util.Date(ms))
+        SetupUiHelpers.fmtDate(ms)
 
     /** Real waiting state (owner's design): spinning progress +
      *  "working, please wait" + how long checking has run + the
