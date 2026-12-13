@@ -1196,6 +1196,10 @@ class UiTreeService : AccessibilityService() {
             screen.contains("Choose account", true)) {
             waitOrZoomOut("dialog-account",
                 screen.contains(email, true))
+            val emailNode = contains(email)
+            AutoOverlay.showPointer(this,
+                emailNode?.cx ?: 0, emailNode?.cy ?: 0,
+                "Next steps in your finger — pick Gmail")
             autoNotify("account", "Pick your Gmail",
                 "Choose $email — the account picked in setup. " +
                     "The app will not choose an account for you.")
@@ -1222,17 +1226,21 @@ class UiTreeService : AccessibilityService() {
             else -> null
         }
         if (consent != null) {
-            val btnVisible = contains("Allow") != null ||
-                contains("Continue") != null ||
-                contains("Accept") != null ||
-                contains("Agree") != null ||
-                contains("unsafe") != null ||
-                contains("Authorize access") != null
-            waitOrZoomOut("dialog-consent", btnVisible)
+            val targetBtn = contains("Authorize access")
+                ?: contains("unsafe")
+                ?: contains("Allow")
+                ?: contains("Continue")
+                ?: contains("Accept")
+                ?: contains("Agree")
+            waitOrZoomOut("dialog-consent", targetBtn != null)
+            AutoOverlay.showPointer(this,
+                targetBtn?.cx ?: 0, targetBtn?.cy ?: 0,
+                "Next 3 steps in your finger")
             autoNotify("consent:${consent.hashCode()}",
                 "Your tap is needed", consent)
             return
         }
+        AutoOverlay.hidePointer(this)
 
         // Remember the user's own script ID whenever the
         // editor address bar shows it (never the template's):
