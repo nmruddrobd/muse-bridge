@@ -1029,7 +1029,11 @@ class UiTreeService : AccessibilityService() {
         // Explicit copy check on the empty list: "No
         // projects" is the loaded, empty list — open the
         // Make-a-copy URL now, before any other gate.
-        if (Step3Logic.isNoProjects(screen) &&
+        val onProjectsList = Step3Logic.isNoProjects(screen) ||
+            screen.contains("My Projects", true) ||
+            screen.contains("All projects", true)
+        val hasMuseProject = screen.contains(Config.SCRIPT_PROJECT_NAME, true)
+        if (onProjectsList && !hasMuseProject &&
             st.done(SetupState.STEP_API) &&
             !live && st.scriptUrl == null &&
             !st.done(SetupState.STEP_SCRIPT)) {
