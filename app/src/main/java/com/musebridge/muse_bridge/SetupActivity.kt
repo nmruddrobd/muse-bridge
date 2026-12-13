@@ -70,6 +70,7 @@ class SetupActivity : Activity() {
     @Volatile private var fbFailCount = 0
     @Volatile private var fbRetryAt = 0L
     private var pickerAutoOpened = false
+    private var accessibilityBlocked = false
     private val autoCheck = object : Runnable {
         override fun run() {
             try { checkSteps() } catch (e: Exception) { /* keep watching */ }
@@ -81,8 +82,6 @@ class SetupActivity : Activity() {
         super.onCreate(savedInstanceState)
         // Control-path gate (owner's design): one of
         // Accessibility / ADB / Shizuku must be set up first —
-        // without it the app cannot watch or tap, so setup
-        // does not start.
         if (!PowerMode.controlReady(this)) {
             Toast.makeText(this,
                 "Choose and set up a control path first — " +
@@ -97,6 +96,14 @@ class SetupActivity : Activity() {
         val root = Ui.screen(this, "Setup", "Your bridge, in your account")
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(body)
+        // Accessibility is mandatory for setup automation
+        // (owner, 2026-12-13): ADB/Shizuku satisfy the
+        if (UiTreeService.instance == null) {
+            accessibilityBlocked = true
+            showAccessibilityGate()
+            Ui.animateIn(root)
+            return
+        }
         show()
         Ui.animateIn(root)
         handler.post(autoCheck)
@@ -150,8 +157,6 @@ class SetupActivity : Activity() {
         val clipFbUrl = BridgeClient.cleanFbUrl(clip)
         // Screen markers only count on someone else's screen
         // (the browser). Our own guide text names the same
-        // things ("Firebase console", "On", ...) — reading it
-        // back would tick steps from our own words.
         val svc = UiTreeService.instance
         val nodes = if (svc == null ||
             svc.foregroundPackage() == packageName) emptyList()
@@ -216,9 +221,6 @@ class SetupActivity : Activity() {
                 !screen.contains("Viewer", true))
         // No veto from "Copy of …" / "Make a copy" text
         // elsewhere on screen (fix 2026-12-13): real
-        // project + copy both listed still ticks. The
-        // template's own editor (its ID in the address
-        // bar, Viewer role) still never ticks.
         val codeSeen = nameNode && ownProject &&
             !noProjectsSeen &&
             !screen.contains(Config.TEMPLATE_SCRIPT_ID)
@@ -265,8 +267,6 @@ class SetupActivity : Activity() {
             screen.contains("Your rules have been updated", true)
         // Remember the project ID the moment it is visible — in
         // the console address bar or inside the database URL —
-        // so later buttons deep-link to this project's exact
-        // screens instead of the console home.
         val screenProjectId = Regex(
             """console\.firebase\.google\.com/(?:u/\d+/)?project/([a-z][a-z0-9-]*)""")
             .find(screen)?.groupValues?.get(1)
@@ -289,9 +289,6 @@ class SetupActivity : Activity() {
     private fun auditLegacyTicks(st: SetupState.State, live: Boolean) {
         // Runs every pass (fix 2026-12-13), not once: a
         // tick whose proof is gone comes off whenever that
-        // is seen. Only definitive missing proof un-ticks
-        // — a marker absent from the current screen does
-        // not. Real setups (live / saved links) are kept.
         var dirty = false
         fun un(vararg steps: String) {
             for (s in steps) if (st.done(s)) {
@@ -477,8 +474,6 @@ class SetupActivity : Activity() {
             }
             // On seen while the wizard sent the user there is
             // fresh news even if step 2 was ticked before:
-            // re-arm so OK + auto-return + next fire (the
-            // service does the same; whichever sees it first).
             if (Store.get(this, Store.K_API_AWAIT) != null) {
                 Store.remove(this, Store.K_API_AWAIT)
                 knownDone?.set(1, false)
@@ -521,9 +516,6 @@ class SetupActivity : Activity() {
         if (live && anyFbUrl != null) {
             // The copied link proves console+project+database too.
             // Capture it immediately (record first), tick through
-            // 6.4, and testing starts by itself below. A wrong
-            // link never reaches here: cleanFbUrl only accepts the
-            // exact firebaseio.com / firebasedatabase.app shape.
             if (st.fbUrl != anyFbUrl) { st.fbUrl = anyFbUrl; changed = true }
             mark(SetupState.STEP_FB_CONSOLE)
             mark(SetupState.STEP_FB_PROJECT)
@@ -603,8 +595,6 @@ class SetupActivity : Activity() {
                 show()
                 // The user is in the browser doing the step —
                 // a notification alone left them sitting there
-                // wondering why nothing happened (owner,
-                // 2026-12-13). Bring the wizard back ourselves.
                 if (!resumed) {
                     UiTreeService.instance?.showReturnBanner(
                         "OK ✓ Step done")
@@ -624,8 +614,6 @@ class SetupActivity : Activity() {
         if (netBusy || now - lastNetAt < 9000) return
         // Claim from the clipboard URL, or from the URL the
         // accessibility service read off the success dialog /
-        // Manage deployments and saved itself (clipboard can
-        // only be read while this app is foreground).
         val capturedUrl = clipScriptUrl ?: st.scriptUrl
         val connectRetryDue = capturedUrl != lastFailedUrl ||
             (connectFailCount < 3 && now >= connectRetryAt)
@@ -660,7 +648,44 @@ class SetupActivity : Activity() {
         super.onResume()
         resumed = true
         StepNotify.clear(this) // tapped/arrived: OK has done its job
+        if (!::body.isInitialized) return
+        if (accessibilityBlocked) {
+            if (UiTreeService.instance != null) recreate()
+            else showAccessibilityGate()
+            return
+        }
         show()
+    }
+
+    /** Blocking gate: setup automation needs Accessibility. */
+    private fun showAccessibilityGate() {
+        body.removeAllViews()
+        val p = Ui.palette(this)
+        val card = Ui.card(body)
+        stepHead(card, false, "Turn on UI control (Accessibility)")
+        Ui.text(card, "Setup automation needs Accessibility — " +
+            "it is mandatory. The app reads the browser pages " +
+            "and does the safe taps itself; without " +
+            "Accessibility it cannot see or tap anything, so " +
+            "setup will not move and steps will not tick. " +
+            "ADB or Shizuku alone cannot do this part.", 14.5f)
+        Ui.primaryButton(card, "Turn on Accessibility") {
+            try {
+                startActivity(Intent(
+                    android.provider.Settings
+                        .ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (e: Exception) { }
+        }
+        Ui.ghostButton(card, "I turned it on — check again") {
+            if (UiTreeService.instance != null) recreate()
+            else Toast.makeText(this,
+                "Accessibility is still off — turn on " +
+                    "Muse Bridge in the list.",
+                Toast.LENGTH_LONG).show()
+        }
+        Ui.text(card, "Find Muse Bridge in the Accessibility " +
+            "list, turn it on, then come back here — setup " +
+            "starts by itself.", 13.5f, p.textDim)
     }
 
     override fun onPause() {
@@ -773,8 +798,6 @@ class SetupActivity : Activity() {
 
         // ONE-NAME REUSE: the saved per-email record is checked
         // here and reused silently (see Config). Internal
-        // bookkeeping only — no record card is shown to the user;
-        // they see simple steps, not accounting details.
 
         // ---- Step 1: pick email ----
         val c1 = Ui.card(body)
@@ -938,8 +961,6 @@ class SetupActivity : Activity() {
             }
             // Fallback only: the old copy-paste path, with its
             // guide pictures (they show the paste screens, so
-            // they live here, not on the main copy path — there
-            // is no screenshot of the copy screen yet).
             Ui.text(cScript, "Only if the copy button fails: " +
                 "copy the code and paste it yourself instead. " +
                 "Tap “Copy bridge code”, then “Open Apps " +
@@ -1138,8 +1159,6 @@ class SetupActivity : Activity() {
         }
         // Back/Next in the app's own button language (Ui.ghostButton /
         // Ui.primaryButton): same corner, type, colours. Next is the
-        // primary gradient; Back is the outlined ghost; a locked Next
-        // falls back to the surface tone so disabled reads clearly.
         val back = android.widget.Button(this).apply {
             text = "← Back"
             isAllCaps = false
@@ -1576,8 +1595,6 @@ class SetupActivity : Activity() {
 
         // No blind ticks here either (owner-found bug
         // 2026-12-13): every sub-step button verifies its own
-        // evidence first; with no proof it opens the exact
-        // page and the auto-check ticks when it sees the job.
         fun markAndShow(key: String, missing: String,
                         openPage: () -> Unit) =
             verifyManual(key, missing, openPage)

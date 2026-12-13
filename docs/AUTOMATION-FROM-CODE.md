@@ -19,11 +19,15 @@ captures URLs, network probes).
 
 ## Global gates
 
-- **Accessibility off = automation off, said plainly.** The
-  wizard opens with ADB/Shizuku too, but setup now shows a
-  red warning card with a "Turn on UI control" button when
-  the accessibility service is off (`S` show() intro) —
-  never silent failure.
+- **Accessibility is mandatory for setup automation**
+  (owner, 2026-12-13). ADB/Shizuku satisfy the control-path
+  gate popup (unchanged), but setup itself does not
+  proceed without the accessibility service: it shows a
+  blocking gate — why it is needed, a "Turn on
+  Accessibility" button into Settings, and a re-check —
+  and starts by itself when the user returns with it on
+  (`S` onCreate/onResume/showAccessibilityGate). Never
+  silent failure.
 - **Own app in front / no email / empty screen:** cycle
   returns. Nothing to judge.
 - **User touch pause:** 4 seconds for a stray touch; only
