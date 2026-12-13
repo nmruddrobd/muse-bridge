@@ -557,25 +557,67 @@ class BridgeService : Service() {
     private fun pollFirebase() {
         val base = firebase ?: return
         val text = httpJson("GET", "$base/c.json", null) ?: return
-        if (text == "null") return
-        val obj = try { JSONObject(text) } catch (e: Exception) { return }
-        val seqs = obj.keys().asSequence()
-            .mapNotNull { it.toIntOrNull() }
-            .filter { it > lastCallerSeq }.sorted().toList()
-        for (seq in seqs) {
+        if (text == "null" || text.isBlank()) return
+        val trimmed = text.trim()
+        val entries = mutableMapOf<Int, String>()
+        var closed = false
+        try {
+            if (trimmed.startsWith("[")) {
+                // Firebase RTDB converts sequential int keys (1,2,3...)
+                // into a JSON array: [null, "enc1:...", "enc1:..."].
+                val arr = org.json.JSONArray(trimmed)
+                for (i in 0 until arr.length()) {
+                    if (!arr.isNull(i)) {
+                        val v = arr.optString(i, "")
+                        if (v.isNotEmpty() && i > lastCallerSeq) {
+                            entries[i] = v
+                        }
+                    }
+                }
+            } else {
+                val obj = JSONObject(trimmed)
+                closed = obj.optString("closed") == "1"
+                val it = obj.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val seq = k.toIntOrNull() ?: continue
+                    if (seq > lastCallerSeq && !obj.isNull(k)) {
+                        val v = obj.optString(k, "")
+                        if (v.isNotEmpty()) entries[seq] = v
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            BridgeLog.add(this, "firebase c.json parse error: ${e.message?.take(60)}")
+            return
+        }
+        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+        for (seq in entries.keys.sorted()) {
             if (seq != lastCallerSeq + 1) break
             lastActivityMs = System.currentTimeMillis()
-            val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+            val raw = entries[seq] ?: break
             val bytes = try {
-                BridgeCrypto.decrypt(token, obj.optString(seq.toString()))
-            } catch (e: Exception) { ByteArray(0) }
+                BridgeCrypto.decrypt(token, raw)
+            } catch (e: Exception) {
+                BridgeLog.add(this,
+                    "firebase c$seq decrypt failed: ${e.message?.take(60)}")
+                setState("Firebase decrypt failed — session closed")
+                closeSession()
+                return
+            }
             if (seq <= 3) BridgeLog.add(this,
                 "firebase c$seq ${bytes.size}B: " +
                     String(bytes.take(24).toByteArray()).replace("\n", " "))
-            socket?.getOutputStream()?.apply { write(bytes); flush() }
+            try {
+                socket?.getOutputStream()?.apply { write(bytes); flush() }
+            } catch (e: Exception) {
+                BridgeLog.add(this, "firebase c$seq ssh write failed")
+                socketAlive = false
+                return
+            }
             lastCallerSeq = seq
         }
-        if (obj.optString("closed") == "1") {
+        if (closed) {
             setState("Session ended")
             closeSession()
         }
@@ -589,19 +631,35 @@ class BridgeService : Service() {
             bytes = outBuffer.toByteArray()
             outBuffer.reset()
         }
+        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
         var off = 0
         while (off < bytes.size) {
             val end = minOf(off + 60000, bytes.size)
             phoneSeq++
-            val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
             val b64 = BridgeCrypto.encrypt(token,
                 bytes.copyOfRange(off, end))
             if (phoneSeq <= 3) BridgeLog.add(this,
                 "firebase p$phoneSeq ${end - off}B: " +
                     String(bytes.copyOfRange(off, minOf(off + 24, end)))
                         .replace("\n", " "))
-            httpJson("PUT", "$base/p/$phoneSeq.json",
-                JSONObject.quote(b64))
+            val payload = JSONObject.quote(b64)
+            var sent = false
+            for (attempt in 1..3) {
+                if (httpJson("PUT", "$base/p/$phoneSeq.json", payload) != null) {
+                    sent = true
+                    break
+                }
+                if (attempt < 3) {
+                    try { Thread.sleep(150L * attempt) } catch (_: InterruptedException) { break }
+                }
+            }
+            if (!sent) {
+                BridgeLog.add(this,
+                    "firebase p$phoneSeq PUT failed after 3 attempts")
+                setState("Firebase send failed — session closed")
+                closeSession()
+                return
+            }
             off = end
         }
     }
