@@ -132,6 +132,13 @@ class UiTreeService : AccessibilityService() {
      *  actually needs it: Gmail picked, step not yet done. */
     private fun detectApiOn(pkg: String?) {
         if (pkg == packageName) return
+        val allowedPkgs = setOf(
+            "com.android.chrome", "com.chrome.beta", "com.chrome.dev",
+            "com.google.android.gms", "com.android.settings",
+            "com.miui.securitycenter", "org.mozilla.firefox",
+            "com.microsoft.emmx", "com.brave.browser", "com.sec.android.app.sbrowser"
+        )
+        if (pkg !in allowedPkgs) return
         val now = System.currentTimeMillis()
         if (now - lastApiScan < 800) return
         lastApiScan = now
@@ -823,6 +830,13 @@ class UiTreeService : AccessibilityService() {
     private fun autoSetup() {
         val pkg = foregroundPackage() ?: return
         if (pkg == packageName) return
+        val allowedPkgs = setOf(
+            "com.android.chrome", "com.chrome.beta", "com.chrome.dev",
+            "com.google.android.gms", "com.android.settings",
+            "com.miui.securitycenter", "org.mozilla.firefox",
+            "com.microsoft.emmx", "com.brave.browser", "com.sec.android.app.sbrowser"
+        )
+        if (pkg !in allowedPkgs) return
         // User is touching the screen: automation pauses,
         // their work is never fought. Exception: the step-3
         // copy check the user just started by tapping "Make
