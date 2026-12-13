@@ -1636,12 +1636,9 @@ class SetupActivity : Activity() {
                         openConsole(BridgeClient.fbProjectLink(fbPid))
                     }
                 } else {
-                    Ui.primaryButton(card, "Open your project list") {
+                    Ui.primaryButton(card,
+                        "Open project list (auto-create if missing)") {
                         openConsole()
-                    }
-                    Ui.ghostButton(card,
-                        "No project card? Create a new project") {
-                        openConsole(BridgeClient.FB_CREATE_PROJECT)
                     }
                 }
                 waitingRow(card, "watching for your project")

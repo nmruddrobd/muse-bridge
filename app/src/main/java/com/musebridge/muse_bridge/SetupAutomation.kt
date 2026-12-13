@@ -876,28 +876,61 @@ internal fun UiTreeService.runSetupSteps(
                 it.text.length < 80 }
             .minByOrNull { it.text.length }
         if (card != null && !createScreen) {
+            fbListEmptySince = 0L
             autoClick("fb-open-project", card,
                 gestureFirst = true, durationMs = 250L); return
         }
-        if (!createScreen &&
+        val onWelcomeHome = !createScreen &&
             screen.contains("Welcome to Firebase", true) &&
-            screen.contains("Get started", true)) {
-            val gsLabel = contains("Get started")
-            val gsBtn = if (gsLabel != null) {
-                nodes.filter {
-                    (it.className.contains("Button", true) ||
-                        it.info.className?.toString()
-                            ?.contains("Button", true) == true) &&
-                        it.info.isClickable &&
-                        it.text.isBlank() &&
-                        it.cy > gsLabel.cy &&
-                        it.cy - gsLabel.cy < 700
-                }.minByOrNull { it.cy - gsLabel.cy }
-            } else null
-            if (gsBtn != null) {
-                autoClick("fb-get-started", gsBtn,
+            screen.contains("Get started", true)
+        val onProjectList = !createScreen &&
+            (screen.contains("Your Firebase projects", true) ||
+                screen.contains("All Firebase projects", true) ||
+                screen.contains("Recent projects", true))
+        if (onWelcomeHome || onProjectList) {
+            val now = System.currentTimeMillis()
+            if (fbListEmptySince == 0L) {
+                fbListEmptySince = now
+                return
+            }
+            if (now - fbListEmptySince < 2_000L) return
+            if (onWelcomeHome) {
+                val gsLabel = contains("Get started")
+                val gsBtn = if (gsLabel != null) {
+                    nodes.filter {
+                        (it.className.contains("Button", true) ||
+                            it.info.className?.toString()
+                                ?.contains("Button", true) == true) &&
+                            it.info.isClickable &&
+                            it.text.isBlank() &&
+                            it.cy > gsLabel.cy &&
+                            it.cy - gsLabel.cy < 700
+                    }.minByOrNull { it.cy - gsLabel.cy }
+                } else null
+                if (gsBtn != null) {
+                    fbListEmptySince = 0L
+                    autoClick("fb-get-started", gsBtn,
+                        gestureFirst = true, durationMs = 250L); return
+                }
+            }
+            val addBtn = exact("Add project")
+                ?: exact("Create a Firebase project")
+                ?: exact("Create a project")
+            if (addBtn != null) {
+                fbListEmptySince = 0L
+                autoClick("fb-add-project", addBtn,
                     gestureFirst = true, durationMs = 250L); return
             }
+            fbListEmptySince = 0L
+            try {
+                openUrlFromService(BridgeClient.FB_CREATE_PROJECT)
+                BridgeLog.add(this,
+                    "Setup auto-action: open fb create page")
+            } catch (_: Exception) { }
+            return
+        }
+        if (createScreen) {
+            fbListEmptySince = 0L
         }
         if (readyScreen) {
             exact("Continue")?.takeIf { it.info.isEnabled }?.let {

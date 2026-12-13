@@ -247,7 +247,7 @@ class UiTreeService : AccessibilityService() {
     /** Open a URL under the picked Gmail from the background
      *  service. Xiaomi/Android 16 silently drops service
      *  startActivity(), so prefer Shizuku am start first. */
-    private fun openUrlFromService(base: String) {
+    internal fun openUrlFromService(base: String) {
         val full = EmailPicker.authUserUrl(this, base)
         if (PowerMode.shizukuGranted()) {
             val safe = full.replace("'", "'\\''")
@@ -827,6 +827,7 @@ class UiTreeService : AccessibilityService() {
     internal var renameFailures = 0
     internal var renameConfirmedAt = 0L
     internal var copyNameSeenAt = 0L
+    internal var fbListEmptySince = 0L
     internal var makeCopyTappedAt = 0L
     private var lastZoomAt = 0L
     private var dialogWaitKey: String? = null
