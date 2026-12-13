@@ -492,8 +492,9 @@ class UiTreeService : AccessibilityService() {
         val rect = Rect()
         fun walk(n: AccessibilityNodeInfo?) {
             if (n == null || out.size >= 900) return
-            val text = (n.text?.toString()
-                ?: n.contentDescription?.toString() ?: "")
+            val rawText = n.text?.toString()?.trim()
+            val text = (if (!rawText.isNullOrEmpty()) rawText
+                else n.contentDescription?.toString() ?: "")
                 .replace("\n", " ").trim()
             // Checkable nodes (the API toggle switch) often carry
             // no text at all — include them anyway, or the wizard
@@ -850,8 +851,9 @@ class UiTreeService : AccessibilityService() {
         val rect = Rect()
         fun walk(n: AccessibilityNodeInfo?) {
             if (n == null || out.size >= 900) return
-            val text = (n.text?.toString()
-                ?: n.contentDescription?.toString() ?: "")
+            val rawText = n.text?.toString()?.trim()
+            val text = (if (!rawText.isNullOrEmpty()) rawText
+                else n.contentDescription?.toString() ?: "")
                 .replace("\n", " ").trim()
             n.getBoundsInScreen(rect)
             // Web-editor nodes (Apps Script Overview, Make a
@@ -1312,7 +1314,7 @@ class UiTreeService : AccessibilityService() {
             // 2026-12-13): Google's Make-a-copy dialog/page
             // still needs its own button tapped.
             if (Step3Logic.isMakeCopyPage(screen)) {
-                exact("Make a copy")?.let {
+                (exact("Make a copy") ?: contains("Make a copy"))?.let {
                     autoClick("make-a-copy-dialog", it,
                         gestureFirst = true); return
                 }

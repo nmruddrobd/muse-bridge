@@ -22,6 +22,8 @@ object Step3Logic {
     fun isMakeCopyPage(screen: String): Boolean =
         screen.contains(Config.TEMPLATE_SCRIPT_ID) ||
             screen.contains("Copy document", true) ||
+            (screen.contains("Project Details", true) &&
+                screen.contains("Viewer", true)) ||
             (screen.contains(Config.SCRIPT_PROJECT_NAME) &&
                 screen.contains("Make a copy", true) &&
                 !screen.contains("My Projects", true))
