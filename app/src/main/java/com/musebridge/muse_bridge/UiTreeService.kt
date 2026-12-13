@@ -229,12 +229,7 @@ class UiTreeService : AccessibilityService() {
                     "step 3 is ready.",
                 SetupActivity::class.java, autoCancel = true,
                 fullScreen = true, gotoStep = 2)
-            startActivity(
-                android.content.Intent(this, SetupActivity::class.java)
-                    .putExtra("goto_step", 2)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
-                        android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            bringSetupToFront(2)
         } catch (e: Exception) { /* best-effort; wizard check remains */ }
     }
 
@@ -248,6 +243,37 @@ class UiTreeService : AccessibilityService() {
     /** The ONLY way the Make-a-copy URL opens: after a fresh
      *  list check found neither project, once per 30s, reason
      *  logged. A broken link never re-opens it. */
+    /** Open a URL under the picked Gmail from the background
+     *  service. Xiaomi/Android 16 silently drops service
+     *  startActivity(), so prefer Shizuku am start first. */
+    private fun openUrlFromService(base: String) {
+        val full = EmailPicker.authUserUrl(this, base)
+        if (PowerMode.shizukuGranted()) {
+            val safe = full.replace("'", "'\\''")
+            val out = PowerMode.shizukuShell(this,
+                "am start -a android.intent.action.VIEW -d '$safe'")
+            if (!out.contains("Error", true)) return
+        }
+        EmailPicker.open(this, base)
+    }
+
+    /** Bring SetupActivity to front from the service (Shizuku
+     *  bypasses background-launch restrictions). */
+    private fun bringSetupToFront(gotoStep: Int) {
+        if (PowerMode.shizukuGranted()) {
+            PowerMode.shizukuShell(this,
+                "am start -n $packageName/.SetupActivity " +
+                    "--ei goto_step $gotoStep -f 0x34000000")
+            return
+        }
+        startActivity(
+            android.content.Intent(this, SetupActivity::class.java)
+                .putExtra("goto_step", gotoStep)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
+    }
+
     private fun openCopyLink(reason: String): Boolean {
         val now = System.currentTimeMillis()
         if (!Step3Logic.copyLinkAllowed(lastCopyLinkAt, now)) {
@@ -257,12 +283,11 @@ class UiTreeService : AccessibilityService() {
         }
         lastCopyLinkAt = now
         copyHomeCheck = false; resetCopyListWait()
-        Store.remove(this, Store.K_COPY_CHECK)
         suppressTouchUntil = now + 2500
         BridgeLog.add(this, "Setup auto-action: opening " +
             "Make-a-copy link ($reason)")
         return try {
-            EmailPicker.open(this, Config.TEMPLATE_COPY_URL)
+            openUrlFromService(Config.TEMPLATE_COPY_URL)
             true
         } catch (e: Exception) {
             BridgeLog.add(this, "Setup auto-action failed: " +
@@ -305,17 +330,7 @@ class UiTreeService : AccessibilityService() {
                     "Back to setup, step 4 (Deploy) is next.",
                 SetupActivity::class.java, autoCancel = true,
                 fullScreen = true, gotoStep = 3)
-            startActivity(
-                android.content.Intent(this,
-                    SetupActivity::class.java)
-                    .putExtra("goto_step", 3)
-                    .addFlags(
-                        android.content.Intent
-                            .FLAG_ACTIVITY_NEW_TASK or
-                        android.content.Intent
-                            .FLAG_ACTIVITY_SINGLE_TOP or
-                        android.content.Intent
-                            .FLAG_ACTIVITY_CLEAR_TOP))
+            bringSetupToFront(3)
         } catch (e: Exception) { /* wizard check remains */ }
     }
 
@@ -903,7 +918,17 @@ class UiTreeService : AccessibilityService() {
         suppressTouchUntil = now + 2500
         // Bounds rescue: a zero-bounds web node gestures at
         // its nearest real-bounds ancestor (the row), never
-        val gx = node.cx; val gy = node.cy
+        var gx = node.cx; var gy = node.cy
+        if (gx <= 0 || gy <= 0) {
+            val r = Rect(); var anc = node.info.parent
+            while (anc != null && (gx <= 0 || gy <= 0)) {
+                anc.getBoundsInScreen(r)
+                if (r.width() > 0 && r.height() > 0) {
+                    gx = r.centerX(); gy = r.centerY()
+                }
+                anc = anc.parent
+            }
+        }
         val canGesture = gx > 0 && gy > 0
         var method: String? = null
         if ((gestureFirst || repeat) && canGesture) {
@@ -988,7 +1013,6 @@ class UiTreeService : AccessibilityService() {
         // zoom-out count so a future fresh setup starts at 0.
         if (live || st.done(SetupState.STEP_DEPLOYED) ||
             st.scriptUrl != null) deployZoomOuts = 0
-        if (live || st.done(SetupState.STEP_SCRIPT))
         if (live && SetupState.firebaseReady(this)) return
         val nodes = autoNodes()
         if (nodes.isEmpty()) return
@@ -1029,12 +1053,9 @@ class UiTreeService : AccessibilityService() {
         // Explicit copy check on the empty list: "No
         // projects" is the loaded, empty list — open the
         // Make-a-copy URL now, before any other gate.
-        val onProjectsList = Step3Logic.isNoProjects(screen) ||
-            screen.contains("My Projects", true) ||
-            screen.contains("All projects", true)
-        val hasMuseProject = screen.contains(Config.SCRIPT_PROJECT_NAME, true)
-        if (onProjectsList && !hasMuseProject &&
-            st.done(SetupState.STEP_API) &&
+        if (Step3Logic.isNoProjects(screen) &&
+            (st.done(SetupState.STEP_SCRIPT_API) ||
+                Store.get(this, Store.K_COPY_CHECK) != null) &&
             !live && st.scriptUrl == null &&
             !st.done(SetupState.STEP_SCRIPT)) {
             openCopyLink("empty-list")
@@ -1177,22 +1198,14 @@ class UiTreeService : AccessibilityService() {
                         "rescue $rescueCount")
                 try {
                     if (copyPending && st.scriptId == null) {
-                        // Step 3 wrong link: the copy may
-                        // already exist (owner, 2026-12-13 —
                         copyHomeCheck = true; resetCopyListWait()
-                        EmailPicker.open(this,
-                            "https://script.google.com/home")
+                        openUrlFromService("https://script.google.com/home")
                     } else {
-                        // A copy ID is known (Make a copy made
-                        // it, then Google's /d/ redirect died):
-                        // open THAT copy's editor — never the
-                        // template again, or every rescue would
-                        // create another duplicate copy.
                         val target = st.scriptId?.let {
                             "https://script.google.com/home/" +
                                 "projects/$it/edit"
                         } ?: "https://script.google.com/home"
-                        EmailPicker.open(this, target)
+                        openUrlFromService(target)
                     }
                 } catch (e: Exception) {
                     /* notification still tells them */
@@ -1415,7 +1428,8 @@ class UiTreeService : AccessibilityService() {
                     autoClick("open-existing-project", row,
                         gestureFirst = true); return
                 }
-                if (copyHomeCheck || copyCheckArmed) {
+                if (copyHomeCheck || copyCheckArmed ||
+                    st.done(SetupState.STEP_SCRIPT_API)) {
                     // Time-based wait (not cycles): list
                     // first seen at T, URL only if no row by
                     // T+4s and fingerprint stable >=1s.
