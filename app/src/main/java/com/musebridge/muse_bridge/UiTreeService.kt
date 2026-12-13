@@ -121,7 +121,17 @@ class UiTreeService : AccessibilityService() {
         }
         detectAutostart(event?.packageName?.toString())
         detectApiOn(event?.packageName?.toString())
+        val et = event?.eventType
+        if (et == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            et == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            val now = System.currentTimeMillis()
+            if (now - lastAutoEventAt > 600L) {
+                lastAutoEventAt = now
+                apiHandler.post { try { autoSetup() } catch (_: Exception) {} }
+            }
+        }
     }
+    @Volatile private var lastAutoEventAt = 0L
 
     @Volatile private var lastApiScan = 0L
 
