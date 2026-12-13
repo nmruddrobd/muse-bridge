@@ -832,16 +832,42 @@ internal fun UiTreeService.runSetupSteps(
         st.mark(SetupState.STEP_FB_CONSOLE)
         SetupState.save(this, st)
     }
-    // 6.2 existing project card; creation only once the
-    // user is already on the create screens (duplicate
-    // safety: never start creating from the list).
+    // 6.2 existing project card, OR start creating via the
+    // blank "Get started" button (Chrome exposes NAF=true with
+    // empty text/desc, live-verified 2026-12-14).
+    val overviewMatch = Regex(
+        """console\.firebase\.google\.com/(?:u/\d+/)?project/([a-z0-9-]+)/overview""",
+        RegexOption.IGNORE_CASE
+    ).find(screen)
+    if (overviewMatch != null &&
+        !st.done(SetupState.STEP_FB_PROJECT)) {
+        val pid = overviewMatch.groupValues[1]
+        if (pid != "_") st.fbProject = pid
+        st.mark(SetupState.STEP_FB_CONSOLE)
+        st.mark(SetupState.STEP_FB_PROJECT)
+        SetupState.save(this, st)
+    }
     if (!st.done(SetupState.STEP_FB_PROJECT) &&
         screen.contains("Firebase", true) &&
         !screen.contains("Project overview", true) &&
         !screen.contains("Realtime Database", true)) {
+        if (screen.contains("Preparing your project", true) ||
+            screen.contains("Finishing up", true)) {
+            return
+        }
+        val readyScreen =
+            screen.contains("Your Firebase project is ready", true) ||
+                screen.contains("Your project is ready", true)
+        val aiScreen =
+            screen.contains("AI assistance for your Firebase project", true) ||
+                screen.contains("Gemini in Firebase", true)
+        val analyticsScreen =
+            screen.contains("Google Analytics", true) &&
+                screen.contains("Create a project", true)
         val createScreen =
             screen.contains("Create a project", true) ||
-                screen.contains("project name", true)
+                screen.contains("project name", true) ||
+                readyScreen || aiScreen
         val card = nodes.filter {
             it.text.contains(
                 Config.FIREBASE_PROJECT_NAME, true) &&
@@ -850,11 +876,76 @@ internal fun UiTreeService.runSetupSteps(
                 it.text.length < 80 }
             .minByOrNull { it.text.length }
         if (card != null && !createScreen) {
-            autoClick("fb-open-project", card); return
+            autoClick("fb-open-project", card,
+                gestureFirst = true, durationMs = 250L); return
+        }
+        if (!createScreen &&
+            screen.contains("Welcome to Firebase", true) &&
+            screen.contains("Get started", true)) {
+            val gsLabel = contains("Get started")
+            val gsBtn = if (gsLabel != null) {
+                nodes.filter {
+                    (it.className.contains("Button", true) ||
+                        it.info.className?.toString()
+                            ?.contains("Button", true) == true) &&
+                        it.info.isClickable &&
+                        it.text.isBlank() &&
+                        it.cy > gsLabel.cy &&
+                        it.cy - gsLabel.cy < 700
+                }.minByOrNull { it.cy - gsLabel.cy }
+            } else null
+            if (gsBtn != null) {
+                autoClick("fb-get-started", gsBtn,
+                    gestureFirst = true, durationMs = 250L); return
+            }
+        }
+        if (readyScreen) {
+            exact("Continue")?.takeIf { it.info.isEnabled }?.let {
+                autoClick("fb-ready-continue", it,
+                    gestureFirst = true, durationMs = 250L); return
+            }
+        }
+        if (analyticsScreen) {
+            // Live-verified 2026-12-14: Chrome always reports
+            // Switch checked=false. When Analytics is ON the
+            // button reads "Continue"; after a 250ms tap on the
+            // Switch it changes to "Create project".
+            exact("Create project")?.takeIf { it.info.isEnabled }?.let {
+                autoClick("fb-create-project", it,
+                    gestureFirst = true, durationMs = 250L); return
+            }
+            if (exact("Continue") != null) {
+                val analytics = contains("Google Analytics")
+                val toggle = nodes.filter { it.isSwitch() }
+                    .minByOrNull {
+                        kotlin.math.abs(
+                            it.cy - (analytics?.cy ?: it.cy))
+                    }
+                if (toggle != null) {
+                    autoClick("fb-analytics-off", toggle,
+                        gestureFirst = true, durationMs = 250L); return
+                }
+            }
+            return
+        }
+        if (aiScreen) {
+            exact("Continue")?.takeIf { it.info.isEnabled }?.let {
+                autoClick("fb-ai-continue", it,
+                    gestureFirst = true, durationMs = 250L); return
+            }
+            return
         }
         if (createScreen) {
             val nameField = nodes.firstOrNull {
-                it.info.isEditable && !it.info.isPassword }
+                (it.info.isEditable ||
+                    it.className.contains("EditText", true) ||
+                    it.info.className?.toString()
+                        ?.contains("EditText", true) == true) &&
+                    !it.info.isPassword &&
+                    it.cy > 350 &&
+                    !it.text.contains("console.firebase.google.com", true) &&
+                    !it.text.contains("http", true)
+            }
             if (nameField != null &&
                 !nameField.text.equals(
                     Config.FIREBASE_PROJECT_NAME, true) &&
@@ -879,27 +970,17 @@ internal fun UiTreeService.runSetupSteps(
                     return
                 }
             }
-            val analytics = contains("Google Analytics")
-            val toggle = nodes.filter {
-                it.isSwitch() && it.info.isChecked &&
-                    !it.text.contains("terms", true) &&
-                    !it.text.contains("agree", true) }
-                .minByOrNull {
-                    kotlin.math.abs(
-                        it.cy - (analytics?.cy ?: it.cy)) }
-            if (analytics != null && toggle != null &&
-                kotlin.math.abs(toggle.cy - analytics.cy) < 250) {
-                autoClick("fb-analytics-off", toggle); return
-            }
-            exact("Create project")?.let {
+            exact("Create project")?.takeIf { it.info.isEnabled }?.let {
                 if (screen.contains(
-                        Config.FIREBASE_PROJECT_NAME)) {
-                    autoClick("fb-create-project", it); return
+                        Config.FIREBASE_PROJECT_NAME, true)) {
+                    autoClick("fb-create-project", it,
+                        gestureFirst = true, durationMs = 250L); return
                 } }
-            exact("Continue")?.let {
+            exact("Continue")?.takeIf { it.info.isEnabled }?.let {
                 if (screen.contains(
-                        Config.FIREBASE_PROJECT_NAME)) {
-                    autoClick("fb-create-continue", it); return
+                        Config.FIREBASE_PROJECT_NAME, true)) {
+                    autoClick("fb-create-continue", it,
+                        gestureFirst = true, durationMs = 250L); return
                 } }
         }
     }

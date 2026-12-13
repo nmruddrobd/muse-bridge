@@ -1220,6 +1220,16 @@ class UiTreeService : AccessibilityService() {
                     "The app will not choose an account for you.")
             return
         }
+        // Create a project step 1 shows "I accept the Firebase
+        // terms" before the name is typed. Let SetupAutomation
+        // fill "muse-bridge" first; once filled, point directly
+        // at the CheckBox (never auto-accept legal terms).
+        val isFbCreateTerms =
+            screen.contains("Create a project", true) &&
+                screen.contains("Project name", true) &&
+                screen.contains("Firebase terms", true)
+        val fbNameNeedsFill = isFbCreateTerms &&
+            !screen.contains(Config.FIREBASE_PROJECT_NAME, true)
         // Consent screens: stop and show the exact tap.
         val consent = when {
             screen.contains("Authorize access", true) ->
@@ -1231,17 +1241,29 @@ class UiTreeService : AccessibilityService() {
             screen.contains("Select what", true) &&
                 screen.contains("can access", true) ->
                 "Tick \"Select all\", then tap Continue."
-            screen.contains("terms", true) &&
+            !fbNameNeedsFill &&
+                screen.contains("terms", true) &&
                 (screen.contains("Firebase", true) ||
                     screen.contains("Google", true)) &&
                 (contains("Accept") != null ||
                     contains("Agree") != null) ->
-                "Read and accept the terms yourself — the app " +
-                    "never accepts terms for you."
+                if (isFbCreateTerms)
+                    "Tick \"I accept the Firebase terms\", then tap Continue."
+                else
+                    "Read and accept the terms yourself — the app " +
+                        "never accepts terms for you."
             else -> null
         }
         if (consent != null) {
-            val targetBtn = contains("Authorize access")
+            val fbTermsBox = if (isFbCreateTerms) {
+                nodes.firstOrNull {
+                    it.className.contains("CheckBox", true) ||
+                        it.info.className?.toString()
+                            ?.contains("CheckBox", true) == true
+                }
+            } else null
+            val targetBtn = fbTermsBox
+                ?: contains("Authorize access")
                 ?: contains("unsafe")
                 ?: contains("Allow")
                 ?: contains("Continue")
@@ -1250,7 +1272,8 @@ class UiTreeService : AccessibilityService() {
             waitOrZoomOut("dialog-consent", targetBtn != null)
             AutoOverlay.showPointer(this,
                 targetBtn?.cx ?: 0, targetBtn?.cy ?: 0,
-                "Next 3 steps in your finger")
+                if (isFbCreateTerms) "Tick terms & tap Continue"
+                else "Next 3 steps in your finger")
             autoNotify("consent:${consent.hashCode()}",
                 "Your tap is needed", consent)
             return
