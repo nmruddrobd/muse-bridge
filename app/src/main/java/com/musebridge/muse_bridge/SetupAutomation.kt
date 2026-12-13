@@ -114,6 +114,19 @@ internal fun UiTreeService.runSetupSteps(
         // Ambiguous/loading: do not block step 3 below.
     }
 
+    // Signed-in popup can appear in Step 3 OR Step 4:
+    // dismiss only when it names the picked Gmail.
+    if (!live &&
+        screen.contains("currently signed in as", true) &&
+        screen.contains(email, true)) {
+        if (zoomGate("signed-in")) return
+        exact("OK")?.let {
+            zoomGate.reset("after-signed-in")
+            autoClick("signed-in-ok", it,
+                gestureFirst = true); return
+        }
+    }
+
     // Step 3 — owner sequence (plan 2026-12-13): home
     // check first; neither project there -> Make-a-copy
     if (!live &&
@@ -121,19 +134,6 @@ internal fun UiTreeService.runSetupSteps(
             copyCheckArmed) &&
         !st.done(SetupState.STEP_SCRIPT) &&
         st.scriptUrl == null) {
-        // Signed-in popup: dismiss only when it names the
-        // picked Gmail. Web dialog -> gesture-first.
-        if (screen.contains("currently signed in as", true) &&
-            screen.contains(email, true)) {
-            if (zoomGate("signed-in")) return
-            exact("OK")?.let {
-                // OK re-zooms the page (owner live):
-                // fresh zoom-out x3 before any button.
-                zoomGate.reset("after-signed-in")
-                autoClick("signed-in-ok", it,
-                    gestureFirst = true); return
-            }
-        }
         // Zoom-out rule (owner 2026-12-13):
         // - after signed-in OK / template overview: max 3
         // - copy editor (no dialog): zoom out until BOTH
