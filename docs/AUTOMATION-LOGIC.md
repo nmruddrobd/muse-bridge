@@ -43,8 +43,12 @@ If the user touches the screen themselves, automation pauses
    **3 times** just below the URL bar, once per session,
    like step 4. In the template editor the app
    dismisses the signed-in popup and taps Overview, then
-   taps "Make a copy" itself (fixing a
-   "Copy of ..." name to exactly "Muse Bridge" first). Tick
+   taps "Make a copy" itself. Google names the copy
+   "Copy of Muse Bridge" with no name dialog (live
+   2026-12-13), so in the copy's editor the app renames it
+   to exactly "Muse Bridge" itself (tap name/Rename, set
+   the field, confirm). Permanent order: zoom-out x3 ->
+   Overview copy icon -> rename. Tick
    only when the editor shows project name "Muse Bridge" AND
    code markers (`doPost` / `BRIDGE_VERSION`). The Make-a-copy
    screen alone, a wrong project, or the template's own editor

@@ -983,7 +983,9 @@ class UiTreeService : AccessibilityService() {
                 it.info.isEditable && !it.info.isPassword &&
                     it.text.startsWith("Copy of", true) }
             if ((onTemplate || exact("Make a copy") != null ||
-                    screen.contains("Project Details")) &&
+                    screen.contains("Project Details") ||
+                    screen.contains(
+                        "Copy of ${Config.SCRIPT_PROJECT_NAME}")) &&
                 !nameBoxUp && copyZoomOuts < 3) {
                 val dm = resources.displayMetrics
                 suppressTouchUntil =
@@ -999,6 +1001,61 @@ class UiTreeService : AccessibilityService() {
                             "$copyZoomOuts/3")
                 } else copyZoomOuts = 3
                 return
+            }
+            // Copy made (live 2026-12-13): Google names it
+            // "Copy of Muse Bridge" with no name dialog.
+            // Fix the name ourselves, in this order: zoom
+            // out x3 (above) -> Overview copy icon -> rename
+            // to exactly "Muse Bridge". Rename dialog first:
+            // editable "Copy of ..." field -> set exact
+            // name, next cycle tap Rename/OK. No dialog yet:
+            // tap the project name / Rename action. Never
+            // on the template itself.
+            if (!onTemplate && screen.contains(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}")) {
+                val nameField = nodes.firstOrNull {
+                    it.info.isEditable && !it.info.isPassword &&
+                        it.text.startsWith("Copy of", true) }
+                if (nameField != null) {
+                    suppressTouchUntil =
+                        System.currentTimeMillis() + 2500
+                    val args = Bundle().apply {
+                        putCharSequence(
+                            AccessibilityNodeInfo
+                                .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                            Config.SCRIPT_PROJECT_NAME)
+                    }
+                    if (nameField.info.performAction(
+                            AccessibilityNodeInfo.ACTION_SET_TEXT,
+                            args)) {
+                        BridgeLog.add(this,
+                            "Setup auto-action: rename copy")
+                        return
+                    }
+                }
+                val confirm = exact("Rename") ?: exact("OK")
+                val nameNode = exact(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}")
+                // Confirm only when a name field is/was up;
+                // otherwise the name itself opens the dialog.
+                val target = if (nameBoxUp) confirm
+                    else nameNode ?: exact("Rename")
+                if (target != null) {
+                    autoClick("rename-copy", target); return
+                }
+                return
+            }
+            // Rename dialog with the exact name already set:
+            // confirm it (field shows Muse Bridge, not a
+            // template screen).
+            if (!onTemplate && nodes.any {
+                    it.info.isEditable && !it.info.isPassword &&
+                        it.text.equals(
+                            Config.SCRIPT_PROJECT_NAME, true) }) {
+                val confirm = exact("Rename") ?: exact("OK")
+                if (confirm != null) {
+                    autoClick("rename-confirm", confirm); return
+                }
             }
             val makeCopy = exact("Make a copy")
             if (makeCopy != null &&
