@@ -798,6 +798,32 @@ class UiTreeService : AccessibilityService() {
                 "Setup auto-action: No projects — false " +
                     "step-3 tick removed")
         }
+        // Explicit copy check on the empty list: open the
+        // Make-a-copy link NOW, before any other gate
+        // (consent words / API markers read from other
+        // windows must not strand the user here — live
+        // 2026-12-13, still stuck on "No projects").
+        if (Store.get(this, Store.K_COPY_CHECK) == "1" &&
+            screen.contains("My Projects", true) &&
+            screen.contains("No projects", true) &&
+            !live && st.scriptUrl == null &&
+            !st.done(SetupState.STEP_SCRIPT)) {
+            Store.remove(this, Store.K_COPY_CHECK)
+            copyHomeCheck = false; copyHomeCycles = 0
+            suppressTouchUntil =
+                System.currentTimeMillis() + 2500
+            BridgeLog.add(this,
+                "Setup auto-action: empty list, opening " +
+                    "Make-a-copy link")
+            try {
+                EmailPicker.open(this, Config.TEMPLATE_COPY_URL)
+            } catch (e: Exception) {
+                BridgeLog.add(this,
+                    "Setup auto-action failed: copy link " +
+                        (e.message ?: e.javaClass.simpleName))
+            }
+            return
+        }
 
         // Wrong account / account chooser: stop, user picks.
         if (screen.contains("Choose an account", true) ||
