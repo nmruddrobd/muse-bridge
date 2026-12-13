@@ -77,7 +77,16 @@ If the user touches the screen themselves, automation pauses
    Manage deployments lists it and the app reads its
    `/exec` URL from there — never a duplicate deployment.
    URL captured → step 5 claim + ping; tick only when the
-   bridge answers live.
+   bridge answers live. **Deploy menu fallback:** Deploy
+   tapped but no "New deployment" menu — wait and re-read
+   the screen, pinch zoom-out once more (zoom may push the
+   menu/button off-screen), retry, max 3 taps. Still no
+   menu: stop, no blind taps, notify the user exactly
+   where it is stuck (tap the blue Deploy button top
+   right; the app continues from the menu). Editor not
+   loaded / unrecognised screen for ~30s, or script home
+   without the project (wrong account): likewise stop and
+   say so, never create a duplicate.
 5. **Connect** — URL capture, claim and ping are the app's own
    work. The pair is shown only after live proof.
 6. **Firebase 6.1–6.6** — each sub-step: recognise the screen,

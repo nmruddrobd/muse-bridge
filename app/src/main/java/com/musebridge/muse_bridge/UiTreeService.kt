@@ -652,6 +652,15 @@ class UiTreeService : AccessibilityService() {
     // URL is read from there — never a duplicate deployment.
     private var checkManageFirst = false
     private var manageCycles = 0
+    // Deploy menu fallback (owner case, 2026-12-13): Deploy
+    // tapped but the New deployment menu did not appear.
+    // Wait/re-read, pinch zoom-out once more (menu may be
+    // off-screen from zoom), retry — max 3 taps, then stop
+    // and tell the user exactly where it is stuck. No blind
+    // taps beyond that.
+    private var deployMenuTries = 0
+    private var deployMenuZoomStage = false
+    private var deployUnknownCycles = 0
 
     private fun autoNodes(): List<ANode> {
         val out = mutableListOf<ANode>()
@@ -828,6 +837,8 @@ class UiTreeService : AccessibilityService() {
                 lastRescueAt = now; rescueCount++
                 deployZoomOuts = 0 // fresh editor: zoom again
                 checkManageFirst = true; manageCycles = 0
+                deployMenuTries = 0; deployMenuZoomStage = false
+                deployUnknownCycles = 0
                 suppressTouchUntil = now + 2500
                 autoNotify("rescue:$rescueCount",
                     "Taking you back",
@@ -999,8 +1010,20 @@ class UiTreeService : AccessibilityService() {
             if (!inEditor &&
                 screen.contains("New project", true) &&
                 !screen.contains("doPost")) {
-                exact(Config.SCRIPT_PROJECT_NAME)?.let {
-                    autoClick("deploy-open-project", it); return }
+                val row = exact(Config.SCRIPT_PROJECT_NAME)
+                if (row != null) {
+                    autoClick("deploy-open-project", row); return
+                }
+                // Script home without our project: wrong
+                // account, or the copy is not here. Stop and
+                // say so — never create a duplicate project.
+                autoNotify("deploy-wrong-account",
+                    "Setup needs your hand",
+                    "This script home has no \"Muse Bridge\" " +
+                        "project — it may be the wrong account. " +
+                        "Open it under $email (the Gmail picked " +
+                        "in setup). The app will not create a " +
+                        "duplicate project.")
                 return
             }
             // Web link, path 2: after a rescue, look in
@@ -1043,6 +1066,10 @@ class UiTreeService : AccessibilityService() {
                     }
                     return
                 }
+            }
+            if (exact("New deployment") != null) {
+                deployMenuTries = 0; deployMenuZoomStage = false
+                deployUnknownCycles = 0
             }
             exact("New deployment")?.let {
                 autoClick("new-deployment", it); return }
@@ -1097,11 +1124,99 @@ class UiTreeService : AccessibilityService() {
                 }
                 return
             }
-            if (screen.contains(Config.SCRIPT_PROJECT_NAME) &&
-                (screen.contains("doPost") ||
-                    screen.contains("BRIDGE_VERSION"))) {
-                exact("Deploy")?.let {
-                    autoClick("deploy-menu", it); return }
+            if (inEditor) {
+                deployUnknownCycles = 0
+                val deployBtn = exact("Deploy")
+                if (deployBtn == null) {
+                    // Editor loaded but no Deploy button in
+                    // the tree (zoom pushed it off-screen):
+                    // one more pinch, then stop and tell.
+                    if (!deployMenuZoomStage) {
+                        deployMenuZoomStage = true
+                        val dm = resources.displayMetrics
+                        suppressTouchUntil =
+                            System.currentTimeMillis() + 2500
+                        pinchInternal(dm.widthPixels / 2,
+                            (110 * dm.density).toInt(),
+                            (230 * dm.density).toInt(),
+                            (70 * dm.density).toInt())
+                        BridgeLog.add(this,
+                            "Setup auto-action: deploy " +
+                                "button search zoom-out")
+                        return
+                    }
+                    autoNotify("deploy-no-button",
+                        "Setup needs your hand",
+                        "Your editor is open but the app " +
+                            "cannot see the blue \"Deploy\" " +
+                            "button (top right) — zoom may " +
+                            "have pushed it off-screen. Pinch " +
+                            "out below the address bar, then " +
+                            "tap Deploy; the app takes over " +
+                            "from the menu.")
+                    return
+                }
+                if (deployMenuZoomStage) {
+                    // Last tap brought no menu: zoom out once
+                    // more (menu may open off-screen), then
+                    // the next cycle taps Deploy again.
+                    deployMenuZoomStage = false
+                    val dm = resources.displayMetrics
+                    suppressTouchUntil =
+                        System.currentTimeMillis() + 2500
+                    pinchInternal(dm.widthPixels / 2,
+                        (110 * dm.density).toInt(),
+                        (230 * dm.density).toInt(),
+                        (70 * dm.density).toInt())
+                    BridgeLog.add(this,
+                        "Setup auto-action: deploy menu " +
+                            "search zoom-out")
+                    return
+                }
+                if (deployMenuTries >= 3) {
+                    autoNotify("deploy-menu-stuck",
+                        "Setup needs your hand",
+                        "The app tapped \"Deploy\" 3 times " +
+                            "but the \"New deployment\" menu " +
+                            "did not appear. Please tap the " +
+                            "blue Deploy button (top right of " +
+                            "the editor) yourself — the app " +
+                            "keeps watching and continues " +
+                            "from the menu.")
+                    return
+                }
+                deployMenuTries++
+                deployMenuZoomStage = true
+                // Direct click, not autoClick: the 3-try
+                // limit and zoom-between-tries live here.
+                suppressTouchUntil =
+                    System.currentTimeMillis() + 2500
+                var target: AccessibilityNodeInfo? =
+                    deployBtn.info
+                while (target != null && !target.isClickable)
+                    target = target.parent
+                val ok = target?.performAction(
+                    AccessibilityNodeInfo.ACTION_CLICK) == true ||
+                    gesture(deployBtn.cx, deployBtn.cy, 60)
+                if (ok) BridgeLog.add(this,
+                    "Setup auto-action: deploy-menu " +
+                        "$deployMenuTries/3")
+                return
+            }
+            // Step 4 pending but this screen is none of
+            // editor / home / dialog: editor still loading,
+            // or a wrong page. Wait and re-read for a while,
+            // then stop and say where it is stuck.
+            deployUnknownCycles++
+            if (deployUnknownCycles > 10) {
+                autoNotify("deploy-unknown-screen",
+                    "Setup needs your hand",
+                    "The app cannot recognise this screen " +
+                        "as your bridge editor — it may still " +
+                        "be loading, or it is the wrong " +
+                        "account/page. Open your \"Muse " +
+                        "Bridge\" project under $email; " +
+                        "the app continues from there.")
             }
             return
         }

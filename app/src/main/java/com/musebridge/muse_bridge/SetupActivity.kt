@@ -1143,7 +1143,10 @@ class SetupActivity : Activity() {
             "yours, tap it and the editor opens.")
         guideImage(card, R.drawable.guide_deploy,
             "② Tap the blue “Deploy” button (top right). " +
-            "A menu opens — choose “New deployment” next.")
+            "A menu opens — choose “New deployment” next. " +
+            "If the menu does not appear, the app zooms out " +
+            "and retries by itself (3 times), then asks for " +
+            "your tap and continues from the menu.")
         guideImage(card, R.drawable.guide_deploy_menu,
             "③ In the menu, tap “New deployment”. " +
             "(Already deployed before? “Manage deployments” → " +
