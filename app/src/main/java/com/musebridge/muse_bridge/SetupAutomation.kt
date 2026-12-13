@@ -1035,26 +1035,41 @@ internal fun UiTreeService.runSetupSteps(
         SetupState.save(this, st)
     }
     if (!st.done(SetupState.STEP_FB_DATABASE) &&
-        screen.contains("Realtime Database", true)) {
+        (screen.contains("Realtime Database", true) ||
+            screen.contains("Set up database", true) ||
+            (screen.contains("Security rules", true) &&
+                screen.contains("locked mode", true)))) {
+        if (screen.contains("Gemini in Firebase", true)) {
+            exact("Dismiss")?.let {
+                autoClick("fb-dismiss-gemini", it,
+                    gestureFirst = true, durationMs = 250L); return
+            }
+        }
         exact("Create database")?.let {
-            autoClick("fb-create-database", it); return }
+            autoClick("fb-create-database", it,
+                gestureFirst = true, durationMs = 250L); return }
         if (screen.contains("locked mode", true)) {
             val locked = nodes.firstOrNull {
-                it.text.contains("Start in locked mode", true) }
+                it.text.contains("Start in locked mode", true) ||
+                    it.text.contains("Start security rules in locked mode", true) }
             if (locked != null && !locked.info.isChecked &&
                 locked.info.isCheckable) {
-                autoClick("fb-locked-mode", locked); return
+                autoClick("fb-locked-mode", locked,
+                    gestureFirst = true, durationMs = 250L); return
             }
             exact("Enable")?.let {
-                autoClick("fb-database-enable", it); return }
+                autoClick("fb-database-enable", it,
+                    gestureFirst = true, durationMs = 250L); return }
         }
         // Next only inside the creation dialog, never
         // as a stray button on another screen.
         if (screen.contains("Create database", true) ||
+            screen.contains("Set up database", true) ||
             screen.contains("locked mode", true) ||
             screen.contains("database location", true))
             exact("Next")?.let {
-                autoClick("fb-database-next", it); return }
+                autoClick("fb-database-next", it,
+                    gestureFirst = true, durationMs = 250L); return }
     }
     // 6.4 link on screen: wizard captures it; Copy helps.
     if (!st.done(SetupState.STEP_FB_URL) && fbUrl == null &&
@@ -1063,18 +1078,27 @@ internal fun UiTreeService.runSetupSteps(
         exact("Copy")?.let {
             autoClick("fb-copy-url", it); return }
     }
-    // 6.5 rules: fill the editor first — Publish may
-    // only appear after editing (fix 2026-12-13).
+    // 6.5 rules: NEVER match Chrome's address bar (cy < 350,
+    // which contains "/rules" and falsely matched in v0.13.33!).
+    // Check editor.text (not screen) for "$hash.length".
     if (!st.done(SetupState.STEP_FB_RULES) &&
         screen.contains("Rules", true)) {
         val publish = exact("Publish")
         val editor = nodes.firstOrNull {
-            it.info.isEditable && !it.info.isPassword &&
-                (it.text.contains("rules", true) ||
-                    it.text.contains(".read", true) ||
-                    it.text.contains("auth", true)) }
-        if (editor != null &&
-            !screen.contains("\$hash.length")) {
+            it.cy > 350 &&
+                (it.info.isEditable ||
+                    it.className.contains("EditText", true) ||
+                    it.info.className?.toString()
+                        ?.contains("EditText", true) == true) &&
+                !it.info.isPassword &&
+                !it.text.contains("console.firebase.google.com", true) &&
+                (it.text.contains(".read", true) ||
+                    it.text.contains(".write", true) ||
+                    it.text.contains("\"rules\"", true))
+        }
+        val editorHasOurRules =
+            editor?.text?.contains("\$hash.length") == true
+        if (editor != null && !editorHasOurRules) {
             suppressTouchUntil =
                 System.currentTimeMillis() + 2500
             val args = Bundle().apply {
@@ -1098,17 +1122,18 @@ internal fun UiTreeService.runSetupSteps(
                     "paste, then Publish.")
             return
         }
-        if (editor == null && publish == null &&
-            !screen.contains("\$hash.length")) {
+        if (editor == null && publish == null) {
             // Rules page but no editor yet: open Edit.
             exact("Edit rules")?.let {
-                autoClick("fb-rules-edit", it); return }
+                autoClick("fb-rules-edit", it,
+                    gestureFirst = true, durationMs = 250L); return }
             exact("Edit")?.let {
-                autoClick("fb-rules-edit", it); return }
+                autoClick("fb-rules-edit", it,
+                    gestureFirst = true, durationMs = 250L); return }
         }
-        if (publish != null &&
-            screen.contains("\$hash.length")) {
-            autoClick("fb-rules-publish", publish); return
+        if (publish != null && editorHasOurRules) {
+            autoClick("fb-rules-publish", publish,
+                gestureFirst = true, durationMs = 250L); return
         }
     }
 }
