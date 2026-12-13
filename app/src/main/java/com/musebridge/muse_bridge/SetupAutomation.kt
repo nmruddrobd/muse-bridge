@@ -335,6 +335,12 @@ internal fun UiTreeService.runSetupSteps(
                     (it.cy <= 0 || it.cy >= minHeaderY)
             }
             val nameNode = nameCandidates.firstOrNull {
+                it.cx > 0 && it.cy >= minHeaderY &&
+                    norm(it.text).equals(
+                        "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
+            } ?: nameCandidates.firstOrNull {
+                it.cx > 0 && it.cy >= minHeaderY
+            } ?: nameCandidates.firstOrNull {
                 norm(it.text).equals(
                     "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
             } ?: nameCandidates.minByOrNull {

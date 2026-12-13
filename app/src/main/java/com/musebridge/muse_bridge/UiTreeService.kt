@@ -1018,19 +1018,23 @@ class UiTreeService : AccessibilityService() {
         }
         suppressTouchUntil = now + 2500
         // Bounds rescue: a zero-bounds web node gestures at
-        // its nearest real-bounds ancestor (the row), never
+        // its nearest real-bounds ancestor — but NEVER at a
+        // full-screen WebView container (that taps the middle
+        // of Code.gs!).
+        val dm = resources.displayMetrics
         var gx = node.cx; var gy = node.cy
         if (gx <= 0 || gy <= 0) {
             val r = Rect(); var anc = node.info.parent
             while (anc != null && (gx <= 0 || gy <= 0)) {
                 anc.getBoundsInScreen(r)
-                if (r.width() > 0 && r.height() > 0) {
+                val tooBig = r.width() > (dm.widthPixels * 0.85).toInt() &&
+                    r.height() > (dm.heightPixels * 0.45).toInt()
+                if (r.width() > 0 && r.height() > 0 && !tooBig) {
                     gx = r.centerX(); gy = r.centerY()
                 }
                 anc = anc.parent
             }
         }
-        val dm = resources.displayMetrics
         val canGesture = gx in 1 until dm.widthPixels &&
             gy in 1 until dm.heightPixels &&
             now - lastAutoGestureAt >= 700L
