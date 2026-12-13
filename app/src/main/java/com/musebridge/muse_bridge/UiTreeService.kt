@@ -809,7 +809,11 @@ class UiTreeService : AccessibilityService() {
             st.done(SetupState.STEP_SCRIPT) &&
             !st.done(SetupState.STEP_DEPLOYED) &&
             st.scriptUrl == null
-        if (deployPending) {
+        val copyPending = !live &&
+            st.done(SetupState.STEP_SCRIPT_API) &&
+            !st.done(SetupState.STEP_SCRIPT) &&
+            st.scriptUrl == null
+        if (deployPending || copyPending) {
             val wrongLink = listOf(
                 "unable to open the file",
                 "unable to open file",
@@ -850,10 +854,20 @@ class UiTreeService : AccessibilityService() {
                     "Setup auto-action: post-authorize " +
                         "rescue $rescueCount")
                 try {
-                    val target = st.scriptId?.let {
-                        "https://script.google.com/d/$it/edit"
-                    } ?: "https://script.google.com/home"
-                    EmailPicker.open(this, target)
+                    if (copyPending) {
+                        // Step 3 wrong link: reopen the
+                        // template copy through AccountChooser
+                        // (authuser is what broke it).
+                        EmailPicker.openViaChooser(this,
+                            "https://script.google.com/d/" +
+                                Config.TEMPLATE_SCRIPT_ID +
+                                "/edit?newcopy=true")
+                    } else {
+                        val target = st.scriptId?.let {
+                            "https://script.google.com/d/$it/edit"
+                        } ?: "https://script.google.com/home"
+                        EmailPicker.open(this, target)
+                    }
                 } catch (e: Exception) {
                     /* notification still tells them */
                 }

@@ -820,7 +820,8 @@ class SetupActivity : Activity() {
                 "with it, nothing to paste:")
             val scriptSteps = listOf(
                 "Tap “Make a copy in my account” below — it " +
-                "opens under $email.",
+                "opens under $email. If Google asks you to " +
+                "sign in, sign in as $email.",
                 "Google asks “Make a copy” — tap it. If a name " +
                 "box appears, name it exactly " +
                 "“${Config.SCRIPT_PROJECT_NAME}”. Always this " +
@@ -837,7 +838,10 @@ class SetupActivity : Activity() {
                 Ui.text(cScript, "${i + 1}.  $t", 14.5f, p.text)
             }
             Ui.primaryButton(cScript, "Make a copy in my account") {
-                EmailPicker.open(this,
+                // AccountChooser, not authuser: authuser on the
+                // copy link dies at /accounts?authuser=… with
+                // "unable to open the file" (live, 2026-12-13).
+                EmailPicker.openViaChooser(this,
                     "https://script.google.com/d/" +
                         Config.TEMPLATE_SCRIPT_ID +
                         "/edit?newcopy=true")
