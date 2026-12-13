@@ -1,5 +1,6 @@
 package com.musebridge.muse_bridge
 
+import android.accessibilityservice.AccessibilityService
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -399,7 +400,7 @@ internal fun UiTreeService.runSetupSteps(
                     manageCycles = 0
                     suppressTouchUntil =
                         System.currentTimeMillis() + 2500
-                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                     return
                 }
                 return
