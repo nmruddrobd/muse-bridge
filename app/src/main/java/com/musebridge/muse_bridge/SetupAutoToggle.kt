@@ -103,7 +103,7 @@ object SetupAutoToggle {
                     Toast.LENGTH_SHORT
                 ).show()
             } else if (!allowed) {
-                AutoOverlay.setRunning(ctx, false)
+                UiTreeService.instance?.let { AutoOverlay.setRunning(it, false) }
             }
             refresh()
         }
