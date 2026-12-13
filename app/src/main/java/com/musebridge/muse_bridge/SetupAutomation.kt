@@ -26,17 +26,14 @@ internal fun UiTreeService.runSetupSteps(
         it.text.contains(text, ignoreCase = true) }
     val onTemplate = screen.contains(Config.TEMPLATE_SCRIPT_ID)
     val dm = resources.displayMetrics
-    // Require real positive in-viewport bounds for the first 2
-    // pinches; if Chrome still reports 0x0 after 2 pinches,
-    // accept it so we stop zooming and tap Rename/Deploy.
+    // Require real positive in-viewport bounds so off-screen
+    // 0x0 nodes never stop zooming out early.
     fun onScreen(n: UiTreeService.ANode): Boolean {
         val r = android.graphics.Rect()
         n.info.getBoundsInScreen(r)
-        if (r.width() > 0 && r.height() > 0) {
-            return r.left >= -8 && r.right <= dm.widthPixels + 8 &&
-                r.top >= 0 && r.bottom <= dm.heightPixels
-        }
-        return zoomGate.count >= 2
+        return r.width() > 0 && r.height() > 0 &&
+            r.left >= -8 && r.right <= dm.widthPixels + 8 &&
+            r.top >= 0 && r.bottom <= dm.heightPixels
     }
     val titleVisible = nodes.any {
         val t = it.text
