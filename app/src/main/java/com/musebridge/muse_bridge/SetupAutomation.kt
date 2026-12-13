@@ -507,11 +507,16 @@ internal fun UiTreeService.runSetupSteps(
         // deploy cycle restarts without the user's hand.
         // Never "New project" — that would duplicate.
         if (!inEditor &&
-            screen.contains("New project", true) &&
+            (screen.contains("New project", true) ||
+                screen.contains("My Projects", true)) &&
             !screen.contains("doPost")) {
             val row = exact(Config.SCRIPT_PROJECT_NAME)
+                ?: nodes.firstOrNull {
+                    it.text.startsWith(
+                        "${Config.SCRIPT_PROJECT_NAME} -", true) }
             if (row != null) {
-                autoClick("deploy-open-project", row); return
+                autoClick("deploy-open-project", row,
+                    gestureFirst = true); return
             }
             // Script home without our project: wrong
             // account, or the copy is not here. Stop and
