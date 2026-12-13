@@ -819,6 +819,7 @@ class UiTreeService : AccessibilityService() {
     private var dialogWaitAt = 0L
     private var settledAfterZoomAt = 0L
     private var lastAutoGestureAt = 0L
+    private var lastImeCloseAt = 0L
     // Post-authorize rescue (owner, 2026-12-13): after the
     // permission screens Google sometimes lands on a wrong
     private var lastRescueAt = 0L
@@ -1339,6 +1340,35 @@ class UiTreeService : AccessibilityService() {
             }
         } else {
             rescueCount = 0
+        }
+
+        // Dismiss soft keyboard in Code.gs editor when no
+        // Rename/Deploy dialog is open, so Chrome stops
+        // auto-zooming back to the Code.gs cursor.
+        val imeOpen = try {
+            windows?.any {
+                it.type == android.view.accessibility
+                    .AccessibilityWindowInfo.TYPE_INPUT_METHOD
+            } == true
+        } catch (_: Exception) { false }
+        val inDialogForIme = screen.contains("Rename", true) ||
+            screen.contains("New deployment", true) ||
+            screen.contains("Select type", true) ||
+            screen.contains("Who has access", true) ||
+            screen.contains("Execute as", true)
+        if (imeOpen && !inDialogForIme &&
+            (screen.contains("Code.gs") ||
+                screen.contains("Files") ||
+                screen.contains(Config.SCRIPT_PROJECT_NAME))) {
+            val now = System.currentTimeMillis()
+            if (now - lastImeCloseAt >= 2_500L) {
+                lastImeCloseAt = now
+                suppressTouchUntil = now + 1500
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                BridgeLog.add(this,
+                    "Setup auto-action: close editor keyboard")
+                return
+            }
         }
 
         // Global zoom-in guard (owner 2026-12-13):
