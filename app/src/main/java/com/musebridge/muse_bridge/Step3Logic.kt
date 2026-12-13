@@ -65,18 +65,18 @@ object Step3Logic {
     fun copyLinkAllowed(lastOpenedAt: Long, now: Long): Boolean =
         now - lastOpenedAt >= 30_000
 
-    /** Rename field recognised by the dialog around it, not
-     *  one exact text: an editable field reading
-     *  "Copy of ...", exactly the project name, or empty
-     *  only when a Rename dialog button sits beside it.
-     *  Never matches code editors or long text. */
+    /** Rename field recognised strictly: an editable field
+     *  reading "Copy of ...", exactly the project name, or
+     *  empty ONLY inside a real Rename dialog (never the
+     *  empty Monaco/CodeMirror textarea on Code.gs). */
     fun isRenameField(text: String, editable: Boolean,
-                      confirmBeside: Boolean): Boolean {
+                      confirmBeside: Boolean,
+                      hasCancelAndRename: Boolean = false): Boolean {
         if (!editable || text.length > 80) return false
         if (text.contains("/*") || text.contains("function ") ||
             text.contains("var ")) return false
         return confirmBeside && (text.startsWith("Copy of", true) ||
             text.equals(Config.SCRIPT_PROJECT_NAME, true) ||
-            text.isEmpty())
+            (text.isEmpty() && hasCancelAndRename))
     }
 }

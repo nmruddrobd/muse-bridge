@@ -154,14 +154,22 @@ internal fun UiTreeService.runSetupSteps(
         // Rename: field recognised by its dialog, set-text
         // verified next cycle before confirm. Never on
         // the template; "Copy of ..." never ticks.
+        val hasCancelBtn = nodes.any {
+            val t = norm(it.text)
+            val cls = it.info.className?.toString() ?: ""
+            (it.info.isClickable || cls.contains("Button", true)) &&
+                t.equals("Cancel", true)
+        }
         val confirm = nodes.firstOrNull {
             val t = norm(it.text)
             val cls = it.info.className?.toString() ?: ""
             (it.info.isClickable || cls.contains("Button", true)) &&
                 (t.equals("Rename", true) || t.equals("OK", true))
         }
+        val hasCancelAndRename = hasCancelBtn && confirm != null &&
+            norm(confirm.text).equals("Rename", true)
         val renameDialogOpen = confirm != null &&
-            (screen.contains("Rename", true) ||
+            (hasCancelAndRename ||
                 nodes.any {
                     it.info.isEditable &&
                         it.text.startsWith("Copy of", true)
@@ -169,7 +177,8 @@ internal fun UiTreeService.runSetupSteps(
         val nameField = nodes.firstOrNull {
             Step3Logic.isRenameField(it.text,
                 it.info.isEditable && !it.info.isPassword,
-                renameDialogOpen) }
+                renameDialogOpen,
+                hasCancelAndRename) }
         if (!onTemplate && nameField != null) {
             if (nameField.text.equals(
                     Config.SCRIPT_PROJECT_NAME, true)) {
@@ -266,13 +275,20 @@ internal fun UiTreeService.runSetupSteps(
                 return
             }
             if (now - copyNameSeenAt < 1_000L) return
-            val nameNode = exact(
-                "Copy of ${Config.SCRIPT_PROJECT_NAME}")
-                ?: nodes.firstOrNull {
-                    it.text.contains(
-                        "Copy of " +
-                            Config.SCRIPT_PROJECT_NAME,
-                        true) && it.text.length < 60 }
+            val dm = resources.displayMetrics
+            val minHeaderY = (110 * dm.density).toInt()
+            val nameCandidates = nodes.filter {
+                it.text.contains(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true) &&
+                    it.text.length < 60 &&
+                    !it.text.contains("script.google.com", true) &&
+                    (it.cy <= 0 || it.cy >= minHeaderY)
+            }
+            val nameNode = nameCandidates.firstOrNull {
+                norm(it.text).equals(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
+            } ?: nameCandidates.minByOrNull {
+                if (it.cy > 0) it.cy else Int.MAX_VALUE }
             if (nameNode != null) {
                 autoClick("rename-copy", nameNode,
                     gestureFirst = true); return
@@ -468,8 +484,10 @@ internal fun UiTreeService.runSetupSteps(
         // Deployment description (name): fill it when the
         // configuration dialog shows an empty editable
         // field, so the deployment is recognisable later.
-        if (screen.contains("Who has access", true) ||
-            screen.contains("Execute as", true)) {
+        if ((screen.contains("New deployment", true) ||
+                screen.contains("Configuration", true)) &&
+            (screen.contains("Who has access", true) ||
+                screen.contains("Execute as", true))) {
             val desc = nodes.firstOrNull {
                 it.info.isEditable && !it.info.isPassword &&
                     it.text.isBlank() }
