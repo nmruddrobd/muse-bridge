@@ -1,0 +1,76 @@
+# Setup automation logic (owner-approved 2026-12-13)
+
+Since the user grants Accessibility, the app does as much of each
+setup step as it safely can — it does not only verify and tick.
+This is the spec the implementation follows
+(`UiTreeService.autoSetup` + `SetupActivity` auto-check).
+
+## The cycle, every step, every 3 seconds
+
+1. **Read the screen** — which page/screen is showing.
+2. **Recognise the state** — not done / halfway / done.
+3. **One safe action** if there is one. One action per cycle,
+   never a blind tap.
+4. **Verify the result** — proof seen: tick + next step. No
+   proof: cycle again. The same action failing 3 times stops
+   automation for that action (5-minute cooldown) and tells the
+   user exactly where to tap; the app keeps watching.
+
+If the user touches the screen themselves, automation pauses
+(20 seconds) — it never fights the user's own work.
+
+## Per step
+
+1. **Gmail** — picked: tick. Not picked: open the picker; the
+   choice is the user's.
+2. **Apps Script API** — read the settings row: On: tick. Off:
+   the app taps the toggle On itself, then ticks only when it
+   sees "On". Page not open: the wizard button opens it.
+3. **Copy** — first look for an existing "Muse Bridge" project:
+   if it exists, open and verify that one (never a duplicate
+   copy). If none, open the template link, recognise the
+   Make-a-copy screen and tap "Make a copy" itself (fixing a
+   "Copy of ..." name to exactly "Muse Bridge" first). Tick
+   only when the editor shows project name "Muse Bridge" AND
+   code markers (`doPost` / `BRIDGE_VERSION`). The Make-a-copy
+   screen alone, a wrong project, or the template's own editor
+   never ticks.
+4. **Deploy** — recognise the editor's Deploy button, then
+   New deployment → type Web app → Execute as Me →
+   Who has access Anyone, tapping each safe selection itself.
+   Authorize/consent: stop and show the user the exact tap;
+   the app never consents for the user. When the `/exec` URL
+   appears, capture it into step 5 for claim + ping; tick only
+   when the bridge answers live.
+5. **Connect** — URL capture, claim and ping are the app's own
+   work. The pair is shown only after live proof.
+6. **Firebase 6.1–6.6** — each sub-step: recognise the screen,
+   tap the safe button/selection, copy/capture the URL itself.
+   Terms/consent/account choice: stop for the user. Project
+   creation is only assisted once the user is already on the
+   create screens (duplicate safety — the app never starts
+   creating from the project list). Database creation sequence
+   and rules fill + Publish are done by the app where the
+   screen allows it. Final tick only when the live Firebase
+   test passes.
+
+## Guard rules (never broken)
+
+- No auto-tap on consent/authorize/password/Pay-Send-Delete
+  type decisions; those are always the user's.
+- Wrong account on screen (account chooser): stop, the user
+  picks the setup Gmail.
+- No duplicates: search/reuse first, create only when the
+  thing provably does not exist.
+- No tick without proof; proof broken (API seen Off, Firebase
+  test refused) un-ticks the step again. A marker merely not
+  being on the current screen is not proof of breakage and
+  never un-ticks by itself.
+- Manual "Check — I did it ✓" buttons verify evidence before
+  ticking; with no proof they say what is missing and open the
+  exact page so the cycle above can see/do it.
+- Ticks saved before proof-based buttons existed are audited
+  once per email: a tick with no downstream proof (live
+  bridge, saved deployment/database link, passed test) comes
+  off and must be re-earned from evidence. A real setup is
+  never broken by the audit.

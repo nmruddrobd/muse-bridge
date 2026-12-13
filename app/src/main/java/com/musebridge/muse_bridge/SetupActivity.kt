@@ -688,7 +688,9 @@ class SetupActivity : Activity() {
         val intro = Ui.card(body)
         Ui.text(intro, "Build your bridge in your own Google account. " +
             "The app asks for no Google permission — you do 6 small " +
-            "steps in the browser, the app does the rest. Nothing is " +
+            "steps in the browser — with UI control on, the " +
+            "app does the safe taps itself and only stops where " +
+            "your own consent is needed. Nothing is " +
             "created on anyone else's server, and re-running setup " +
             "never creates duplicates. Order: script first (steps " +
             "1-5), then Firebase (step 6). Your pair for Muse " +
