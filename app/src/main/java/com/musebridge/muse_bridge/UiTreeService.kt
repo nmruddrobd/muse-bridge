@@ -813,6 +813,7 @@ class UiTreeService : AccessibilityService() {
     internal var renameSetAt = 0L
     internal var renameFailures = 0
     internal var copyNameSeenAt = 0L
+    internal var makeCopyTappedAt = 0L
     // Post-authorize rescue (owner, 2026-12-13): after the
     // permission screens Google sometimes lands on a wrong
     private var lastRescueAt = 0L

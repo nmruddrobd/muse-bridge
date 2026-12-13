@@ -117,6 +117,14 @@ internal fun UiTreeService.runSetupSteps(
         // 2026-12-13): Google's Make-a-copy dialog/page
         // still needs its own button tapped.
         if (Step3Logic.isMakeCopyPage(screen)) {
+            val now = System.currentTimeMillis()
+            // Tap copy only ONCE per 60s: Google takes
+            // several seconds to create the copy and
+            // navigate. Repeating creates duplicates.
+            if (makeCopyTappedAt > 0L &&
+                now - makeCopyTappedAt < 60_000L) {
+                return
+            }
             val star = nodes.firstOrNull {
                 it.text.contains("star", true) ||
                     it.text.contains("favorite", true) }
@@ -134,9 +142,14 @@ internal fun UiTreeService.runSetupSteps(
                 ?: contains("Make a copy")
                 ?: contains("Copy project")
                 ?: leftOfStar)?.let {
-                autoClick("make-a-copy-dialog", it,
-                    gestureFirst = true); return
+                if (autoClick("make-a-copy-dialog", it,
+                        gestureFirst = true)) {
+                    makeCopyTappedAt = now
+                }
+                return
             }
+        } else {
+            makeCopyTappedAt = 0L
         }
         // Rename: field recognised by its dialog, set-text
         // verified next cycle before confirm. Never on
