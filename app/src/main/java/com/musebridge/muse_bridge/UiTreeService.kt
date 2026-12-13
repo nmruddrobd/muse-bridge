@@ -812,6 +812,7 @@ class UiTreeService : AccessibilityService() {
     private var lastCopyGateLogAt = 0L
     internal var renameSetAt = 0L
     internal var renameFailures = 0
+    internal var copyNameSeenAt = 0L
     // Post-authorize rescue (owner, 2026-12-13): after the
     // permission screens Google sometimes lands on a wrong
     private var lastRescueAt = 0L
@@ -833,15 +834,19 @@ class UiTreeService : AccessibilityService() {
      *  signed-in popup zoomed big; OK re-zooms, so the count
      *  restarts after OK and on every new page key. True =
      *  still zooming, caller returns this cycle. */
-    internal fun zoomGate(key: String): Boolean {
-        if (!zoomGate.needs(key)) return false
+    internal fun zoomOutBelowBar(): String {
         val dm = resources.displayMetrics
-        suppressTouchUntil = System.currentTimeMillis() + 2500
         val cy = (200 * dm.density).toInt()
             .coerceAtMost(dm.heightPixels / 3)
         val from = (dm.widthPixels * 0.72).toInt()
         val to = (dm.widthPixels * 0.22).toInt()
-        val r = pinchInternal(dm.widthPixels / 2, cy, from, to)
+        return pinchInternal(dm.widthPixels / 2, cy, from, to)
+    }
+
+    internal fun zoomGate(key: String): Boolean {
+        if (!zoomGate.needs(key)) return false
+        suppressTouchUntil = System.currentTimeMillis() + 2500
+        val r = zoomOutBelowBar()
         zoomGate.done(r.startsWith("OK"))
         BridgeLog.add(this, "Setup auto-action: zoom-out " +
             "${zoomGate.count}/3 ($key)")

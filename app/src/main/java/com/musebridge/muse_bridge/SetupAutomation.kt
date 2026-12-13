@@ -193,6 +193,31 @@ internal fun UiTreeService.runSetupSteps(
                 }
                 if (renameSetAt == 0L) {
                     suppressTouchUntil = now + 2500
+                    // Focus, select all, clear old text, then type "Muse Bridge".
+                    nameField.info.performAction(
+                        AccessibilityNodeInfo.ACTION_FOCUS)
+                    if (nameField.text.isNotEmpty()) {
+                        val sel = Bundle().apply {
+                            putInt(
+                                AccessibilityNodeInfo
+                                    .ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                            putInt(
+                                AccessibilityNodeInfo
+                                    .ACTION_ARGUMENT_SELECTION_END_INT,
+                                nameField.text.length)
+                        }
+                        nameField.info.performAction(
+                            AccessibilityNodeInfo
+                                .ACTION_SET_SELECTION, sel)
+                        val clearArgs = Bundle().apply {
+                            putCharSequence(
+                                AccessibilityNodeInfo
+                                    .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+                        }
+                        nameField.info.performAction(
+                            AccessibilityNodeInfo
+                                .ACTION_SET_TEXT, clearArgs)
+                    }
                     val args = Bundle().apply {
                         putCharSequence(
                             AccessibilityNodeInfo
@@ -205,7 +230,7 @@ internal fun UiTreeService.runSetupSteps(
                         renameSetAt = now
                         BridgeLog.add(this,
                             "Setup auto-action: rename " +
-                                "set-text, verifying")
+                                "cleared + set-text, verifying")
                         return
                     }
                     renameFailures++
@@ -222,6 +247,12 @@ internal fun UiTreeService.runSetupSteps(
             screen.contains(
                 "Copy of ${Config.SCRIPT_PROJECT_NAME}") &&
             !screen.contains("My Projects", true)) {
+            val now = System.currentTimeMillis()
+            if (copyNameSeenAt == 0L) {
+                copyNameSeenAt = now
+                return
+            }
+            if (now - copyNameSeenAt < 1_000L) return
             val nameNode = exact(
                 "Copy of ${Config.SCRIPT_PROJECT_NAME}")
                 ?: nodes.firstOrNull {
@@ -240,6 +271,8 @@ internal fun UiTreeService.runSetupSteps(
                     "name in the editor and rename it " +
                     "to exactly \"Muse Bridge\" — " +
                     "step 3 ticks only after that.")
+        } else {
+            copyNameSeenAt = 0L
         }
         // Home list check (owner sequence step 1/4):
         // real project first, copy second — both listed
@@ -314,13 +347,9 @@ internal fun UiTreeService.runSetupSteps(
             !screen.contains("Select type", true) &&
             !screen.contains("Who has access", true)
         if (inEditor && deployZoomOuts < 3) {
-            val dm = resources.displayMetrics
             suppressTouchUntil =
                 System.currentTimeMillis() + 2500
-            val r = pinchInternal(dm.widthPixels / 2,
-                (110 * dm.density).toInt(),
-                (230 * dm.density).toInt(),
-                (70 * dm.density).toInt())
+            val r = zoomOutBelowBar()
             if (r.startsWith("OK")) {
                 deployZoomOuts++
                 BridgeLog.add(this,
