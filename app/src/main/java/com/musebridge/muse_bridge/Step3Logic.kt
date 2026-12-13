@@ -9,10 +9,15 @@ package com.musebridge.muse_bridge
  *  "Make a copy" button is never searched for or tapped. */
 object Step3Logic {
 
-    fun isNoProjects(screen: String): Boolean =
-        screen.contains("No projects", true) ||
+    fun isNoProjects(screen: String): Boolean {
+        if (screen.contains("No projects in trash", true) ||
+            screen.contains("/home/trash", true) ||
+            screen.contains("VIEW MY PROJECTS", true))
+            return false
+        return screen.contains("No projects", true) ||
             screen.contains("No projects found", true) ||
             screen.contains("You have no projects", true)
+    }
 
     /** The copy URL alone does not always finish the copy:
      *  live 2026-12-13 it opened, but no copy was made —
