@@ -1153,21 +1153,25 @@ class UiTreeService : AccessibilityService() {
             it.text.contains(text, ignoreCase = true) }
 
         // Definitive negative evidence (owner, 2026-12-13):
-        // script home says "My Projects — No projects", so
+        // script home says "My Projects — No projects" (never
+        // Trash), so even if a stale scriptUrl was saved, the
+        // project is gone — clear Step 3 + Step 4 ticks.
         if (screen.contains("My Projects", true) &&
-            screen.contains("No projects", true) &&
-            !live && st.scriptUrl == null &&
+            Step3Logic.isNoProjects(screen) &&
+            !live &&
             (st.done(SetupState.STEP_SCRIPT) ||
                 st.done(SetupState.STEP_DEPLOYED) ||
-                st.scriptId != null)) {
+                st.scriptId != null ||
+                st.scriptUrl != null)) {
             st.unmark(SetupState.STEP_SCRIPT,
                 SetupState.STEP_DEPLOYED)
             st.scriptId = null
+            st.scriptUrl = null
             SetupState.save(this, st)
             copyHomeCheck = true; resetCopyListWait()
             BridgeLog.add(this,
-                "Setup auto-action: No projects — false " +
-                    "step-3 tick removed")
+                "Setup auto-action: No projects — cleared " +
+                    "step-3/step-4 ticks and stale URL")
         }
         // Explicit copy check on the empty list: "No
         // projects" is the loaded, empty list — open the
