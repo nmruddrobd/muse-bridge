@@ -960,7 +960,9 @@ class UiTreeService : AccessibilityService() {
             if (!n.isPassword &&
                 (text.isNotEmpty() || n.isCheckable || n.isEditable ||
                     (n.className?.toString() ?: "")
-                        .contains("Switch", true)))
+                        .contains("Switch", true) ||
+                    (n.isClickable && (n.className?.toString() ?: "")
+                        .contains("Button", true))))
                 out.add(ANode(text, rect.centerX(), rect.centerY(), n,
                     n.className?.toString() ?: ""))
             for (i in 0 until n.childCount) walk(n.getChild(i))

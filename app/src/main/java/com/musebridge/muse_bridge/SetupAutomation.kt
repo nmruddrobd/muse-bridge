@@ -572,15 +572,23 @@ internal fun UiTreeService.runSetupSteps(
             deployMenuTries = 0; deployMenuZoomStage = false
             deployUnknownCycles = 0
         }
-        exact("New deployment")?.let {
-            autoClick("new-deployment", it); return }
+        val deployDialogOpen = screen.contains("Select type", true) ||
+            screen.contains("Please select a deployment type", true) ||
+            screen.contains("Configuration", true)
+        if (!deployDialogOpen) {
+            exact("New deployment")?.let {
+                autoClick("new-deployment", it); return }
+        }
         // Deployment description (name): fill it when the
         // configuration dialog shows an empty editable
         // field, so the deployment is recognisable later.
-        if ((screen.contains("New deployment", true) ||
-                screen.contains("Configuration", true)) &&
-            (screen.contains("Who has access", true) ||
-                screen.contains("Execute as", true))) {
+        val inWebAppConfig = screen.contains("Configuration", true) &&
+            (screen.contains("New description", true) ||
+                screen.contains("Only myself", true) ||
+                screen.contains("Anyone", true) ||
+                screen.contains("Who has access", true) ||
+                screen.contains("Execute as", true))
+        if (inWebAppConfig) {
             val desc = nodes.firstOrNull {
                 it.info.isEditable && !it.info.isPassword &&
                     it.text.isBlank() }
@@ -605,42 +613,65 @@ internal fun UiTreeService.runSetupSteps(
         // Dialog zoom-out fallback (wait 1s, then max 3):
         // if a Deploy/Manage dialog is open but its expected
         // button isn't on screen yet.
-        val inDeployDialog = screen.contains("Select type", true) ||
+        val inDeployDialog = deployDialogOpen ||
             screen.contains("Who has access", true) ||
             screen.contains("Execute as", true) ||
             screen.contains("Manage deployments", true)
         if (inDeployDialog) {
             val expectedOk = (exact("Web app") ?: exact("Anyone")
-                ?: exact("Deploy") ?: exact("Edit")
-                ?: exact("Done"))?.let { onScreen(it) } == true
+                ?: exact("Select type") ?: exact("Deploy")
+                ?: exact("Edit") ?: exact("Done"))
+                ?.let { onScreen(it) } == true
             if (waitOrZoomOut("dialog-deploy", expectedOk))
                 return
         }
         if (screen.contains("Select type", true)) {
-            exact("Web app")?.let {
-                autoClick("type-web-app", it); return }
-            (contains("Select type") ?: exact("settings"))
-                ?.let { autoClick("select-type", it); return }
+            val webAppMenu = nodes.firstOrNull {
+                norm(it.text).equals("Web app", true) &&
+                    (it.info.isClickable ||
+                        it.className.contains("MenuItem", true))
+            }
+            if (webAppMenu != null) {
+                autoClick("type-web-app", webAppMenu,
+                    gestureFirst = true); return
+            }
+            if (screen.contains("Please select a deployment type", true) ||
+                !inWebAppConfig) {
+                val label = contains("Select type")
+                val gearBtn = if (label != null && label.cx > 0) {
+                    nodes.filter {
+                        it.info.isClickable &&
+                            it.className.contains("Button", true) &&
+                            it.cx > label.cx &&
+                            kotlin.math.abs(it.cy - label.cy) < 60
+                    }.minByOrNull { it.cx }
+                } else null
+                (gearBtn ?: exact("settings") ?: label)?.let {
+                    autoClick("select-type", it,
+                        gestureFirst = true); return
+                }
+            }
         }
-        // Execute as: Me (fix 2026-12-13 — was never
-        // selected). Dropdown showing another choice:
-        // open it; "Me" option showing: pick it.
-        if (screen.contains("Execute as", true)) {
+        // Execute as: Me (Spinner omits "Execute as" text on
+        // Chrome; match by Spinner value instead).
+        if (inWebAppConfig || screen.contains("Execute as", true)) {
             val meOpt = nodes.firstOrNull {
                 it.text.trim().equals("Me", true) ||
                     it.text.trim().startsWith("Me (", true) }
             val otherOpt = nodes.firstOrNull {
-                it.text.contains("User accessing", true) ||
-                    it.text.contains("Anyone with Google", true) }
+                it.text.contains("User accessing", true) }
             if (meOpt != null && otherOpt != null) {
-                autoClick("execute-as-me", meOpt); return
+                autoClick("execute-as-me", meOpt,
+                    gestureFirst = true); return
             }
             if (meOpt == null && otherOpt != null) {
-                autoClick("execute-as-dropdown", otherOpt)
-                return
+                autoClick("execute-as-dropdown", otherOpt,
+                    gestureFirst = true); return
             }
         }
-        if (screen.contains("Who has access", true)) {
+        // Who has access: Anyone (Chrome omits "Who has access"
+        // label and only exposes Spinner "Only myself").
+        if (inWebAppConfig || screen.contains("Who has access", true)) {
             val anyone = exact("Anyone")
                 ?: nodes.firstOrNull {
                     it.text.startsWith("Anyone", true) &&
@@ -651,10 +682,12 @@ internal fun UiTreeService.runSetupSteps(
                     it.text.contains("Only me", true) }
             if (anyone != null && onlyMe != null) {
                 // Dropdown open: choose Anyone.
-                autoClick("access-anyone", anyone); return
+                autoClick("access-anyone", anyone,
+                    gestureFirst = true); return
             }
             if (anyone == null && onlyMe != null) {
-                autoClick("access-dropdown", onlyMe); return
+                autoClick("access-dropdown", onlyMe,
+                    gestureFirst = true); return
             }
             if (anyone != null) {
                 // Anyone selected: final Deploy tap.
