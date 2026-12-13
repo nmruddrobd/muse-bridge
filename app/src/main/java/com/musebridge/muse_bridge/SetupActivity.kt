@@ -857,6 +857,11 @@ class SetupActivity : Activity() {
             Ui.ghostButton(cScript, "Copy bridge code again") {
                 copy("Muse Bridge script", ScriptSource.CODE_GS)
             }
+            Ui.ghostButton(cScript, "Check again") {
+                Store.put(this, Store.K_COPY_CHECK,
+                    System.currentTimeMillis().toString())
+                EmailPicker.open(this, "https://script.google.com/home")
+            }
         } else {
             if (st.scriptUrl != null) {
                 Ui.text(cScript, "⚠ A deployment link is already " +
