@@ -1,0 +1,774 @@
+package com.musebridge.muse_bridge
+
+import android.os.Bundle
+import android.view.accessibility.AccessibilityNodeInfo
+
+/** Steps 2, 3, 4, and 6 decision logic split from UiTreeService.kt
+ *  so both files stay well under the 2,000-line limit. */
+internal fun UiTreeService.runSetupSteps(
+    nodes: List<UiTreeService.ANode>,
+    screen: String,
+    email: String,
+    st: SetupState.State,
+    live: Boolean,
+    copyCheckArmed: Boolean
+) {
+    fun norm(s: String) =
+        s.trim().replace(Regex("\\s+"), " ")
+    fun exact(text: String) = nodes.firstOrNull {
+        val t = norm(it.text); val w = norm(text)
+        t.equals(w, true) ||
+            (t.startsWith(w, true) &&
+                t.length > w.length &&
+                !t[w.length].isLetterOrDigit()) }
+    fun contains(text: String) = nodes.firstOrNull {
+        it.text.contains(text, ignoreCase = true) }
+    val onTemplate = screen.contains(Config.TEMPLATE_SCRIPT_ID)
+
+    // Step 2: API toggle Off -> turn it On. Already On is
+    // detectApiOn's job; never touch an On toggle.
+    val apiPending = !st.done(SetupState.STEP_SCRIPT_API) ||
+        Store.get(this, Store.K_API_OFF) == "1" ||
+        Store.get(this, Store.K_API_AWAIT) != null
+    if (apiPending &&
+        screen.contains("Google Apps Script API")) {
+        // Own row only: combined text wins, else the
+        // lone On/Off nearest the API label. Another
+        // row's Off never vetoes (fix 2026-12-13).
+        val combinedOff = nodes.any {
+            Regex("""(?i)Google Apps Script API\W+Off\b""")
+                .containsMatchIn(it.text) }
+        val combinedOn = nodes.any {
+            Regex("""(?i)Google Apps Script API\W+On\b""")
+                .containsMatchIn(it.text) }
+        val labelNode = contains("Google Apps Script API")
+        val loneOn = nodes.filter {
+            it.text.equals("On", true) }
+            .minByOrNull {
+                kotlin.math.abs(it.cy - (labelNode?.cy ?: it.cy)) }
+        val loneOff = nodes.filter {
+            it.text.equals("Off", true) }
+            .minByOrNull {
+                kotlin.math.abs(it.cy - (labelNode?.cy ?: it.cy)) }
+        val offNear = loneOff != null &&
+            (loneOn == null ||
+                kotlin.math.abs(loneOff.cy - (labelNode?.cy ?: 0)) <
+                    kotlin.math.abs(loneOn.cy - (labelNode?.cy ?: 0)))
+        val off = combinedOff || (!combinedOn && offNear)
+        val on = combinedOn || (!combinedOff && loneOn != null &&
+            !offNear)
+        if (off && !on) {
+            // Detail page switch first, else the list row
+            // (opens the detail page; next cycle flips it).
+            val label = contains("Google Apps Script API")
+            // The switch itself first (isSwitch: Chrome
+            // web switches are not isCheckable — tapping
+            // the "Off" label instead changed nothing,
+            // live 2026-12-13), nearest the API label.
+            val toggle = nodes.filter {
+                it.isSwitch() && !it.info.isChecked }
+                .minByOrNull {
+                    kotlin.math.abs(it.cy - (label?.cy ?: it.cy)) }
+            val row = nodes.firstOrNull {
+                Regex("""(?i)Google Apps Script API\W+Off\b""")
+                    .containsMatchIn(it.text) }
+            val target = toggle ?: row ?: exact("Off")
+            if (target != null) {
+                autoClick("api-toggle-on", target); return
+            }
+        }
+        if (on) return // detectApiOn ticks + brings back
+        // Ambiguous/loading: do not block step 3 below.
+    }
+
+    // Step 3 — owner sequence (plan 2026-12-13): home
+    // check first; neither project there -> Make-a-copy
+    if (!live &&
+        (st.done(SetupState.STEP_SCRIPT_API) ||
+            copyCheckArmed) &&
+        !st.done(SetupState.STEP_SCRIPT) &&
+        st.scriptUrl == null) {
+        // Signed-in popup: dismiss only when it names the
+        // picked Gmail. Web dialog -> gesture-first.
+        if (screen.contains("currently signed in as", true) &&
+            screen.contains(email, true)) {
+            if (zoomGate("signed-in")) return
+            exact("OK")?.let {
+                // OK re-zooms the page (owner live):
+                // fresh zoom-out x3 before any button.
+                zoomGate.reset("after-signed-in")
+                autoClick("signed-in-ok", it,
+                    gestureFirst = true); return
+            }
+        }
+        // After OK / on template Overview / copy editor:
+        // zoom out x3 before Make-a-copy or rename taps.
+        val zoomKey = when {
+            zoomGate.key == "after-signed-in" ->
+                "after-signed-in"
+            onTemplate -> "template-overview"
+            screen.contains("Copy of " +
+                Config.SCRIPT_PROJECT_NAME) -> "copy-editor"
+            else -> null
+        }
+        if (zoomKey != null && zoomGate(zoomKey)) return
+        // Copy URL opened but copy not made (live
+        // 2026-12-13): Google's Make-a-copy dialog/page
+        // still needs its own button tapped.
+        if (Step3Logic.isMakeCopyPage(screen)) {
+            val star = nodes.firstOrNull {
+                it.text.contains("star", true) ||
+                    it.text.contains("favorite", true) }
+            val leftOfStar = if (star != null &&
+                screen.contains("Project Details", true) &&
+                screen.contains("Viewer", true)) {
+                nodes.filter {
+                    it.cx in 1 until star.cx &&
+                        kotlin.math.abs(it.cy - star.cy) < 60 &&
+                        !it.text.contains("Muse Bridge", true) &&
+                        !it.text.contains("Project Details", true)
+                }.maxByOrNull { it.cx }
+            } else null
+            (exact("Make a copy")
+                ?: contains("Make a copy")
+                ?: contains("Copy project")
+                ?: leftOfStar)?.let {
+                autoClick("make-a-copy-dialog", it,
+                    gestureFirst = true); return
+            }
+        }
+        // Rename: field recognised by its dialog, set-text
+        // verified next cycle before confirm. Never on
+        // the template; "Copy of ..." never ticks.
+        val confirm = exact("Rename") ?: exact("OK")
+        val nameField = nodes.firstOrNull {
+            Step3Logic.isRenameField(it.text,
+                it.info.isEditable && !it.info.isPassword,
+                confirm != null) }
+        if (!onTemplate && nameField != null) {
+            if (nameField.text.equals(
+                    Config.SCRIPT_PROJECT_NAME, true)) {
+                renameSetAt = 0L; renameFailures = 0
+                if (confirm != null) {
+                    autoClick("rename-confirm", confirm,
+                        gestureFirst = true); return
+                }
+            } else {
+                val now = System.currentTimeMillis()
+                if (renameSetAt > 0 &&
+                    now - renameSetAt >= 1_000) {
+                    // Set-text claimed success but the
+                    // field still reads "Copy of ...":
+                    // failure — touch the field, retry.
+                    renameSetAt = 0L; renameFailures++
+                    BridgeLog.add(this, "Setup auto-action " +
+                        "ineffective: rename set-text " +
+                        "($renameFailures/3)")
+                    if (renameFailures >= 3) {
+                        renameFailures = 0
+                        autoNotify("rename-stuck",
+                            "Rename needs your hand",
+                            "The rename box still says " +
+                                "\"Copy of Muse Bridge\". " +
+                                "Rename it to exactly " +
+                                "\"Muse Bridge\" — step 3 " +
+                                "ticks only after that.")
+                    } else {
+                        autoClick("rename-field", nameField,
+                            gestureFirst = true)
+                    }
+                    return
+                }
+                if (renameSetAt == 0L) {
+                    suppressTouchUntil = now + 2500
+                    val args = Bundle().apply {
+                        putCharSequence(
+                            AccessibilityNodeInfo
+                                .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                            Config.SCRIPT_PROJECT_NAME)
+                    }
+                    if (nameField.info.performAction(
+                            AccessibilityNodeInfo
+                                .ACTION_SET_TEXT, args)) {
+                        renameSetAt = now
+                        BridgeLog.add(this,
+                            "Setup auto-action: rename " +
+                                "set-text, verifying")
+                        return
+                    }
+                    renameFailures++
+                    autoClick("rename-field", nameField,
+                        gestureFirst = true); return
+                }
+                return // verifying: wait for next cycle
+            }
+        }
+        // No dialog yet: tap the copy's name to open
+        // rename (gesture-first web row). Stuck rename
+        // never freezes the list check below.
+        if (!onTemplate && nameField == null &&
+            screen.contains(
+                "Copy of ${Config.SCRIPT_PROJECT_NAME}") &&
+            !screen.contains("My Projects", true)) {
+            val nameNode = exact(
+                "Copy of ${Config.SCRIPT_PROJECT_NAME}")
+                ?: nodes.firstOrNull {
+                    it.text.contains(
+                        "Copy of " +
+                            Config.SCRIPT_PROJECT_NAME,
+                        true) && it.text.length < 60 }
+            if (nameNode != null) {
+                autoClick("rename-copy", nameNode,
+                    gestureFirst = true); return
+            }
+            autoNotify("rename-stuck",
+                "Rename needs your hand",
+                "Your copy is still named \"Copy of " +
+                    "Muse Bridge\". Tap the project " +
+                    "name in the editor and rename it " +
+                    "to exactly \"Muse Bridge\" — " +
+                    "step 3 ticks only after that.")
+        }
+        // Home list check (owner sequence step 1/4):
+        // real project first, copy second — both listed
+        // must not stall. Opening a row is gesture-first.
+        if ((screen.contains("New project", true) ||
+                screen.contains("My Projects", true)) &&
+            !screen.contains("doPost")) {
+            val row = exact(Config.SCRIPT_PROJECT_NAME)
+                ?: nodes.firstOrNull {
+                    it.text.startsWith(
+                        "${Config.SCRIPT_PROJECT_NAME} -",
+                        true) }
+                ?: nodes.firstOrNull {
+                    it.text.startsWith(
+                        "Copy of " +
+                            Config.SCRIPT_PROJECT_NAME,
+                        true) }
+            if (row != null) {
+                copyHomeCheck = false; resetCopyListWait()
+                Store.remove(this, Store.K_COPY_CHECK)
+                autoClick("open-existing-project", row,
+                    gestureFirst = true); return
+            }
+            if (copyHomeCheck || copyCheckArmed ||
+                st.done(SetupState.STEP_SCRIPT_API)) {
+                // Time-based wait (not cycles): list
+                // first seen at T, URL only if no row by
+                // T+4s and fingerprint stable >=1s.
+                val now = System.currentTimeMillis()
+                val hash = nodes.joinToString("|") {
+                    it.text }.hashCode()
+                if (copyListFirstSeenAt == 0L) {
+                    copyListFirstSeenAt = now
+                    copyListStableSince = now
+                    copyListHash = hash
+                } else if (hash != copyListHash) {
+                    copyListHash = hash
+                    copyListStableSince = now
+                }
+                if (Step3Logic.listWaitReady(
+                        copyListFirstSeenAt,
+                        copyListStableSince, now,
+                        Step3Logic.isNoProjects(screen)))
+                    openCopyLink("list-check-empty")
+                return
+            }
+        }
+        // Hold the cycle only on step-3 screens; other
+        // screens fall through to later steps. A
+        // "Make a copy" button on screen is ignored.
+        if (onTemplate ||
+            screen.contains("My Projects", true) ||
+            screen.contains("New project", true) ||
+            screen.contains(
+                "Copy of ${Config.SCRIPT_PROJECT_NAME}"))
+            return
+    }
+
+    // Step 4: deploy selections. Consent stops above.
+    if (!live && st.done(SetupState.STEP_SCRIPT) &&
+        !st.done(SetupState.STEP_DEPLOYED) &&
+        st.scriptUrl == null) {
+        // Zoom out x3 first (owner): code markers must
+        // not gate Deploy; name+Deploy still show.
+        val inEditor = screen.contains(
+            Config.SCRIPT_PROJECT_NAME) &&
+            (exact("Deploy") != null ||
+                screen.contains("doPost") ||
+                screen.contains("BRIDGE_VERSION") ||
+                screen.contains("Project Details", true)) &&
+            exact("New deployment") == null &&
+            !screen.contains("Select type", true) &&
+            !screen.contains("Who has access", true)
+        if (inEditor && deployZoomOuts < 3) {
+            val dm = resources.displayMetrics
+            suppressTouchUntil =
+                System.currentTimeMillis() + 2500
+            val r = pinchInternal(dm.widthPixels / 2,
+                (110 * dm.density).toInt(),
+                (230 * dm.density).toInt(),
+                (70 * dm.density).toInt())
+            if (r.startsWith("OK")) {
+                deployZoomOuts++
+                BridgeLog.add(this,
+                    "Setup auto-action: deploy zoom-out " +
+                        "$deployZoomOuts/3")
+            } else {
+                // Pinch refused: do not loop on it —
+                // count it done and move on to Deploy.
+                deployZoomOuts = 3
+            }
+            return
+        }
+        // Web link, path 1+2: read the /exec URL straight
+        // from the screen (success dialog on the second
+        val execFound = Regex(
+            """script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
+            .find(screen.replace(Regex("\\s+"), ""))?.value
+            ?.let { BridgeClient.cleanScriptUrl("https://$it") }
+        if (execFound != null) {
+            st.scriptUrl = execFound
+            st.mark(SetupState.STEP_DEPLOYED)
+            SetupState.save(this, st)
+            checkManageFirst = false; manageCycles = 0
+            BridgeLog.add(this,
+                "Setup auto-action: exec URL captured")
+            autoNotify("exec-captured", "Deployment link found",
+                "The app read your Web app link by itself " +
+                    "and is connecting the bridge now.")
+            exact("Copy")?.let {
+                autoClick("copy-exec-url", it) }
+            return
+        }
+        // Back on script home (e.g. after a rescue):
+        // open the existing project row ourselves so the
+        // deploy cycle restarts without the user's hand.
+        // Never "New project" — that would duplicate.
+        if (!inEditor &&
+            screen.contains("New project", true) &&
+            !screen.contains("doPost")) {
+            val row = exact(Config.SCRIPT_PROJECT_NAME)
+            if (row != null) {
+                autoClick("deploy-open-project", row); return
+            }
+            // Script home without our project: wrong
+            // account, or the copy is not here. Stop and
+            // say so — never create a duplicate project.
+            autoNotify("deploy-wrong-account",
+                "Setup needs your hand",
+                "This script home has no \"Muse Bridge\" " +
+                    "project — it may be the wrong account. " +
+                    "Open it under $email (the Gmail picked " +
+                    "in setup). The app will not create a " +
+                    "duplicate project.")
+            return
+        }
+        // Web link, path 2: after a rescue, look in
+        // Manage deployments before any New deployment —
+        // the first attempt may already have created it.
+        if (checkManageFirst) {
+            val manage = exact("Manage deployments")
+            val menuOpen = exact("New deployment") != null
+            if (manage != null && menuOpen) {
+                autoClick("manage-deployments", manage)
+                return
+            }
+            if (screen.contains("Manage deployments", true) &&
+                !menuOpen) {
+                manageCycles++
+                val empty = screen.contains(
+                    "No deployments", true) ||
+                    screen.contains("no deployment", true)
+                // A deployment row (name or Web app) with
+                // no URL showing yet: open it to reveal
+                // the /exec link / Copy button.
+                val row = exact(Config.SCRIPT_PROJECT_NAME)
+                    ?: exact("Web app")
+                if (!empty && row != null &&
+                    manageCycles <= 4) {
+                    autoClick("manage-open-row", row)
+                    return
+                }
+                if (empty || manageCycles > 4) {
+                    // Nothing there: permission is already
+                    // granted, so a fresh Deploy now reaches
+                    // the success dialog. Go back and let
+                    // the normal deploy cycle run.
+                    checkManageFirst = false
+                    manageCycles = 0
+                    suppressTouchUntil =
+                        System.currentTimeMillis() + 2500
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    return
+                }
+                return
+            }
+        }
+        if (exact("New deployment") != null) {
+            deployMenuTries = 0; deployMenuZoomStage = false
+            deployUnknownCycles = 0
+        }
+        exact("New deployment")?.let {
+            autoClick("new-deployment", it); return }
+        // Deployment description (name): fill it when the
+        // configuration dialog shows an empty editable
+        // field, so the deployment is recognisable later.
+        if (screen.contains("Who has access", true) ||
+            screen.contains("Execute as", true)) {
+            val desc = nodes.firstOrNull {
+                it.info.isEditable && !it.info.isPassword &&
+                    it.text.isBlank() }
+            if (desc != null) {
+                suppressTouchUntil =
+                    System.currentTimeMillis() + 2500
+                val args = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo
+                            .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        Config.SCRIPT_PROJECT_NAME)
+                }
+                if (desc.info.performAction(
+                        AccessibilityNodeInfo.ACTION_SET_TEXT,
+                        args)) {
+                    BridgeLog.add(this,
+                        "Setup auto-action: deploy name")
+                    return
+                }
+            }
+        }
+        if (screen.contains("Select type", true)) {
+            exact("Web app")?.let {
+                autoClick("type-web-app", it); return }
+            (contains("Select type") ?: exact("settings"))
+                ?.let { autoClick("select-type", it); return }
+        }
+        // Execute as: Me (fix 2026-12-13 — was never
+        // selected). Dropdown showing another choice:
+        // open it; "Me" option showing: pick it.
+        if (screen.contains("Execute as", true)) {
+            val meOpt = nodes.firstOrNull {
+                it.text.trim().equals("Me", true) ||
+                    it.text.trim().startsWith("Me (", true) }
+            val otherOpt = nodes.firstOrNull {
+                it.text.contains("User accessing", true) ||
+                    it.text.contains("Anyone with Google", true) }
+            if (meOpt != null && otherOpt != null) {
+                autoClick("execute-as-me", meOpt); return
+            }
+            if (meOpt == null && otherOpt != null) {
+                autoClick("execute-as-dropdown", otherOpt)
+                return
+            }
+        }
+        if (screen.contains("Who has access", true)) {
+            val anyone = exact("Anyone")
+                ?: nodes.firstOrNull {
+                    it.text.startsWith("Anyone", true) &&
+                        !it.text.contains("Google account", true) &&
+                        it.text.length < 40 }
+            val onlyMe = nodes.firstOrNull {
+                it.text.contains("Only myself", true) ||
+                    it.text.contains("Only me", true) }
+            if (anyone != null && onlyMe != null) {
+                // Dropdown open: choose Anyone.
+                autoClick("access-anyone", anyone); return
+            }
+            if (anyone == null && onlyMe != null) {
+                autoClick("access-dropdown", onlyMe); return
+            }
+            if (anyone != null) {
+                // Anyone selected: final Deploy tap.
+                exact("Deploy")?.let {
+                    autoClick("deploy-final", it); return }
+            }
+            return
+        }
+        if (inEditor) {
+            deployUnknownCycles = 0
+            val deployBtn = exact("Deploy")
+            if (deployBtn == null) {
+                // Editor loaded but no Deploy button in
+                // the tree (zoom pushed it off-screen):
+                // one more pinch, then stop and tell.
+                if (!deployMenuZoomStage) {
+                    deployMenuZoomStage = true
+                    val dm = resources.displayMetrics
+                    suppressTouchUntil =
+                        System.currentTimeMillis() + 2500
+                    pinchInternal(dm.widthPixels / 2,
+                        (110 * dm.density).toInt(),
+                        (230 * dm.density).toInt(),
+                        (70 * dm.density).toInt())
+                    BridgeLog.add(this,
+                        "Setup auto-action: deploy " +
+                            "button search zoom-out")
+                    return
+                }
+                autoNotify("deploy-no-button",
+                    "Setup needs your hand",
+                    "Your editor is open but the app " +
+                        "cannot see the blue \"Deploy\" " +
+                        "button (top right) — zoom may " +
+                        "have pushed it off-screen. Pinch " +
+                        "out below the address bar, then " +
+                        "tap Deploy; the app takes over " +
+                        "from the menu.")
+                return
+            }
+            if (deployMenuZoomStage) {
+                // Last tap brought no menu: zoom out once
+                // more (menu may open off-screen), then
+                // the next cycle taps Deploy again.
+                deployMenuZoomStage = false
+                val dm = resources.displayMetrics
+                suppressTouchUntil =
+                    System.currentTimeMillis() + 2500
+                pinchInternal(dm.widthPixels / 2,
+                    (110 * dm.density).toInt(),
+                    (230 * dm.density).toInt(),
+                    (70 * dm.density).toInt())
+                BridgeLog.add(this,
+                    "Setup auto-action: deploy menu " +
+                        "search zoom-out")
+                return
+            }
+            if (deployMenuTries >= 3) {
+                autoNotify("deploy-menu-stuck",
+                    "Setup needs your hand",
+                    "The app tapped \"Deploy\" 3 times " +
+                        "but the \"New deployment\" menu " +
+                        "did not appear. Please tap the " +
+                        "blue Deploy button (top right of " +
+                        "the editor) yourself — the app " +
+                        "keeps watching and continues " +
+                        "from the menu.")
+                return
+            }
+            deployMenuTries++
+            deployMenuZoomStage = true
+            // Direct click, not autoClick: the 3-try
+            // limit and zoom-between-tries live here.
+            suppressTouchUntil =
+                System.currentTimeMillis() + 2500
+            val canGesture =
+                deployBtn.cx > 0 && deployBtn.cy > 0
+            var ok = false
+            if (deployMenuTries >= 2 && canGesture)
+                ok = gesture(deployBtn.cx, deployBtn.cy, 60)
+            if (!ok) {
+                var target: AccessibilityNodeInfo? =
+                    deployBtn.info
+                while (target != null && !target.isClickable)
+                    target = target.parent
+                ok = target?.performAction(
+                    AccessibilityNodeInfo.ACTION_CLICK) == true ||
+                    (canGesture &&
+                        gesture(deployBtn.cx, deployBtn.cy, 60))
+            }
+            if (ok) BridgeLog.add(this,
+                "Setup auto-action: deploy-menu " +
+                    "$deployMenuTries/3")
+            return
+        }
+        // Step 4 pending but this screen is none of
+        // editor / home / dialog: editor still loading,
+        // or a wrong page. Wait and re-read for a while,
+        // then stop and say where it is stuck.
+        deployUnknownCycles++
+        if (deployUnknownCycles > 10) {
+            autoNotify("deploy-unknown-screen",
+                "Setup needs your hand",
+                "The app cannot recognise this screen " +
+                    "as your bridge editor — it may still " +
+                    "be loading, or it is the wrong " +
+                    "account/page. Open your \"Muse " +
+                    "Bridge\" project under $email; " +
+                    "the app continues from there.")
+        }
+        return
+    }
+
+    // Step 6: Firebase sub-steps (live bridge only).
+    // Fix 2026-12-13: sub-steps no longer return
+    // unconditionally — one missed sub-tick must not
+    // close everything after it. Each block acts only
+    // on its own screen and otherwise falls through.
+    if (!live) return
+    val fbUrl = st.fbUrl
+    // 6.1 console open: marker on the foreground screen
+    // is proof; tick it here too, not only in wizard.
+    if (!st.done(SetupState.STEP_FB_CONSOLE) &&
+        (screen.contains("console.firebase.google.com", true) ||
+            screen.contains("Firebase console", true) ||
+            screen.contains("Create a project", true) ||
+            screen.contains("Project overview", true))) {
+        st.mark(SetupState.STEP_FB_CONSOLE)
+        SetupState.save(this, st)
+    }
+    // 6.2 existing project card; creation only once the
+    // user is already on the create screens (duplicate
+    // safety: never start creating from the list).
+    if (!st.done(SetupState.STEP_FB_PROJECT) &&
+        screen.contains("Firebase", true) &&
+        !screen.contains("Project overview", true) &&
+        !screen.contains("Realtime Database", true)) {
+        val createScreen =
+            screen.contains("Create a project", true) ||
+                screen.contains("project name", true)
+        val card = nodes.filter {
+            it.text.contains(
+                Config.FIREBASE_PROJECT_NAME, true) &&
+                !it.text.contains("console", true) &&
+                !it.text.contains("http", true) &&
+                it.text.length < 80 }
+            .minByOrNull { it.text.length }
+        if (card != null && !createScreen) {
+            autoClick("fb-open-project", card); return
+        }
+        if (createScreen) {
+            val nameField = nodes.firstOrNull {
+                it.info.isEditable && !it.info.isPassword }
+            if (nameField != null &&
+                !nameField.text.equals(
+                    Config.FIREBASE_PROJECT_NAME, true) &&
+                nameField.text.isNotBlank() &&
+                !nameField.text.contains("project", true)) {
+                return // user typed something else: their call
+            }
+            if (nameField != null && nameField.text.isBlank()) {
+                suppressTouchUntil =
+                    System.currentTimeMillis() + 2500
+                val args = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo
+                            .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        Config.FIREBASE_PROJECT_NAME)
+                }
+                if (nameField.info.performAction(
+                        AccessibilityNodeInfo.ACTION_SET_TEXT,
+                        args)) {
+                    BridgeLog.add(this,
+                        "Setup auto-action: fb name")
+                    return
+                }
+            }
+            val analytics = contains("Google Analytics")
+            val toggle = nodes.filter {
+                it.isSwitch() && it.info.isChecked &&
+                    !it.text.contains("terms", true) &&
+                    !it.text.contains("agree", true) }
+                .minByOrNull {
+                    kotlin.math.abs(
+                        it.cy - (analytics?.cy ?: it.cy)) }
+            if (analytics != null && toggle != null &&
+                kotlin.math.abs(toggle.cy - analytics.cy) < 250) {
+                autoClick("fb-analytics-off", toggle); return
+            }
+            exact("Create project")?.let {
+                if (screen.contains(
+                        Config.FIREBASE_PROJECT_NAME)) {
+                    autoClick("fb-create-project", it); return
+                } }
+            exact("Continue")?.let {
+                if (screen.contains(
+                        Config.FIREBASE_PROJECT_NAME)) {
+                    autoClick("fb-create-continue", it); return
+                } }
+        }
+    }
+    if (screen.contains("Project overview", true) &&
+        !st.done(SetupState.STEP_FB_PROJECT)) {
+        st.mark(SetupState.STEP_FB_CONSOLE)
+        st.mark(SetupState.STEP_FB_PROJECT)
+        SetupState.save(this, st)
+    }
+    // 6.3 database creation sequence; Data+Rules tabs
+    // on the database page are proof it exists.
+    if (screen.contains("Realtime Database", true) &&
+        screen.contains("Data", true) &&
+        screen.contains("Rules", true) &&
+        !st.done(SetupState.STEP_FB_DATABASE)) {
+        st.mark(SetupState.STEP_FB_CONSOLE)
+        st.mark(SetupState.STEP_FB_PROJECT)
+        st.mark(SetupState.STEP_FB_DATABASE)
+        SetupState.save(this, st)
+    }
+    if (!st.done(SetupState.STEP_FB_DATABASE) &&
+        screen.contains("Realtime Database", true)) {
+        exact("Create database")?.let {
+            autoClick("fb-create-database", it); return }
+        if (screen.contains("locked mode", true)) {
+            val locked = nodes.firstOrNull {
+                it.text.contains("Start in locked mode", true) }
+            if (locked != null && !locked.info.isChecked &&
+                locked.info.isCheckable) {
+                autoClick("fb-locked-mode", locked); return
+            }
+            exact("Enable")?.let {
+                autoClick("fb-database-enable", it); return }
+        }
+        // Next only inside the creation dialog, never
+        // as a stray button on another screen.
+        if (screen.contains("Create database", true) ||
+            screen.contains("locked mode", true) ||
+            screen.contains("database location", true))
+            exact("Next")?.let {
+                autoClick("fb-database-next", it); return }
+    }
+    // 6.4 link on screen: wizard captures it; Copy helps.
+    if (!st.done(SetupState.STEP_FB_URL) && fbUrl == null &&
+        Regex("""firebaseio\.com|firebasedatabase\.app""")
+            .containsMatchIn(screen)) {
+        exact("Copy")?.let {
+            autoClick("fb-copy-url", it); return }
+    }
+    // 6.5 rules: fill the editor first — Publish may
+    // only appear after editing (fix 2026-12-13).
+    if (!st.done(SetupState.STEP_FB_RULES) &&
+        screen.contains("Rules", true)) {
+        val publish = exact("Publish")
+        val editor = nodes.firstOrNull {
+            it.info.isEditable && !it.info.isPassword &&
+                (it.text.contains("rules", true) ||
+                    it.text.contains(".read", true) ||
+                    it.text.contains("auth", true)) }
+        if (editor != null &&
+            !screen.contains("\$hash.length")) {
+            suppressTouchUntil =
+                System.currentTimeMillis() + 2500
+            val args = Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo
+                        .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    BridgeClient.fbRules())
+            }
+            if (editor.info.performAction(
+                    AccessibilityNodeInfo.ACTION_SET_TEXT,
+                    args)) {
+                BridgeLog.add(this,
+                    "Setup auto-action: fb rules fill")
+                return
+            }
+            autoNotify("fb-rules-paste",
+                "Paste the rules",
+                "The app could not fill the rules box. " +
+                    "The rules are on your clipboard — " +
+                    "tap inside the box, select all, " +
+                    "paste, then Publish.")
+            return
+        }
+        if (editor == null && publish == null &&
+            !screen.contains("\$hash.length")) {
+            // Rules page but no editor yet: open Edit.
+            exact("Edit rules")?.let {
+                autoClick("fb-rules-edit", it); return }
+            exact("Edit")?.let {
+                autoClick("fb-rules-edit", it); return }
+        }
+        if (publish != null &&
+            screen.contains("\$hash.length")) {
+            autoClick("fb-rules-publish", publish); return
+        }
+    }
+}
