@@ -178,15 +178,20 @@ class SetupActivity : Activity() {
                     (kotlin.math.abs(it.second - apiRow.second) < 160 &&
                         it.third)
             }))
-        // Step 3 marker: bridge code visible in the editor.
-        // Only the code itself proves step 3 — a project name
-        // or a Deploy button on screen does not. Guard: the
-        // template's own editor / "Make a copy" dialog also
-        // shows the code, but that is not the user's copy yet —
-        // while "Make a copy" is on screen, never tick from it.
-        val codeSeen = (screen.contains("doPost") ||
-            screen.contains("function doGet")) &&
-            !screen.contains("Make a copy", ignoreCase = true)
+        // Step 3 marker (owner-approved logic 2026-12-13):
+        // BOTH must be on screen — the editor project named
+        // "Muse Bridge" AND bridge code markers (doPost /
+        // BRIDGE_VERSION). Name alone, code alone, a wrong
+        // project, or the Make-a-copy screen alone never ticks.
+        // Guards: the template's own editor also shows name +
+        // code, but that is not the user's copy yet — while
+        // "Make a copy" is on screen, or the address bar shows
+        // the template's own script ID, never tick from it.
+        val codeSeen = screen.contains(Config.SCRIPT_PROJECT_NAME) &&
+            (screen.contains("doPost") ||
+                screen.contains("BRIDGE_VERSION")) &&
+            !screen.contains("Make a copy", ignoreCase = true) &&
+            !screen.contains(Config.TEMPLATE_SCRIPT_ID)
         // Step 4 marker: a deployment URL on screen or clipboard.
         // Only a real /exec URL proves deployment.
         val deploySeen = clipScriptUrl != null ||
@@ -419,6 +424,13 @@ class SetupActivity : Activity() {
                     "(blue) and the app ticks it by itself.",
                 SetupActivity::class.java, autoCancel = true)
         }
+        // Proof broken = tick off (owner-approved logic
+        // 2026-12-13, every step): only definitive negative
+        // evidence un-ticks — API seen OFF (above), Firebase
+        // test refused (testFirebase). A marker simply not
+        // being on the current screen is NOT proof of breakage
+        // (the user may be on another page), so it never
+        // un-ticks by itself.
         if (apiSeenOn) {
             if (Store.get(this, Store.K_API_OFF) == "1") {
                 Store.remove(this, Store.K_API_OFF)
