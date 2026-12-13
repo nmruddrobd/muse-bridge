@@ -1125,9 +1125,11 @@ class UiTreeService : AccessibilityService() {
                                 "Apps Script project") }
                 if (row != null) {
                     copyHomeCheck = false; copyHomeCycles = 0
+                    Store.remove(this, Store.K_COPY_CHECK)
                     autoClick("open-existing-project", row); return
                 }
-                if (copyHomeCheck) {
+                if (copyHomeCheck ||
+                    Store.get(this, Store.K_COPY_CHECK) == "1") {
                     // Give the project list a couple of
                     // cycles to load before concluding no
                     // copy exists; only then retry the
@@ -1136,6 +1138,7 @@ class UiTreeService : AccessibilityService() {
                     if (copyHomeCycles >= 3) {
                         copyHomeCheck = false
                         copyHomeCycles = 0
+                        Store.remove(this, Store.K_COPY_CHECK)
                         suppressTouchUntil =
                             System.currentTimeMillis() + 2500
                         BridgeLog.add(this,

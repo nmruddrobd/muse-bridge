@@ -27,8 +27,12 @@ If the user touches the screen themselves, automation pauses
    the app taps the toggle On itself, then ticks only when it
    sees "On". Page not open: the wizard button opens it.
 3. **Copy** — first system, restored by owner decision
-   2026-12-13 (no winding detours): "Make a copy in my
-   account" opens the template's direct Make-a-copy link
+   2026-12-13 (no winding detours), with a file-list check
+   BEFORE copying: "Make a copy in my account" first opens
+   script home under the picked Gmail — "Muse Bridge"
+   already there means open that and tick, no copy;
+   "Copy of Muse Bridge" means rename it and tick; only
+   if neither exists does the direct Make-a-copy link open:
    script.google.com/d/<template-id>/edit?newcopy=true
    + authuser=<picked email>. No AccountChooser, no
    Overview copy-icon navigation. Even if Google then

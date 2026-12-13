@@ -833,8 +833,11 @@ class SetupActivity : Activity() {
                 "bridge script in your account — the code comes " +
                 "with it, nothing to paste:")
             val scriptSteps = listOf(
-                "Tap “Make a copy in my account” below — it " +
-                "opens under $email. If Google asks you to " +
+                "Tap “Make a copy in my account” below — " +
+                "the app first checks your file list " +
+                "under $email: if \"Muse Bridge\" is " +
+                "already there it opens that instead of " +
+                "copying again. If Google asks you to " +
                 "sign in, sign in as $email.",
                 "Google makes your copy. If a name box " +
                 "appears, name it exactly " +
@@ -855,18 +858,24 @@ class SetupActivity : Activity() {
                 Ui.text(cScript, "${i + 1}.  $t", 14.5f, p.text)
             }
             Ui.primaryButton(cScript, "Make a copy in my account") {
-                // First system (owner, 2026-12-13): direct
-                // Make-a-copy link + authuser=<picked>. No
-                // AccountChooser / Overview detour.
+                // Before copying, check the file list
+                // (owner, 2026-12-13): open script home
+                // under the picked Gmail first. The
+                // automation opens an existing "Muse
+                // Bridge" (tick, no copy), renames a
+                // "Copy of Muse Bridge", and only if
+                // neither exists opens the direct
+                // Make-a-copy link. No duplicate.
+                Store.put(this, Store.K_COPY_CHECK, "1")
                 EmailPicker.open(this,
-                    Config.TEMPLATE_COPY_URL)
+                    "https://script.google.com/home")
             }
             Ui.ghostButton(cScript, "Check — I made my copy ✓") {
                 verifyManual(SetupState.STEP_SCRIPT,
                     "the app has not seen your own \"Muse " +
                         "Bridge\" project yet. Open your " +
                         "\"${Config.SCRIPT_PROJECT_NAME}\" project " +
-                        "so its code is on screen.") {
+                        "so its name is on screen.") {
                     EmailPicker.open(this,
                         "https://script.google.com/home")
                 }
