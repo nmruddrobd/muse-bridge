@@ -674,21 +674,20 @@ internal fun UiTreeService.runSetupSteps(
         // Who has access: Anyone (Chrome omits "Who has access"
         // label and only exposes Spinner "Only myself").
         if (inWebAppConfig || screen.contains("Who has access", true)) {
-            val anyone = exact("Anyone")
-                ?: nodes.firstOrNull {
-                    it.text.startsWith("Anyone", true) &&
-                        !it.text.contains("Google account", true) &&
-                        it.text.length < 40 }
-            val onlyMe = nodes.firstOrNull {
+            val anyone = nodes.firstOrNull {
+                norm(it.text).equals("Anyone", true) }
+            val wrongAccess = nodes.firstOrNull {
                 it.text.contains("Only myself", true) ||
-                    it.text.contains("Only me", true) }
-            if (anyone != null && onlyMe != null) {
-                // Dropdown open: choose Anyone.
+                    it.text.contains("Only me", true) ||
+                    it.text.contains("Anyone with Google", true) }
+            if (anyone != null && wrongAccess != null) {
+                // Dropdown open: choose exact "Anyone" (never
+                // "Anyone with Google account").
                 autoClick("access-anyone", anyone,
                     gestureFirst = true); return
             }
-            if (anyone == null && onlyMe != null) {
-                autoClick("access-dropdown", onlyMe,
+            if (anyone == null && wrongAccess != null) {
+                autoClick("access-dropdown", wrongAccess,
                     gestureFirst = true); return
             }
             if (anyone != null) {
