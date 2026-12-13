@@ -40,9 +40,14 @@ object Config {
     const val TEMPLATE_SCRIPT_ID =
         "18zym-Y55iCcUC33uYJFtweEcKKDipNHdoiaESFn7FfU4n70v6CFMVhrU"
 
-    /** Direct Make-a-copy URL (the first system, v0.12.60).
+    /** Template Overview URL — live-proven 2026-12-13:
+     *  /d/<id>/edit?newcopy=true (+authuser, and /u/2/ form)
+     *  opens "unable to open" and makes NO copy; the
+     *  Overview page opens under the picked account and
+     *  its "Make a copy" icon creates the copy (then the
+     *  broken redirect, home check finds it).
      *  EmailPicker.open appends authuser=<picked email>. */
     const val TEMPLATE_COPY_URL =
-        "https://script.google.com/d/" +
-            TEMPLATE_SCRIPT_ID + "/edit?newcopy=true"
+        "https://script.google.com/home/projects/" +
+            TEMPLATE_SCRIPT_ID
 }

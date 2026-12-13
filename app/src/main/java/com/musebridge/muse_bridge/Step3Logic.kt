@@ -10,8 +10,21 @@ package com.musebridge.muse_bridge
 object Step3Logic {
 
     fun isNoProjects(screen: String): Boolean =
-        screen.contains("My Projects", true) &&
-            screen.contains("No projects", true)
+        screen.contains("No projects", true) ||
+            screen.contains("No projects found", true) ||
+            screen.contains("You have no projects", true)
+
+    /** The copy URL alone does not always finish the copy:
+     *  live 2026-12-13 it opened, but no copy was made —
+     *  Google can land on a Make-a-copy dialog / template
+     *  page whose own "Make a copy" button still needs the
+     *  tap. Recognise that page so automation taps it. */
+    fun isMakeCopyPage(screen: String): Boolean =
+        screen.contains(Config.TEMPLATE_SCRIPT_ID) ||
+            screen.contains("Copy document", true) ||
+            (screen.contains(Config.SCRIPT_PROJECT_NAME) &&
+                screen.contains("Make a copy", true) &&
+                !screen.contains("My Projects", true))
 
     /** Tick proof: the user's OWN project named exactly
      *  "Muse Bridge" (list row or editor), never the template

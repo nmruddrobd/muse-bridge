@@ -172,10 +172,6 @@ class UiTreeService : AccessibilityService() {
             val off = combinedOff || (!combinedOn && loneOffNear)
             // Turned OFF later (owner's question 2026-12-13):
             // the app must know and say so — step 2 un-ticks,
-            // the map stops claiming all-ready, and turning it
-            // back ON re-ticks and returns here by itself.
-            // No auto-return on OFF: the user is on the very
-            // page where they fix it.
             if (off) {
                 Store.put(this, Store.K_API_SEEN_AT,
                     System.currentTimeMillis().toString())
@@ -200,10 +196,6 @@ class UiTreeService : AccessibilityService() {
             val awaiting = Store.get(this, Store.K_API_AWAIT) != null
             // Root cause of "On but nothing happened"
             // (2026-12-13): step 2 was already ticked from
-            // before, so this returned silently — no tick
-            // news, no return, no next. If the wizard sent
-            // the user to this page (awaiting) or it was OFF,
-            // On is fresh news and must act even if ticked.
             if (st.done(SetupState.STEP_SCRIPT_API) &&
                 !wasOff && !awaiting) {
                 // Already ticked and the return was missed once
@@ -788,39 +780,23 @@ class UiTreeService : AccessibilityService() {
     private val autoNotifiedAt = mutableMapOf<String, Long>()
     // Result verification for autoClick (live bug 2026-12-13):
     // Chrome web rows answer ACTION_CLICK with true yet do
-    // nothing, so "click returned true" is NOT success. The
-    // proof is the next cycle: if the caller still wants the
-    // same action on the same node, the last tap had no
-    // effect — count it as a failure and escalate to a real
-    // gesture tap at the node's centre.
     private data class AutoPending(val nodeText: String,
         val screenHash: Int, val method: String, val at: Long)
     private val autoPending = mutableMapOf<String, AutoPending>()
-    // Step 4 zoom-out (owner, 2026-12-13): the editor zooms
-    // big during Deploy, so pinch zoom-out 3 times first.
-    // Counted across cycles (one action per cycle), remembered
-    // for the whole step-4 attempt, so one editor session gets
-    // exactly 3 pinches, never a repeat loop.
+    // Step 4 zoom-out x3, once per editor session.
     private var deployZoomOuts = 0
-    // Step 3 (owner sequence, plan 2026-12-13): home check
-    // first, Make-a-copy URL only (button never tapped),
-    // broken link back home, rename, tick. State below is
-    // the time-based list wait + one-URL-open guard.
+    private val zoomGate = ZoomGate()
+    // Step 3 state: list wait + one-URL-open guard.
     private var copyHomeCheck = false
     private var copyListFirstSeenAt = 0L
     private var copyListStableSince = 0L
     private var copyListHash = 0
     private var lastCopyLinkAt = 0L
+    private var lastCopyGateLogAt = 0L
     private var renameSetAt = 0L
     private var renameFailures = 0
     // Post-authorize rescue (owner, 2026-12-13): after the
     // permission screens Google sometimes lands on a wrong
-    // link ("unable to open the file" etc.). The old rescue
-    // lived in SetupActivity, whose handler sleeps while the
-    // user is in Chrome — so it never fired. It lives here
-    // now, in the always-alive service. Cooldown + cap stop
-    // any loop; a saved /exec URL means deploy already
-    // succeeded and rescue must never fire again.
     private var lastRescueAt = 0L
     private var lastRescueWaitLogAt = 0L
     private var rescueCount = 0
@@ -832,13 +808,26 @@ class UiTreeService : AccessibilityService() {
     private var manageCycles = 0
     // Deploy menu fallback (owner case, 2026-12-13): Deploy
     // tapped but the New deployment menu did not appear.
-    // Wait/re-read, pinch zoom-out once more (menu may be
-    // off-screen from zoom), retry — max 3 taps, then stop
-    // and tell the user exactly where it is stuck. No blind
-    // taps beyond that.
     private var deployMenuTries = 0
     private var deployMenuZoomStage = false
     private var deployUnknownCycles = 0
+
+    /** Zoom-out x3 gate per page/popup (owner 2026-12-13):
+     *  signed-in popup zoomed big; OK re-zooms, so the count
+     *  restarts after OK and on every new page key. True =
+     *  still zooming, caller returns this cycle. */
+    private fun zoomGate(key: String): Boolean {
+        if (!zoomGate.needs(key)) return false
+        val dm = resources.displayMetrics
+        suppressTouchUntil = System.currentTimeMillis() + 2500
+        val r = pinchInternal(dm.widthPixels / 2,
+            (110 * dm.density).toInt(),
+            (230 * dm.density).toInt(), (70 * dm.density).toInt())
+        zoomGate.done(r.startsWith("OK"))
+        BridgeLog.add(this, "Setup auto-action: zoom-out " +
+            "${zoomGate.count}/3 ($key)")
+        return true
+    }
 
     private fun autoNodes(): List<ANode> {
         val out = mutableListOf<ANode>()
@@ -851,10 +840,6 @@ class UiTreeService : AccessibilityService() {
             n.getBoundsInScreen(rect)
             // Web-editor nodes (Apps Script Overview, Make a
             // copy, Deploy…) report zero bounds in Chrome —
-            // live 2026-12-13 they were filtered out here, so
-            // automation never saw them. Keep text nodes even
-            // with zero bounds; autoClick uses ACTION_CLICK on
-            // the node itself and never gestures at 0,0.
             if (!n.isPassword &&
                 (text.isNotEmpty() || n.isCheckable || n.isEditable ||
                     (n.className?.toString() ?: "")
@@ -918,19 +903,7 @@ class UiTreeService : AccessibilityService() {
         suppressTouchUntil = now + 2500
         // Bounds rescue: a zero-bounds web node gestures at
         // its nearest real-bounds ancestor (the row), never
-        // 0,0. Gesture-first for Chrome web rows/rename taps,
-        // whose ACTION_CLICK lies (step-2 lesson).
-        var gx = node.cx; var gy = node.cy
-        if (gx <= 0 || gy <= 0) {
-            val r = Rect(); var anc = node.info.parent
-            while (anc != null && (gx <= 0 || gy <= 0)) {
-                anc.getBoundsInScreen(r)
-                if (r.width() > 0 && r.height() > 0) {
-                    gx = r.centerX(); gy = r.centerY()
-                }
-                anc = anc.parent
-            }
-        }
+        val gx = node.cx; val gy = node.cy
         val canGesture = gx > 0 && gy > 0
         var method: String? = null
         if ((gestureFirst || repeat) && canGesture) {
@@ -1004,10 +977,6 @@ class UiTreeService : AccessibilityService() {
         if (pkg !in allowedPkgs) return
         // User is touching the screen: automation pauses,
         // their work is never fought. Exception: the step-3
-        // copy check the user just started by tapping "Make
-        // a copy in my account" — that very tap must not
-        // freeze the check for 20s and strand them on script
-        // home (owner screenshot 2026-12-13, "No projects").
         if (System.currentTimeMillis() - lastUserTouchAt < touchPauseMs &&
             Store.get(this, Store.K_COPY_CHECK) == null)
             return
@@ -1042,12 +1011,6 @@ class UiTreeService : AccessibilityService() {
 
         // Definitive negative evidence (owner, 2026-12-13):
         // script home says "My Projects — No projects", so
-        // the picked account has no own "Muse Bridge"
-        // project. A step-3 tick then is false: take it off
-        // (and forget a scriptId naming a trashed copy) so
-        // the step-3 cycle below opens the copy link instead
-        // of step 4 stranding the user on this page. A live
-        // bridge / saved /exec URL is never broken by this.
         if (screen.contains("My Projects", true) &&
             screen.contains("No projects", true) &&
             !live && st.scriptUrl == null &&
@@ -1072,6 +1035,15 @@ class UiTreeService : AccessibilityService() {
             !st.done(SetupState.STEP_SCRIPT)) {
             openCopyLink("empty-list")
             return
+        }
+        if (Store.get(this, Store.K_COPY_CHECK) != null &&
+            System.currentTimeMillis() - lastCopyGateLogAt > 15_000) {
+            lastCopyGateLogAt = System.currentTimeMillis()
+            BridgeLog.add(this, "Setup auto-action: copy " +
+                "check waiting (noProjects=" +
+                "${Step3Logic.isNoProjects(screen)}, done=" +
+                "${st.done(SetupState.STEP_SCRIPT)}, url=" +
+                "${st.scriptUrl != null}, live=$live)")
         }
 
         // Wrong account / account chooser: stop, user picks.
@@ -1110,18 +1082,6 @@ class UiTreeService : AccessibilityService() {
 
         // Remember the user's own script ID whenever the
         // editor address bar shows it (never the template's):
-        // the rescue below deep-links straight back to this
-        // editor instead of stranding the user on script home.
-        // Live 2026-12-13: tapping Make a copy DID create
-        // the copy, but Google then opened it as
-        // /accounts?authuser=2&continueUrl=...%2Fd%2F<new
-        // id>%2Fedit — the /d/ shape dies "unable to open"
-        // for a non-primary account, so it looked like the
-        // copy icon did nothing. The new copy's ID is in
-        // that encoded URL: decode %2F etc. and remember
-        // it, so the rescue opens THIS copy's editor in
-        // the /home/projects/ shape instead of reopening
-        // the template and making a duplicate copy.
         val decodedScreen = screen
             .replace("%2F", "/", true)
             .replace("%3A", ":", true)
@@ -1142,14 +1102,6 @@ class UiTreeService : AccessibilityService() {
 
         // Post-authorize rescue: permission done, then Google
         // lands on a wrong link. Recognise those screens and
-        // take the user back ourselves — to their editor under
-        // the picked Gmail (authuser), or script home if the
-        // script ID is not known yet. Then the step-4 cycle
-        // below restarts Deploy by itself (zoom-out x3, Deploy
-        // selections); only a returning permission screen
-        // stops for the user's tap. A saved /exec URL is proof
-        // deploy already succeeded: never rescue, never
-        // re-deploy (no duplicate deployment).
         val deployPending = !live &&
             st.done(SetupState.STEP_SCRIPT) &&
             !st.done(SetupState.STEP_DEPLOYED) &&
@@ -1223,12 +1175,6 @@ class UiTreeService : AccessibilityService() {
                     if (copyPending && st.scriptId == null) {
                         // Step 3 wrong link: the copy may
                         // already exist (owner, 2026-12-13 —
-                        // live, it did). Do NOT copy again.
-                        // Check script home under the picked
-                        // Gmail for "Copy of Muse Bridge" /
-                        // "Muse Bridge" first; step 3 below
-                        // opens it, or only then retries the
-                        // direct copy link.
                         copyHomeCheck = true; resetCopyListWait()
                         EmailPicker.open(this,
                             "https://script.google.com/home")
@@ -1311,10 +1257,6 @@ class UiTreeService : AccessibilityService() {
 
         // Step 3 — owner sequence (plan 2026-12-13): home
         // check first; neither project there -> Make-a-copy
-        // URL only (button never searched/tapped, no
-        // Overview/icon); broken link -> back home (rescue
-        // above); rename in list/editor; tick on name proof
-        // (service detectStep3 + wizard, same function).
         if (!live &&
             (st.done(SetupState.STEP_SCRIPT_API) ||
                 copyCheckArmed) &&
@@ -1326,8 +1268,32 @@ class UiTreeService : AccessibilityService() {
             // picked Gmail. Web dialog -> gesture-first.
             if (screen.contains("currently signed in as", true) &&
                 screen.contains(email, true)) {
+                if (zoomGate("signed-in")) return
                 exact("OK")?.let {
+                    // OK re-zooms the page (owner live):
+                    // fresh zoom-out x3 before any button.
+                    zoomGate.reset("after-signed-in")
                     autoClick("signed-in-ok", it,
+                        gestureFirst = true); return
+                }
+            }
+            // After OK / on template Overview / copy editor:
+            // zoom out x3 before Make-a-copy or rename taps.
+            val zoomKey = when {
+                zoomGate.key == "after-signed-in" ->
+                    "after-signed-in"
+                onTemplate -> "template-overview"
+                screen.contains("Copy of " +
+                    Config.SCRIPT_PROJECT_NAME) -> "copy-editor"
+                else -> null
+            }
+            if (zoomKey != null && zoomGate(zoomKey)) return
+            // Copy URL opened but copy not made (live
+            // 2026-12-13): Google's Make-a-copy dialog/page
+            // still needs its own button tapped.
+            if (Step3Logic.isMakeCopyPage(screen)) {
+                exact("Make a copy")?.let {
+                    autoClick("make-a-copy-dialog", it,
                         gestureFirst = true); return
                 }
             }
@@ -1483,19 +1449,8 @@ class UiTreeService : AccessibilityService() {
         if (!live && st.done(SetupState.STEP_SCRIPT) &&
             !st.done(SetupState.STEP_DEPLOYED) &&
             st.scriptUrl == null) {
-            // Owner's rule (2026-12-13): entering the editor
-            // for Deploy zooms the text big, so zoom OUT
-            // first — two-finger pinch just below the URL bar,
-            // 3 times, before looking for the Deploy button.
-            // One pinch per cycle; the count is remembered
-            // for the whole step-4 attempt (deploy dialog and
-            // back included), so the same editor session is
-            // never pinched again. It resets only once the
-            // deployment exists (below, outside this block).
-            // Editor = project name + Deploy button (or
-            // code/Overview markers). Code markers alone
-            // must not gate Deploy (fix 2026-12-13: zoom
-            // hides code nodes, name+Deploy still show).
+            // Zoom out x3 first (owner): code markers must
+            // not gate Deploy; name+Deploy still show.
             val inEditor = screen.contains(
                 Config.SCRIPT_PROJECT_NAME) &&
                 (exact("Deploy") != null ||
@@ -1527,11 +1482,6 @@ class UiTreeService : AccessibilityService() {
             }
             // Web link, path 1+2: read the /exec URL straight
             // from the screen (success dialog on the second
-            // Deploy, or the Manage deployments list) and save
-            // it ourselves — clipboard is only a backup, since
-            // it can be read only while the app is foreground.
-            // Shape-validated; a saved URL is proof deploy
-            // succeeded, so we never deploy again.
             val execFound = Regex(
                 """script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec""")
                 .find(screen.replace(Regex("\\s+"), ""))?.value
@@ -1758,10 +1708,6 @@ class UiTreeService : AccessibilityService() {
                 deployMenuZoomStage = true
                 // Direct click, not autoClick: the 3-try
                 // limit and zoom-between-tries live here.
-                // Same lesson as autoClick: ACTION_CLICK can
-                // return true and do nothing on a web button,
-                // so retries after the first go straight to
-                // a real gesture at the centre (never 0,0).
                 suppressTouchUntil =
                     System.currentTimeMillis() + 2500
                 val canGesture =
