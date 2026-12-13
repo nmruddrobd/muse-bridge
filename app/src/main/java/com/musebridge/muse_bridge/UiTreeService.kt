@@ -879,8 +879,15 @@ class UiTreeService : AccessibilityService() {
             st.done(SetupState.STEP_SCRIPT) &&
             !st.done(SetupState.STEP_DEPLOYED) &&
             st.scriptUrl == null
+        // Explicit copy check (user tapped the step-3
+        // button) runs even if the step-2 tick is missing:
+        // gating on it stranded the user on "No projects"
+        // when the API tick had been removed (2026-12-13).
+        val copyCheckArmed =
+            Store.get(this, Store.K_COPY_CHECK) == "1"
         val copyPending = !live &&
-            st.done(SetupState.STEP_SCRIPT_API) &&
+            (st.done(SetupState.STEP_SCRIPT_API) ||
+                copyCheckArmed) &&
             !st.done(SetupState.STEP_SCRIPT) &&
             st.scriptUrl == null
         if (deployPending || copyPending) {
@@ -1004,7 +1011,9 @@ class UiTreeService : AccessibilityService() {
         // (/home/projects/<template>/edit under the picked
         // account); here the app dismisses the signed-in popup
         // and taps Overview, whose page carries Make a copy.
-        if (!live && st.done(SetupState.STEP_SCRIPT_API) &&
+        if (!live &&
+            (st.done(SetupState.STEP_SCRIPT_API) ||
+                copyCheckArmed) &&
             !st.done(SetupState.STEP_SCRIPT) &&
             st.scriptUrl == null) {
             val onTemplate =
