@@ -93,7 +93,12 @@ class UiTreeService : AccessibilityService() {
                 // read screen, recognise state, one safe action.
                 autoSetup()
             } catch (e: Exception) { /* keep polling */ }
-            apiHandler.postDelayed(this, 3000)
+            val fg = rootInActiveWindow?.packageName?.toString()
+            val inBrowser = fg == "com.android.chrome" || fg == "com.chrome.beta" ||
+                fg == "com.chrome.dev" || fg == "org.mozilla.firefox" ||
+                fg == "com.microsoft.emmx" || fg == "com.brave.browser" ||
+                fg == "com.sec.android.app.sbrowser"
+            apiHandler.postDelayed(this, if (inBrowser) 1000L else 3000L)
         }
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
