@@ -1289,7 +1289,10 @@ class UiTreeService : AccessibilityService() {
                 "you need access",
                 "request access",
                 "this file does not exist",
-                "file not found").any {
+                "file not found",
+                "page not found",
+                "oauthcallback",
+                "script.google.com/accounts?").any {
                 screen.contains(it, true) }
             if (wrongLink) {
                 val now = System.currentTimeMillis()
