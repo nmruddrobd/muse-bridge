@@ -207,28 +207,12 @@ class SetupActivity : Activity() {
                     nodes.any {
                         kotlin.math.abs(it.second - apiRow.second) < 160 &&
                             it.third }))
-        // Step 3 marker (owner decision 2026-12-13, simple
-        // proof): the user's OWN project named exactly
-        // "Muse Bridge" in the picked account's file list /
-        val nameNode = nodes.any {
-            it.first.equals(Config.SCRIPT_PROJECT_NAME, true) ||
-                it.first.startsWith(
-                    "${Config.SCRIPT_PROJECT_NAME} - " +
-                        "Apps Script project", true) }
-        val noProjectsSeen =
-            screen.contains("My Projects", true) &&
-                screen.contains("No projects", true)
-        val ownProject = screen.contains("Owned by Me", true) ||
-            screen.contains("My Projects", true) ||
-            (st.scriptId != null &&
-                screen.contains(st.scriptId!!)) ||
-            (screen.contains("Deploy") &&
-                !screen.contains("Viewer", true))
-        // No veto from "Copy of …" / "Make a copy" text
-        // elsewhere on screen (fix 2026-12-13): real
-        val codeSeen = nameNode && ownProject &&
-            !noProjectsSeen &&
-            !screen.contains(Config.TEMPLATE_SCRIPT_ID)
+        // Step 3 marker: shared proof with the service
+        // (Step3Logic.proof) — own project named exactly
+        // "Muse Bridge", never template/Copy of/empty list.
+        val noProjectsSeen = Step3Logic.isNoProjects(screen)
+        val codeSeen = Step3Logic.proof(
+            nodes.map { it.first }, st.scriptId)
         // Step 4 marker: a deployment URL on screen or clipboard.
         // Only a real /exec URL proves deployment.
         val deploySeen = clipScriptUrl != null ||

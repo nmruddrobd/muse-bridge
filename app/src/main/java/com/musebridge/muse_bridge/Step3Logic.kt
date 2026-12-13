@@ -1,0 +1,62 @@
+package com.musebridge.muse_bridge
+
+/** Step 3 pure decisions (plan: docs/STEP3-AUTOMATION-PLAN.md).
+ *  Split out of UiTreeService/SetupActivity so both stay within
+ *  the owner's 2,000-line file rule, and so the service and the
+ *  wizard judge step-3 proof by exactly the same function.
+ *  Owner sequence: home check first -> Make-a-copy URL only ->
+ *  broken link back home -> rename in list -> tick. The
+ *  "Make a copy" button is never searched for or tapped. */
+object Step3Logic {
+
+    fun isNoProjects(screen: String): Boolean =
+        screen.contains("My Projects", true) &&
+            screen.contains("No projects", true)
+
+    /** Tick proof: the user's OWN project named exactly
+     *  "Muse Bridge" (list row or editor), never the template
+     *  (Viewer / template ID on screen), never "Copy of ...",
+     *  never the empty list. No code markers (owner rule). */
+    fun proof(texts: List<String>, scriptId: String?): Boolean {
+        val screen = texts.joinToString("\n")
+        if (isNoProjects(screen)) return false
+        if (screen.contains(Config.TEMPLATE_SCRIPT_ID))
+            return false
+        val nameNode = texts.any {
+            it.equals(Config.SCRIPT_PROJECT_NAME, true) ||
+                it.startsWith(
+                    "${Config.SCRIPT_PROJECT_NAME} - " +
+                        "Apps Script project", true)
+        }
+        if (!nameNode) return false
+        return screen.contains("Owned by Me", true) ||
+            screen.contains("My Projects", true) ||
+            (scriptId != null && screen.contains(scriptId)) ||
+            (screen.contains("Deploy") &&
+                !screen.contains("Viewer", true))
+    }
+
+    /** Empty-list judgement by time, not cycles: at event
+     *  speed cycles pass before the list loads and a copy
+     *  that exists would be duplicated. "No projects" is
+     *  the loaded, empty list itself — instant. */
+    fun listWaitReady(firstSeenAt: Long, stableSince: Long,
+                      now: Long, emptyList: Boolean): Boolean =
+        emptyList || (firstSeenAt > 0 &&
+            now - firstSeenAt >= 4_000 &&
+            now - stableSince >= 1_000)
+
+    /** One copy-URL open per 30s window, ever. */
+    fun copyLinkAllowed(lastOpenedAt: Long, now: Long): Boolean =
+        now - lastOpenedAt >= 30_000
+
+    /** Rename field recognised by the dialog around it, not
+     *  one exact text: an editable field reading
+     *  "Copy of ...", exactly the project name, or empty
+     *  with a Rename/OK confirm beside it. */
+    fun isRenameField(text: String, editable: Boolean,
+                      confirmBeside: Boolean): Boolean =
+        editable && (text.startsWith("Copy of", true) ||
+            text.equals(Config.SCRIPT_PROJECT_NAME, true) ||
+            (text.isEmpty() && confirmBeside))
+}

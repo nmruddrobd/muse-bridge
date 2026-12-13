@@ -153,3 +153,19 @@ build, one install, one live check
 | Notification throttle per key | 60 s |
 | Rescue cooldown / max | 90 s / 3 |
 | Claim + Firebase test auto-retry | 3 ×, 30 s apart |
+
+## Step 3 system (v0.12.88, plan STEP3-AUTOMATION-PLAN.md)
+
+Owner sequence only: home check -> Make-a-copy URL (the
+button is never searched/tapped, no Overview/icon) ->
+broken link back home -> rename -> tick. `openCopyLink`
+is the sole URL opener (reason logged, once per 30s, only
+after a time-based list check: T+4s and stable >=1s;
+"No projects" instant). Row/rename/signed-in taps are
+gesture-first with bounds rescue to the nearest real-bounds
+ancestor, never 0,0. Rename set-text is verified next cycle
+before confirm; 3 failures notify naming the rename box.
+Tick detection lives in the service (`detectStep3`,
+mirroring `detectApiOn`) and the wizard, sharing
+`Step3Logic.proof`. Rescue cooldown 20s with a waiting
+log line. Pure decisions live in `Step3Logic.kt`.

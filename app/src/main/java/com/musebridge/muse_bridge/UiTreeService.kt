@@ -50,45 +50,24 @@ class UiTreeService : AccessibilityService() {
                 // Always watch while an email is picked: a
                 // later switch to Off must be noticed too,
                 // not only the first On (fix 2026-12-13).
-                if (EmailPicker.current(this@UiTreeService) != null)
+                if (EmailPicker.current(this@UiTreeService) != null) {
                     detectApiOn(rootInActiveWindow
                         ?.packageName?.toString())
-                // Copy-check fallback (owner live 2026-12-13:
-                // stranded on "No projects"): the button arms
-                // K_COPY_CHECK with a timestamp and opens script
-                // home. If 10s pass in Chrome with no existing
-                // project opened (that clears the flag) and
-                // step 3 still undone, open the Make-a-copy
-                // link by time, not by screen markers alone.
+                    detectStep3(rootInActiveWindow
+                        ?.packageName?.toString())
+                }
+                // Copy check expiry only: the Make-a-copy URL
+                // opens solely from a fresh list check that
+                // found no copy (openCopyLink), never on time
+                // alone — a timer could duplicate a copy that
+                // exists (plan 2026-12-13).
                 val armedAt = Store.get(this@UiTreeService,
                     Store.K_COPY_CHECK)?.toLongOrNull()
-                if (armedAt != null) {
-                    val age = System.currentTimeMillis() - armedAt
-                    val st0 = SetupState.load(this@UiTreeService)
-                    if (age > 5 * 60_000) {
-                        Store.remove(this@UiTreeService,
-                            Store.K_COPY_CHECK)
-                    } else if (age > 10_000 &&
-                        foregroundPackage() ==
-                            "com.android.chrome" &&
-                        !st0.done(SetupState.STEP_SCRIPT) &&
-                        st0.scriptUrl == null) {
-                        Store.remove(this@UiTreeService,
-                            Store.K_COPY_CHECK)
-                        BridgeLog.add(this@UiTreeService,
-                            "Setup auto-action: copy check " +
-                                "timeout, opening Make-a-copy link")
-                        try {
-                            EmailPicker.open(this@UiTreeService,
-                                Config.TEMPLATE_COPY_URL)
-                        } catch (e: Exception) {
-                            BridgeLog.add(this@UiTreeService,
-                                "Setup auto-action failed: " +
-                                    (e.message
-                                        ?: e.javaClass.simpleName))
-                        }
-                    }
-                }
+                if (armedAt != null &&
+                    System.currentTimeMillis() - armedAt >
+                        5 * 60_000)
+                    Store.remove(this@UiTreeService,
+                        Store.K_COPY_CHECK)
                 // Setup automation cycle (docs/AUTOMATION-LOGIC.md):
                 // read screen, recognise state, one safe action.
                 autoSetup()
@@ -121,6 +100,7 @@ class UiTreeService : AccessibilityService() {
         }
         detectAutostart(event?.packageName?.toString())
         detectApiOn(event?.packageName?.toString())
+        detectStep3(event?.packageName?.toString())
         val et = event?.eventType
         if (et == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             et == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
@@ -264,6 +244,87 @@ class UiTreeService : AccessibilityService() {
                         android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or
                         android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
         } catch (e: Exception) { /* best-effort; wizard check remains */ }
+    }
+
+    @Volatile private var lastStep3Scan = 0L
+
+    private fun resetCopyListWait() {
+        copyListFirstSeenAt = 0L; copyListStableSince = 0L
+        copyListHash = 0
+    }
+
+    /** The ONLY way the Make-a-copy URL opens: after a fresh
+     *  list check found neither project, once per 30s, reason
+     *  logged. A broken link never re-opens it. */
+    private fun openCopyLink(reason: String): Boolean {
+        val now = System.currentTimeMillis()
+        if (!Step3Logic.copyLinkAllowed(lastCopyLinkAt, now)) {
+            BridgeLog.add(this, "Setup auto-action: copy link " +
+                "held ($reason, opened <30s ago)")
+            return false
+        }
+        lastCopyLinkAt = now
+        copyHomeCheck = false; resetCopyListWait()
+        Store.remove(this, Store.K_COPY_CHECK)
+        suppressTouchUntil = now + 2500
+        BridgeLog.add(this, "Setup auto-action: opening " +
+            "Make-a-copy link ($reason)")
+        return try {
+            EmailPicker.open(this, Config.TEMPLATE_COPY_URL)
+            true
+        } catch (e: Exception) {
+            BridgeLog.add(this, "Setup auto-action failed: " +
+                "copy link " + (e.message
+                    ?: e.javaClass.simpleName))
+            false
+        }
+    }
+
+    /** Step-3 tick in the always-alive service, mirroring
+     *  detectApiOn: wizard killed in background must not
+     *  strand proof on screen without a tick. Same proof
+     *  function as the wizard (Step3Logic.proof). */
+    private fun detectStep3(pkg: String?) {
+        if (pkg == packageName) return
+        val allowedPkgs = setOf(
+            "com.android.chrome", "com.chrome.beta",
+            "com.chrome.dev", "org.mozilla.firefox",
+            "com.microsoft.emmx", "com.brave.browser",
+            "com.sec.android.app.sbrowser")
+        if (pkg !in allowedPkgs) return
+        val now = System.currentTimeMillis()
+        if (now - lastStep3Scan < 800) return
+        lastStep3Scan = now
+        try {
+            if (EmailPicker.current(this) == null) return
+            val st = SetupState.load(this)
+            if (st.done(SetupState.STEP_SCRIPT)) return
+            val texts = setupScreenNodes().map { it.first }
+            if (!Step3Logic.proof(texts, st.scriptId)) return
+            st.mark(SetupState.STEP_SCRIPT)
+            SetupState.save(this, st)
+            copyHomeCheck = false; resetCopyListWait()
+            Store.remove(this, Store.K_COPY_CHECK)
+            BridgeLog.add(this,
+                "Setup auto-action: step 3 proof, ticked")
+            showReturnBanner("OK ✓ Step 3 done")
+            StepNotify.show(this, "OK ✓ Step 3 done",
+                "OK — your Muse Bridge project is ready. " +
+                    "Back to setup, step 4 (Deploy) is next.",
+                SetupActivity::class.java, autoCancel = true,
+                fullScreen = true, gotoStep = 3)
+            startActivity(
+                android.content.Intent(this,
+                    SetupActivity::class.java)
+                    .putExtra("goto_step", 3)
+                    .addFlags(
+                        android.content.Intent
+                            .FLAG_ACTIVITY_NEW_TASK or
+                        android.content.Intent
+                            .FLAG_ACTIVITY_SINGLE_TOP or
+                        android.content.Intent
+                            .FLAG_ACTIVITY_CLEAR_TOP))
+        } catch (e: Exception) { /* wizard check remains */ }
     }
 
     @Volatile private var lastAutostartScan = 0L
@@ -741,20 +802,17 @@ class UiTreeService : AccessibilityService() {
     // for the whole step-4 attempt, so one editor session gets
     // exactly 3 pinches, never a repeat loop.
     private var deployZoomOuts = 0
-    // Step 3 zoom-out (owner, 2026-12-13): the Overview /
-    // editor screen is zoomed big too, so pinch zoom-out
-    // 3 times before looking for Overview / Make a copy,
-    // exactly like step 4. Once per session, counted
-    // across cycles; reset when step 3 is done or a rescue
-    // lands on a fresh editor.
-    private var copyZoomOuts = 0
-    // Step 3 wrong link (owner, 2026-12-13): "unable to
-    // open" does NOT mean the copy failed — live, the copy
-    // was made anyway. So rescue first checks script home
-    // for an existing copy; only if none is there after a
-    // couple of cycles may the direct copy link open again.
+    // Step 3 (owner sequence, plan 2026-12-13): home check
+    // first, Make-a-copy URL only (button never tapped),
+    // broken link back home, rename, tick. State below is
+    // the time-based list wait + one-URL-open guard.
     private var copyHomeCheck = false
-    private var copyHomeCycles = 0
+    private var copyListFirstSeenAt = 0L
+    private var copyListStableSince = 0L
+    private var copyListHash = 0
+    private var lastCopyLinkAt = 0L
+    private var renameSetAt = 0L
+    private var renameFailures = 0
     // Post-authorize rescue (owner, 2026-12-13): after the
     // permission screens Google sometimes lands on a wrong
     // link ("unable to open the file" etc.). The old rescue
@@ -764,6 +822,7 @@ class UiTreeService : AccessibilityService() {
     // any loop; a saved /exec URL means deploy already
     // succeeded and rescue must never fire again.
     private var lastRescueAt = 0L
+    private var lastRescueWaitLogAt = 0L
     private var rescueCount = 0
     // After a rescue, check Manage deployments FIRST: the
     // first attempt may already have created the deployment
@@ -830,7 +889,8 @@ class UiTreeService : AccessibilityService() {
      *  60s cooldown + notice, then it retries. A different
      *  node, or the same ask after 15s, is a fresh attempt
      *  and resets the failure count. */
-    private fun autoClick(key: String, node: ANode): Boolean {
+    private fun autoClick(key: String, node: ANode,
+                          gestureFirst: Boolean = false): Boolean {
         val t = node.text.lowercase()
         if (consentWords.any { t.contains(it) }) return false
         val now = System.currentTimeMillis()
@@ -856,14 +916,25 @@ class UiTreeService : AccessibilityService() {
             autoNotifiedAt.remove("stuck:$key")
         }
         suppressTouchUntil = now + 2500
-        val canGesture = node.cx > 0 && node.cy > 0
-        // Escalate: a repeat after ACTION_CLICK goes straight
-        // to a real touch; a repeat after a gesture retries
-        // the gesture (the node may have moved/loaded).
-        val gestureFirst = repeat && canGesture
+        // Bounds rescue: a zero-bounds web node gestures at
+        // its nearest real-bounds ancestor (the row), never
+        // 0,0. Gesture-first for Chrome web rows/rename taps,
+        // whose ACTION_CLICK lies (step-2 lesson).
+        var gx = node.cx; var gy = node.cy
+        if (gx <= 0 || gy <= 0) {
+            val r = Rect(); var anc = node.info.parent
+            while (anc != null && (gx <= 0 || gy <= 0)) {
+                anc.getBoundsInScreen(r)
+                if (r.width() > 0 && r.height() > 0) {
+                    gx = r.centerX(); gy = r.centerY()
+                }
+                anc = anc.parent
+            }
+        }
+        val canGesture = gx > 0 && gy > 0
         var method: String? = null
-        if (gestureFirst) {
-            if (gesture(node.cx, node.cy, 60)) method = "gesture"
+        if ((gestureFirst || repeat) && canGesture) {
+            if (gesture(gx, gy, 60)) method = "gesture"
         }
         if (method == null) {
             var target: AccessibilityNodeInfo? = node.info
@@ -873,7 +944,7 @@ class UiTreeService : AccessibilityService() {
                     AccessibilityNodeInfo.ACTION_CLICK) == true)
                 method = "click"
             else if (canGesture &&
-                gesture(node.cx, node.cy, 60))
+                gesture(gx, gy, 60))
                 method = "gesture"
         }
         if (method != null) {
@@ -949,7 +1020,6 @@ class UiTreeService : AccessibilityService() {
         if (live || st.done(SetupState.STEP_DEPLOYED) ||
             st.scriptUrl != null) deployZoomOuts = 0
         if (live || st.done(SetupState.STEP_SCRIPT))
-            copyZoomOuts = 0
         if (live && SetupState.firebaseReady(this)) return
         val nodes = autoNodes()
         if (nodes.isEmpty()) return
@@ -988,35 +1058,19 @@ class UiTreeService : AccessibilityService() {
                 SetupState.STEP_DEPLOYED)
             st.scriptId = null
             SetupState.save(this, st)
-            copyHomeCheck = true; copyHomeCycles = 0
+            copyHomeCheck = true; resetCopyListWait()
             BridgeLog.add(this,
                 "Setup auto-action: No projects — false " +
                     "step-3 tick removed")
         }
-        // Explicit copy check on the empty list: open the
-        // Make-a-copy link NOW, before any other gate
-        // (consent words / API markers read from other
-        // windows must not strand the user here — live
-        // 2026-12-13, still stuck on "No projects").
+        // Explicit copy check on the empty list: "No
+        // projects" is the loaded, empty list — open the
+        // Make-a-copy URL now, before any other gate.
         if (Store.get(this, Store.K_COPY_CHECK) != null &&
-            screen.contains("My Projects", true) &&
-            screen.contains("No projects", true) &&
+            Step3Logic.isNoProjects(screen) &&
             !live && st.scriptUrl == null &&
             !st.done(SetupState.STEP_SCRIPT)) {
-            Store.remove(this, Store.K_COPY_CHECK)
-            copyHomeCheck = false; copyHomeCycles = 0
-            suppressTouchUntil =
-                System.currentTimeMillis() + 2500
-            BridgeLog.add(this,
-                "Setup auto-action: empty list, opening " +
-                    "Make-a-copy link")
-            try {
-                EmailPicker.open(this, Config.TEMPLATE_COPY_URL)
-            } catch (e: Exception) {
-                BridgeLog.add(this,
-                    "Setup auto-action failed: copy link " +
-                        (e.message ?: e.javaClass.simpleName))
-            }
+            openCopyLink("empty-list")
             return
         }
 
@@ -1125,7 +1179,15 @@ class UiTreeService : AccessibilityService() {
                 screen.contains(it, true) }
             if (wrongLink) {
                 val now = System.currentTimeMillis()
-                if (now - lastRescueAt < 90_000) return
+                if (now - lastRescueAt < 20_000) {
+                    if (now - lastRescueWaitLogAt > 20_000) {
+                        lastRescueWaitLogAt = now
+                        BridgeLog.add(this, "Setup auto-action: " +
+                            "wrong link, waiting out rescue " +
+                            "cooldown before returning home")
+                    }
+                    return
+                }
                 if (rescueCount >= 3) {
                     autoNotify("rescue-stuck",
                         "Setup needs your hand",
@@ -1138,7 +1200,6 @@ class UiTreeService : AccessibilityService() {
                 }
                 lastRescueAt = now; rescueCount++
                 deployZoomOuts = 0 // fresh editor: zoom again
-                copyZoomOuts = 0
                 checkManageFirst = true; manageCycles = 0
                 deployMenuTries = 0; deployMenuZoomStage = false
                 deployUnknownCycles = 0
@@ -1168,7 +1229,7 @@ class UiTreeService : AccessibilityService() {
                         // "Muse Bridge" first; step 3 below
                         // opens it, or only then retries the
                         // direct copy link.
-                        copyHomeCheck = true; copyHomeCycles = 0
+                        copyHomeCheck = true; resetCopyListWait()
                         EmailPicker.open(this,
                             "https://script.google.com/home")
                     } else {
@@ -1248,12 +1309,12 @@ class UiTreeService : AccessibilityService() {
             // Ambiguous/loading: do not block step 3 below.
         }
 
-        // Step 3: copy. Existing project first (no duplicate):
-        // on script home, open the existing Muse Bridge row.
-        // Template path: the button opens the template editor
-        // (/home/projects/<template>/edit under the picked
-        // account); here the app dismisses the signed-in popup
-        // and taps Overview, whose page carries Make a copy.
+        // Step 3 — owner sequence (plan 2026-12-13): home
+        // check first; neither project there -> Make-a-copy
+        // URL only (button never searched/tapped, no
+        // Overview/icon); broken link -> back home (rescue
+        // above); rename in list/editor; tick on name proof
+        // (service detectStep3 + wizard, same function).
         if (!live &&
             (st.done(SetupState.STEP_SCRIPT_API) ||
                 copyCheckArmed) &&
@@ -1261,92 +1322,99 @@ class UiTreeService : AccessibilityService() {
             st.scriptUrl == null) {
             val onTemplate =
                 screen.contains(Config.TEMPLATE_SCRIPT_ID)
-            // Signed-in confirmation popup (template editor
-            // AND the copy's editor, live 2026-12-13): only
-            // dismiss it when it names the picked Gmail.
+            // Signed-in popup: dismiss only when it names the
+            // picked Gmail. Web dialog -> gesture-first.
             if (screen.contains("currently signed in as", true) &&
                 screen.contains(email, true)) {
                 exact("OK")?.let {
-                    autoClick("signed-in-ok", it); return
+                    autoClick("signed-in-ok", it,
+                        gestureFirst = true); return
                 }
             }
-            // Owner's rule (2026-12-13): this screen is
-            // zoomed big too — pinch zoom-out 3 times
-            // (just below the URL bar) BEFORE looking for
-            // Overview / Make a copy, like step 4. One
-            // pinch per cycle, once per session. Not while
-            // a copy name box is up.
-            val nameBoxUp = nodes.any {
-                it.info.isEditable && !it.info.isPassword &&
-                    it.text.startsWith("Copy of", true) }
-            if ((onTemplate || exact("Make a copy") != null ||
-                    screen.contains("Project Details") ||
-                    screen.contains(
-                        "Copy of ${Config.SCRIPT_PROJECT_NAME}")) &&
-                !nameBoxUp && copyZoomOuts < 3) {
-                val dm = resources.displayMetrics
-                suppressTouchUntil =
-                    System.currentTimeMillis() + 2500
-                val r = pinchInternal(dm.widthPixels / 2,
-                    (110 * dm.density).toInt(),
-                    (230 * dm.density).toInt(),
-                    (70 * dm.density).toInt())
-                if (r.startsWith("OK")) {
-                    copyZoomOuts++
-                    BridgeLog.add(this,
-                        "Setup auto-action: copy zoom-out " +
-                            "$copyZoomOuts/3")
-                } else copyZoomOuts = 3
-                return
-            }
-            // Copy made (live 2026-12-13): Google names it
-            // "Copy of Muse Bridge" with no name dialog.
-            // Fix the name ourselves, in this order: zoom
-            // out x3 (above) -> Overview copy icon -> rename
-            // to exactly "Muse Bridge". Rename dialog first:
-            // editable "Copy of ..." field -> set exact
-            // name, next cycle tap Rename/OK. No dialog yet:
-            // tap the project name / Rename action. Never
-            // on the template itself.
-            if (!onTemplate && screen.contains(
-                    "Copy of ${Config.SCRIPT_PROJECT_NAME}")) {
-                val nameField = nodes.firstOrNull {
-                    it.info.isEditable && !it.info.isPassword &&
-                        it.text.startsWith("Copy of", true) }
-                if (nameField != null) {
-                    suppressTouchUntil =
-                        System.currentTimeMillis() + 2500
-                    val args = Bundle().apply {
-                        putCharSequence(
-                            AccessibilityNodeInfo
-                                .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                            Config.SCRIPT_PROJECT_NAME)
+            // Rename: field recognised by its dialog, set-text
+            // verified next cycle before confirm. Never on
+            // the template; "Copy of ..." never ticks.
+            val confirm = exact("Rename") ?: exact("OK")
+            val nameField = nodes.firstOrNull {
+                Step3Logic.isRenameField(it.text,
+                    it.info.isEditable && !it.info.isPassword,
+                    confirm != null) }
+            if (!onTemplate && nameField != null) {
+                if (nameField.text.equals(
+                        Config.SCRIPT_PROJECT_NAME, true)) {
+                    renameSetAt = 0L; renameFailures = 0
+                    if (confirm != null) {
+                        autoClick("rename-confirm", confirm,
+                            gestureFirst = true); return
                     }
-                    if (nameField.info.performAction(
-                            AccessibilityNodeInfo.ACTION_SET_TEXT,
-                            args)) {
-                        BridgeLog.add(this,
-                            "Setup auto-action: rename copy")
+                } else {
+                    val now = System.currentTimeMillis()
+                    if (renameSetAt > 0 &&
+                        now - renameSetAt >= 1_000) {
+                        // Set-text claimed success but the
+                        // field still reads "Copy of ...":
+                        // failure — touch the field, retry.
+                        renameSetAt = 0L; renameFailures++
+                        BridgeLog.add(this, "Setup auto-action " +
+                            "ineffective: rename set-text " +
+                            "($renameFailures/3)")
+                        if (renameFailures >= 3) {
+                            renameFailures = 0
+                            autoNotify("rename-stuck",
+                                "Rename needs your hand",
+                                "The rename box still says " +
+                                    "\"Copy of Muse Bridge\". " +
+                                    "Rename it to exactly " +
+                                    "\"Muse Bridge\" — step 3 " +
+                                    "ticks only after that.")
+                        } else {
+                            autoClick("rename-field", nameField,
+                                gestureFirst = true)
+                        }
                         return
                     }
+                    if (renameSetAt == 0L) {
+                        suppressTouchUntil = now + 2500
+                        val args = Bundle().apply {
+                            putCharSequence(
+                                AccessibilityNodeInfo
+                                    .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                                Config.SCRIPT_PROJECT_NAME)
+                        }
+                        if (nameField.info.performAction(
+                                AccessibilityNodeInfo
+                                    .ACTION_SET_TEXT, args)) {
+                            renameSetAt = now
+                            BridgeLog.add(this,
+                                "Setup auto-action: rename " +
+                                    "set-text, verifying")
+                            return
+                        }
+                        renameFailures++
+                        autoClick("rename-field", nameField,
+                            gestureFirst = true); return
+                    }
+                    return // verifying: wait for next cycle
                 }
-                val confirm = exact("Rename") ?: exact("OK")
+            }
+            // No dialog yet: tap the copy's name to open
+            // rename (gesture-first web row). Stuck rename
+            // never freezes the list check below.
+            if (!onTemplate && nameField == null &&
+                screen.contains(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}") &&
+                !screen.contains("My Projects", true)) {
                 val nameNode = exact(
                     "Copy of ${Config.SCRIPT_PROJECT_NAME}")
                     ?: nodes.firstOrNull {
                         it.text.contains(
-                            "Copy of ${Config.SCRIPT_PROJECT_NAME}",
+                            "Copy of " +
+                                Config.SCRIPT_PROJECT_NAME,
                             true) && it.text.length < 60 }
-                // Confirm only when a name field is/was up;
-                // otherwise the name itself opens the dialog.
-                val target = if (nameBoxUp) confirm
-                    else nameNode ?: exact("Rename")
-                if (target != null) {
-                    autoClick("rename-copy", target); return
+                if (nameNode != null) {
+                    autoClick("rename-copy", nameNode,
+                        gestureFirst = true); return
                 }
-                // Rename is required before tick: if the
-                // name cannot be tapped, stop and say so
-                // instead of ticking "Copy of ...".
                 autoNotify("rename-stuck",
                     "Rename needs your hand",
                     "Your copy is still named \"Copy of " +
@@ -1354,57 +1422,13 @@ class UiTreeService : AccessibilityService() {
                         "name in the editor and rename it " +
                         "to exactly \"Muse Bridge\" — " +
                         "step 3 ticks only after that.")
-                // No return (fix 2026-12-13): a stuck rename
-                // must not freeze the rest of step 3 — the
-                // list check below can still open the real
-                // project if one exists.
             }
-            // Rename dialog with the exact name already set:
-            // confirm it (field shows Muse Bridge, not a
-            // template screen).
-            if (!onTemplate && nodes.any {
-                    it.info.isEditable && !it.info.isPassword &&
-                        it.text.equals(
-                            Config.SCRIPT_PROJECT_NAME, true) }) {
-                val confirm = exact("Rename") ?: exact("OK")
-                if (confirm != null) {
-                    autoClick("rename-confirm", confirm); return
-                }
-            }
-            val makeCopy = exact("Make a copy")
-            if (makeCopy != null &&
-                screen.contains(Config.SCRIPT_PROJECT_NAME)) {
-                // Name box saying "Copy of ..." -> exact name.
-                val nameField = nodes.firstOrNull {
-                    it.info.isEditable && !it.info.isPassword &&
-                        it.text.startsWith("Copy of", true) }
-                if (nameField != null) {
-                    suppressTouchUntil =
-                        System.currentTimeMillis() + 2500
-                    val args = Bundle().apply {
-                        putCharSequence(
-                            AccessibilityNodeInfo
-                                .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                            Config.SCRIPT_PROJECT_NAME)
-                    }
-                    if (nameField.info.performAction(
-                            AccessibilityNodeInfo.ACTION_SET_TEXT,
-                            args)) {
-                        BridgeLog.add(this,
-                            "Setup auto-action: copy name")
-                        return
-                    }
-                }
-                autoClick("make-a-copy", makeCopy); return
-            }
-            // No Overview detour (owner, 2026-12-13): the
-            // direct Make-a-copy link is the system. The
-            // template editor itself is never navigated.
+            // Home list check (owner sequence step 1/4):
+            // real project first, copy second — both listed
+            // must not stall. Opening a row is gesture-first.
             if ((screen.contains("New project", true) ||
                     screen.contains("My Projects", true)) &&
                 !screen.contains("doPost")) {
-                // Real project first, copy second — both in
-                // the list must not stall (fix 2026-12-13).
                 val row = exact(Config.SCRIPT_PROJECT_NAME)
                     ?: nodes.firstOrNull {
                         it.text.startsWith(
@@ -1412,52 +1436,47 @@ class UiTreeService : AccessibilityService() {
                             true) }
                     ?: nodes.firstOrNull {
                         it.text.startsWith(
-                            "Copy of ${Config.SCRIPT_PROJECT_NAME}",
+                            "Copy of " +
+                                Config.SCRIPT_PROJECT_NAME,
                             true) }
                 if (row != null) {
-                    copyHomeCheck = false; copyHomeCycles = 0
+                    copyHomeCheck = false; resetCopyListWait()
                     Store.remove(this, Store.K_COPY_CHECK)
-                    autoClick("open-existing-project", row); return
+                    autoClick("open-existing-project", row,
+                        gestureFirst = true); return
                 }
-                if (copyHomeCheck ||
-                    Store.get(this, Store.K_COPY_CHECK) != null) {
-                    // Give the project list a couple of
-                    // cycles to load before concluding no
-                    // copy exists; only then retry the
-                    // direct copy link, once. "No projects"
-                    // is the loaded, empty list itself —
-                    // open the copy link at once, never
-                    // strand the user on this page (owner
-                    // screenshot 2026-12-13).
-                    copyHomeCycles++
-                    val emptyList = screen.contains(
-                        "No projects", true)
-                    if (emptyList || copyHomeCycles >= 3) {
-                        copyHomeCheck = false
-                        copyHomeCycles = 0
-                        Store.remove(this, Store.K_COPY_CHECK)
-                        suppressTouchUntil =
-                            System.currentTimeMillis() + 2500
-                        BridgeLog.add(this,
-                            "Setup auto-action: no copy on " +
-                                "script home, direct link again")
-                        try {
-                            EmailPicker.open(this,
-                                Config.TEMPLATE_COPY_URL)
-                        } catch (e: Exception) { }
+                if (copyHomeCheck || copyCheckArmed) {
+                    // Time-based wait (not cycles): list
+                    // first seen at T, URL only if no row by
+                    // T+4s and fingerprint stable >=1s.
+                    val now = System.currentTimeMillis()
+                    val hash = nodes.joinToString("|") {
+                        it.text }.hashCode()
+                    if (copyListFirstSeenAt == 0L) {
+                        copyListFirstSeenAt = now
+                        copyListStableSince = now
+                        copyListHash = hash
+                    } else if (hash != copyListHash) {
+                        copyListHash = hash
+                        copyListStableSince = now
                     }
+                    if (Step3Logic.listWaitReady(
+                            copyListFirstSeenAt,
+                            copyListStableSince, now,
+                            Step3Logic.isNoProjects(screen)))
+                        openCopyLink("list-check-empty")
                     return
                 }
             }
-            // Only hold the cycle on step-3 screens; on any
-            // other screen fall through so later steps the
-            // user already reached still get automation.
+            // Hold the cycle only on step-3 screens; other
+            // screens fall through to later steps. A
+            // "Make a copy" button on screen is ignored.
             if (onTemplate ||
                 screen.contains("My Projects", true) ||
                 screen.contains("New project", true) ||
                 screen.contains(
-                    "Copy of ${Config.SCRIPT_PROJECT_NAME}") ||
-                exact("Make a copy") != null) return
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}"))
+                return
         }
 
         // Step 4: deploy selections. Consent stops above.
