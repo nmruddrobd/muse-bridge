@@ -781,12 +781,12 @@ class SetupActivity : Activity() {
         // ---- Step 3: standalone script project ----
         // Bound scripts (Extensions -> Apps Script) fail on phones
         // with several Google accounts, so the bridge is a standalone
-        // project. Main path: one tap opens the public template
-        // editor (/home/projects/<id>/edit — the only URL shape
-        // that opens for a non-owner account, live-proven
-        // 2026-12-13) under the picked account, and the app taps
-        // Overview -> Make a copy itself, code included — nothing
-        // to paste.
+        // project. Main path (owner decision 2026-12-13, back
+        // to the first system): one tap opens the template's
+        // direct Make-a-copy link under the picked account.
+        // Even if Google then shows "unable to open", the copy
+        // was still made — the app checks for it and never
+        // copies again blindly. Nothing to paste.
         // Copy-paste stays as a fallback below. On claim the script
         // creates its own Sheet once and reuses it on retries.
         val cScript = Ui.card(body)
@@ -825,13 +825,13 @@ class SetupActivity : Activity() {
                 "Tap “Make a copy in my account” below — it " +
                 "opens under $email. If Google asks you to " +
                 "sign in, sign in as $email.",
-                "The template editor opens — with UI control " +
-                "on, the app itself taps Overview, then " +
-                "“Make a copy”. If a name box appears, name " +
-                "it exactly " +
-                "“${Config.SCRIPT_PROJECT_NAME}”. Always this " +
-                "one name — setup finds your project by it later " +
-                "and reuses it; never make a second project.",
+                "Google makes your copy. If a name box " +
+                "appears, name it exactly " +
+                "“${Config.SCRIPT_PROJECT_NAME}”. If " +
+                "“unable to open the file” appears, do " +
+                "nothing — your copy was still made, and " +
+                "the app finds it by itself. Never tap " +
+                "copy again; that would make a duplicate.",
                 "Your own copy opens with the bridge code " +
                 "already inside. Nothing to paste, nothing to save.",
                 "Stay on your copy's editor a moment — the app " +
@@ -843,17 +843,11 @@ class SetupActivity : Activity() {
                 Ui.text(cScript, "${i + 1}.  $t", 14.5f, p.text)
             }
             Ui.primaryButton(cScript, "Make a copy in my account") {
-                // /home/projects/<id>/edit + authuser=<picked>:
-                // live-proven 2026-12-13. The old /d/<id>/edit
-                // shapes (newcopy, authuser, /u/<n>/, and the
-                // AccountChooser wrap) all died at "unable to
-                // open the file" or dropped the destination for
-                // a non-owner account. This shape opens the
-                // template editor under the picked account; the
-                // accessibility cycle then taps Overview ->
-                // Make a copy.
+                // First system (owner, 2026-12-13): direct
+                // Make-a-copy link + authuser=<picked>. No
+                // AccountChooser / Overview detour.
                 EmailPicker.open(this,
-                    Config.TEMPLATE_EDITOR_URL)
+                    Config.TEMPLATE_COPY_URL)
             }
             Ui.ghostButton(cScript, "Check — I made my copy ✓") {
                 verifyManual(SetupState.STEP_SCRIPT,

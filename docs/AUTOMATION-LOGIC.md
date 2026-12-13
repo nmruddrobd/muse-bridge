@@ -26,41 +26,27 @@ If the user touches the screen themselves, automation pauses
 2. **Apps Script API** — read the settings row: On: tick. Off:
    the app taps the toggle On itself, then ticks only when it
    sees "On". Page not open: the wizard button opens it.
-3. **Copy** — first look for an existing "Muse Bridge" project:
-   if it exists, open and verify that one (never a duplicate
-   copy). If none, open the template editor as
-   script.google.com/home/projects/<template-id>/edit
-   ?authuser=<picked> — live-proven 2026-12-13: every
-   /d/<id>/edit shape (newcopy, authuser, /u/<n>/, and the
-   AccountChooser wrap) dies with "unable to open the file"
-   or drops the destination for a non-owner account, while
-   /home/projects/<id>/edit opens the template editor under
-   the picked account. If the wrong-link screen still appears
-   in step 3, the rescue reopens the same editor link
-   (cooldown/cap as step 4). The Overview/editor screen is
-   zoomed big too (owner, 2026-12-13), so before looking
-   for Overview / Make a copy the app pinches zoom-out
-   **3 times** just below the URL bar, once per session,
-   like step 4. In the template editor the app
-   dismisses the signed-in popup and taps Overview, then
-   taps "Make a copy" itself. Google names the copy
-   "Copy of Muse Bridge" with no name dialog (live
-   2026-12-13), so in the copy's editor the app renames it
-   to exactly "Muse Bridge" itself (tap name/Rename, set
-   the field, confirm). Permanent order: zoom-out x3 ->
-   Overview copy icon -> rename. Tick
-   only when the editor shows project name "Muse Bridge" AND
-   code markers (`doPost` / `BRIDGE_VERSION`). The Make-a-copy
-   screen alone, a wrong project, or the template's own editor
-   never ticks. Live 2026-12-13: tapping Make a copy DOES
-   create the copy, but Google then opens it via
-   /accounts?authuser=<n>&continueUrl=...%2Fd%2F<new-id>%2Fedit,
-   which dies "unable to open" — it only looks like the copy
-   icon did nothing. The app reads the new copy's ID from
-   that encoded URL and the rescue opens that copy's editor
-   as /home/projects/<new-id>/edit?authuser=<picked> (after
-   the signed-in popup's OK) — never the template again, so
-   no duplicate copy per rescue.
+3. **Copy** — first system, restored by owner decision
+   2026-12-13 (no winding detours): "Make a copy in my
+   account" opens the template's direct Make-a-copy link
+   script.google.com/d/<template-id>/edit?newcopy=true
+   + authuser=<picked email>. No AccountChooser, no
+   Overview copy-icon navigation. Even if Google then
+   shows "unable to open the file", the copy itself was
+   still made (live-proven 2026-12-13) — so that screen is
+   NOT failure and never triggers another copy blindly:
+   the app first checks script home under the picked
+   Gmail for "Copy of Muse Bridge" / "Muse Bridge" and
+   opens that one; only if none exists after the list
+   loads may the direct link open again. A known copy ID
+   (read from the encoded redirect URL) opens that copy's
+   editor directly. Zoom-out x3 before icon/button taps
+   and proof-based ticks stay. Google names the copy
+   "Copy of Muse Bridge"; the app renames it to exactly
+   "Muse Bridge" itself. Tick only when the editor shows
+   project name "Muse Bridge" AND code markers (`doPost`
+   / `BRIDGE_VERSION`); the Make-a-copy screen alone, a
+   wrong project, or the template's own editor never ticks.
 4. **Deploy** — first zoom OUT: entering the editor zooms
    the text big, so on recognising the editor screen (project
    name + code markers, no deploy dialog yet) the app pinches

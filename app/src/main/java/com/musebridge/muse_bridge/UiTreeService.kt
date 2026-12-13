@@ -643,6 +643,13 @@ class UiTreeService : AccessibilityService() {
     // across cycles; reset when step 3 is done or a rescue
     // lands on a fresh editor.
     private var copyZoomOuts = 0
+    // Step 3 wrong link (owner, 2026-12-13): "unable to
+    // open" does NOT mean the copy failed — live, the copy
+    // was made anyway. So rescue first checks script home
+    // for an existing copy; only if none is there after a
+    // couple of cycles may the direct copy link open again.
+    private var copyHomeCheck = false
+    private var copyHomeCycles = 0
     // Post-authorize rescue (owner, 2026-12-13): after the
     // permission screens Google sometimes lands on a wrong
     // link ("unable to open the file" etc.). The old rescue
@@ -881,23 +888,32 @@ class UiTreeService : AccessibilityService() {
                 suppressTouchUntil = now + 2500
                 autoNotify("rescue:$rescueCount",
                     "Taking you back",
-                    "That wrong link is harmless — opening " +
-                        "your bridge project under $email. " +
-                        "The app restarts Deploy by itself; " +
-                        "no duplicate is created.")
+                    if (copyPending)
+                        "That wrong link is harmless — your " +
+                            "copy may already be made. The " +
+                            "app checks for it under $email " +
+                            "instead of copying again."
+                    else
+                        "That wrong link is harmless — opening " +
+                            "your bridge project under $email. " +
+                            "The app restarts Deploy by itself; " +
+                            "no duplicate is created.")
                 BridgeLog.add(this,
                     "Setup auto-action: post-authorize " +
                         "rescue $rescueCount")
                 try {
                     if (copyPending && st.scriptId == null) {
-                        // Step 3 wrong link, no copy made yet:
-                        // reopen the template editor in the only
-                        // URL shape that opens for a non-owner
-                        // account (live-proven 2026-12-13);
-                        // authuser keeps it under the picked
-                        // Gmail.
+                        // Step 3 wrong link: the copy may
+                        // already exist (owner, 2026-12-13 —
+                        // live, it did). Do NOT copy again.
+                        // Check script home under the picked
+                        // Gmail for "Copy of Muse Bridge" /
+                        // "Muse Bridge" first; step 3 below
+                        // opens it, or only then retries the
+                        // direct copy link.
+                        copyHomeCheck = true; copyHomeCycles = 0
                         EmailPicker.open(this,
-                            Config.TEMPLATE_EDITOR_URL)
+                            "https://script.google.com/home")
                     } else {
                         // A copy ID is known (Make a copy made
                         // it, then Google's /d/ redirect died):
@@ -1083,23 +1099,44 @@ class UiTreeService : AccessibilityService() {
                 }
                 autoClick("make-a-copy", makeCopy); return
             }
-            if (onTemplate) {
-                // Template editor, no Make a copy yet: open the
-                // Overview page (left rail), which carries the
-                // Make a copy action at its top right.
-                val overview = exact("Overview")
-                    ?: contains("Project overview")
-                    ?: exact("Project Overview")
-                if (overview != null) {
-                    autoClick("template-overview", overview)
-                    return
-                }
-            }
-            if (screen.contains("New project", true) &&
+            // No Overview detour (owner, 2026-12-13): the
+            // direct Make-a-copy link is the system. The
+            // template editor itself is never navigated.
+            if ((screen.contains("New project", true) ||
+                    screen.contains("My Projects", true)) &&
                 !screen.contains("doPost")) {
-                val row = exact(Config.SCRIPT_PROJECT_NAME)
+                val row = nodes.firstOrNull {
+                    it.text.startsWith(
+                        "Copy of ${Config.SCRIPT_PROJECT_NAME}") ||
+                        it.text.equals(
+                            Config.SCRIPT_PROJECT_NAME, true) ||
+                        it.text.startsWith(
+                            "${Config.SCRIPT_PROJECT_NAME} - " +
+                                "Apps Script project") }
                 if (row != null) {
+                    copyHomeCheck = false; copyHomeCycles = 0
                     autoClick("open-existing-project", row); return
+                }
+                if (copyHomeCheck) {
+                    // Give the project list a couple of
+                    // cycles to load before concluding no
+                    // copy exists; only then retry the
+                    // direct copy link, once.
+                    copyHomeCycles++
+                    if (copyHomeCycles >= 3) {
+                        copyHomeCheck = false
+                        copyHomeCycles = 0
+                        suppressTouchUntil =
+                            System.currentTimeMillis() + 2500
+                        BridgeLog.add(this,
+                            "Setup auto-action: no copy on " +
+                                "script home, direct link again")
+                        try {
+                            EmailPicker.open(this,
+                                Config.TEMPLATE_COPY_URL)
+                        } catch (e: Exception) { }
+                    }
+                    return
                 }
             }
             return
