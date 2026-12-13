@@ -35,6 +35,7 @@ class SetupActivity : Activity() {
     }
 
     private lateinit var body: LinearLayout
+    private var refreshAutoToggle: (() -> Unit)? = null
     private var currentStep = -1 // -1 = first unfinished step
     @Volatile private var resumed = false
 
@@ -93,7 +94,10 @@ class SetupActivity : Activity() {
         }
         if (intent.hasExtra("goto_step"))
             currentStep = intent.getIntExtra("goto_step", -1)
-        val root = Ui.screen(this, "Setup", "Your bridge, in your account")
+        val root = Ui.screen(this, "Setup", "Your bridge, in your account",
+            headerRight = { box ->
+                refreshAutoToggle = SetupAutoToggle.buildHeaderControl(this, box)
+            })
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(body)
         // Accessibility is mandatory for setup automation
@@ -386,6 +390,7 @@ class SetupActivity : Activity() {
         }
         val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
         auditLegacyTicks(st, live)
+        refreshAutoToggle?.invoke()
         val ev = evidence(st)
         val screen = ev.screen
         val clipScriptUrl = ev.clipScriptUrl
@@ -731,6 +736,7 @@ class SetupActivity : Activity() {
         val st = SetupState.load(this)
         val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
         auditLegacyTicks(st, live)
+        refreshAutoToggle?.invoke()
 
         val intro = Ui.card(body)
         Ui.text(intro, "Build your bridge in your own Google account. " +

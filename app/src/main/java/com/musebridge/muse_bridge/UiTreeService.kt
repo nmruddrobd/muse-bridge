@@ -1145,6 +1145,8 @@ class UiTreeService : AccessibilityService() {
             st.done(SetupState.STEP_PING)
         if (live || st.done(SetupState.STEP_DEPLOYED) ||
             st.scriptUrl != null) deployZoomOuts = 0
+        if (!SetupAutoToggle.sync(this)) {
+            AutoOverlay.setRunning(this, false); return }
         if (live && SetupState.firebaseReady(this)) {
             AutoOverlay.setRunning(this, false); return }
         AutoOverlay.setRunning(this, true)
