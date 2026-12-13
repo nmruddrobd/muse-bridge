@@ -579,7 +579,7 @@ internal fun UiTreeService.runSetupSteps(
             exact("New deployment")?.let {
                 autoClick("new-deployment", it,
                     gestureFirst = true,
-                    durationMs = 500L); return }
+                    durationMs = 250L); return }
         }
         // Deployment description (name): fill it when the
         // configuration dialog shows an empty editable
