@@ -346,8 +346,20 @@ internal fun UiTreeService.runSetupSteps(
             } ?: nameCandidates.minByOrNull {
                 if (it.cy > 0) it.cy else Int.MAX_VALUE }
             if (nameNode != null) {
-                autoClick("rename-copy", nameNode,
-                    gestureFirst = true); return
+                if (nameNode.cx > 0 && nameNode.cy >= minHeaderY) {
+                    autoClick("rename-copy", nameNode,
+                        gestureFirst = true)
+                } else {
+                    // Chrome 0x0 bounds on header title: tap
+                    // directly on the header title area (~30% x, 142dp y).
+                    val tx = (dm.widthPixels * 0.30).toInt()
+                    val ty = (142 * dm.density).toInt()
+                    suppressTouchUntil = now + 2500
+                    gesture(tx, ty, 60)
+                    BridgeLog.add(this,
+                        "Setup auto-action: rename-copy (header-xy)")
+                }
+                return
             }
             autoNotify("rename-stuck",
                 "Rename needs your hand",

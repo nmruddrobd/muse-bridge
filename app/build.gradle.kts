@@ -10,8 +10,8 @@ android {
         applicationId = "com.musebridge.muse_bridge"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1311
-        versionName = "0.13.11"
+        versionCode = 1312
+        versionName = "0.13.12"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
