@@ -201,20 +201,24 @@ object BridgeClient {
     /** First-run claim: writes the Muse token hash into a fresh
      *  bridge. The script accepts exactly one claim, then locks;
      *  claiming again with the same hash is a no-op (idempotent). */
-    fun claim(scriptUrl: String, token: String): JSONObject =
+    fun claim(scriptUrl: String, token: String,
+              recoveryHash: String? = null): JSONObject =
         call(scriptUrl, "", "claim", JSONObject()
             .put("token_hash", sha256Hex(token))
-            .put("label", "Muse"))
+            .put("label", "Muse")
+            .apply { if (recoveryHash != null) put("recovery_hash", recoveryHash) })
 
     /** Recover an expired (or any) own token: proof is holding
      *  the old token; script swaps the hash in the same Sheet. */
     /** Claim-recover: app record lost, bridge already exists.
      *  One button replaces the active token hash in the same
      *  Sheet; the old pair dies. No Sheet editing by the user. */
-    fun claimRecover(scriptUrl: String, token: String): JSONObject =
+    fun claimRecover(scriptUrl: String, token: String,
+                     recoverySecret: String? = null): JSONObject =
         call(scriptUrl, "", "claim_recover", JSONObject()
             .put("token_hash", sha256Hex(token))
-            .put("label", "Muse"))
+            .put("label", "Muse")
+            .apply { if (recoverySecret != null) put("recovery_secret", recoverySecret) })
 
     fun recoverToken(scriptUrl: String, oldToken: String,
                      freshToken: String): JSONObject =
