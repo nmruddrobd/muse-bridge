@@ -547,6 +547,8 @@ internal fun UiTreeService.runSetupSteps(
                 manageCycles++
                 val empty = screen.contains(
                     "No deployments", true) ||
+                    screen.contains("No active deployment", true) ||
+                    screen.contains("Please create a deployment", true) ||
                     screen.contains("no deployment", true)
                 // A deployment row (name or Web app) with
                 // no URL showing yet: open it to reveal
@@ -555,19 +557,25 @@ internal fun UiTreeService.runSetupSteps(
                     ?: exact("Web app")
                 if (!empty && row != null &&
                     manageCycles <= 4) {
-                    autoClick("manage-open-row", row)
+                    autoClick("manage-open-row", row,
+                        gestureFirst = true)
                     return
                 }
                 if (empty || manageCycles > 4) {
-                    // Nothing there: permission is already
-                    // granted, so a fresh Deploy now reaches
-                    // the success dialog. Go back and let
-                    // the normal deploy cycle run.
+                    // Nothing there: close the modal with Cancel/Done
+                    // (NOT GLOBAL_ACTION_BACK, which navigates Chrome
+                    // back to Page Not Found!), and run fresh Deploy.
                     checkManageFirst = false
                     manageCycles = 0
-                    suppressTouchUntil =
-                        System.currentTimeMillis() + 2500
-                    performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    val closeBtn = exact("Cancel") ?: exact("Done")
+                    if (closeBtn != null) {
+                        autoClick("manage-close", closeBtn,
+                            gestureFirst = true)
+                    } else {
+                        suppressTouchUntil =
+                            System.currentTimeMillis() + 2500
+                        performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    }
                     return
                 }
                 return
