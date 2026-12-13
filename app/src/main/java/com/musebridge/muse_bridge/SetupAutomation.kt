@@ -350,14 +350,25 @@ internal fun UiTreeService.runSetupSteps(
                     autoClick("rename-copy", nameNode,
                         gestureFirst = true)
                 } else {
-                    // Chrome 0x0 bounds on header title: tap
-                    // directly on the header title area (~30% x, 142dp y).
-                    val tx = (dm.widthPixels * 0.30).toInt()
-                    val ty = (142 * dm.density).toInt()
+                    // Chrome 0x0 bounds on header title: anchor Y
+                    // to Deploy / Apps Script on the exact same
+                    // header row, and X between them.
+                    val appsNode = exact("Apps Script")
+                    val ty = deployBtn?.cy?.takeIf { it >= minHeaderY }
+                        ?: appsNode?.cy?.takeIf { it >= minHeaderY }
+                        ?: (142 * dm.density).toInt()
+                    val tx = if (appsNode != null && appsNode.cx > 0 &&
+                        deployBtn != null && deployBtn.cx > appsNode.cx) {
+                        (appsNode.cx +
+                            (deployBtn.cx - appsNode.cx) * 0.35).toInt()
+                    } else {
+                        (dm.widthPixels * 0.30).toInt()
+                    }
                     suppressTouchUntil = now + 2500
                     gesture(tx, ty, 60)
                     BridgeLog.add(this,
-                        "Setup auto-action: rename-copy (header-xy)")
+                        "Setup auto-action: rename-copy " +
+                            "(anchor-xy $tx,$ty)")
                 }
                 return
             }
