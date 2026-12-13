@@ -748,8 +748,13 @@ class UiTreeService : AccessibilityService() {
         val pkg = foregroundPackage() ?: return
         if (pkg == packageName) return
         // User is touching the screen: automation pauses,
-        // their work is never fought.
-        if (System.currentTimeMillis() - lastUserTouchAt < 20_000)
+        // their work is never fought. Exception: the step-3
+        // copy check the user just started by tapping "Make
+        // a copy in my account" — that very tap must not
+        // freeze the check for 20s and strand them on script
+        // home (owner screenshot 2026-12-13, "No projects").
+        if (System.currentTimeMillis() - lastUserTouchAt < 20_000 &&
+            Store.get(this, Store.K_COPY_CHECK) != "1")
             return
         val email = EmailPicker.current(this) ?: return
         val st = SetupState.load(this)
@@ -769,6 +774,30 @@ class UiTreeService : AccessibilityService() {
             it.text.equals(text, ignoreCase = true) }
         fun contains(text: String) = nodes.firstOrNull {
             it.text.contains(text, ignoreCase = true) }
+
+        // Definitive negative evidence (owner, 2026-12-13):
+        // script home says "My Projects — No projects", so
+        // the picked account has no own "Muse Bridge"
+        // project. A step-3 tick then is false: take it off
+        // (and forget a scriptId naming a trashed copy) so
+        // the step-3 cycle below opens the copy link instead
+        // of step 4 stranding the user on this page. A live
+        // bridge / saved /exec URL is never broken by this.
+        if (screen.contains("My Projects", true) &&
+            screen.contains("No projects", true) &&
+            !live && st.scriptUrl == null &&
+            (st.done(SetupState.STEP_SCRIPT) ||
+                st.done(SetupState.STEP_DEPLOYED) ||
+                st.scriptId != null)) {
+            st.unmark(SetupState.STEP_SCRIPT,
+                SetupState.STEP_DEPLOYED)
+            st.scriptId = null
+            SetupState.save(this, st)
+            copyHomeCheck = true; copyHomeCycles = 0
+            BridgeLog.add(this,
+                "Setup auto-action: No projects — false " +
+                    "step-3 tick removed")
+        }
 
         // Wrong account / account chooser: stop, user picks.
         if (screen.contains("Choose an account", true) ||
@@ -1133,9 +1162,15 @@ class UiTreeService : AccessibilityService() {
                     // Give the project list a couple of
                     // cycles to load before concluding no
                     // copy exists; only then retry the
-                    // direct copy link, once.
+                    // direct copy link, once. "No projects"
+                    // is the loaded, empty list itself —
+                    // open the copy link at once, never
+                    // strand the user on this page (owner
+                    // screenshot 2026-12-13).
                     copyHomeCycles++
-                    if (copyHomeCycles >= 3) {
+                    val emptyList = screen.contains(
+                        "No projects", true)
+                    if (emptyList || copyHomeCycles >= 3) {
                         copyHomeCheck = false
                         copyHomeCycles = 0
                         Store.remove(this, Store.K_COPY_CHECK)

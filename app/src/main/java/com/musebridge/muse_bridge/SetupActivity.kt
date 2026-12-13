@@ -31,7 +31,7 @@ class SetupActivity : Activity() {
     companion object {
         // Pseudo-step in the per-email record: legacy manual
         // ticks have been audited once (see auditLegacyTicks).
-        private const val TICK_AUDIT = "tick_audit_v1"
+        private const val TICK_AUDIT = "tick_audit_v2"
     }
 
     private lateinit var body: LinearLayout
@@ -129,7 +129,8 @@ class SetupActivity : Activity() {
         val fbProjectSeen: Boolean,
         val fbDatabaseSeen: Boolean,
         val fbRulesSeen: Boolean,
-        val seenProjectId: String?
+        val seenProjectId: String?,
+        val noProjectsSeen: Boolean
     )
 
     private fun evidence(st: SetupState.State): Evidence {
@@ -190,16 +191,30 @@ class SetupActivity : Activity() {
         // row "Owned by Me", Owner/Me, My Projects list, a
         // known copy script ID in the URL, or the editor's
         // Deploy button without a Viewer role.
+        // Strict row/name node only (owner-found false tick
+        // 2026-12-13): "Muse Bridge" anywhere in any window
+        // (a notification, our own banner) plus "My Projects"
+        // ticked step 3 on the "No projects" page itself.
+        // Proof is a node that IS the project name (list row
+        // or editor title), never a substring of other text.
+        val nameNode = nodes.any {
+            it.first.equals(Config.SCRIPT_PROJECT_NAME, true) ||
+                it.first.startsWith(
+                    "${Config.SCRIPT_PROJECT_NAME} - " +
+                        "Apps Script project", true) }
+        val noProjectsSeen =
+            screen.contains("My Projects", true) &&
+                screen.contains("No projects", true)
         val ownProject = screen.contains("Owned by Me", true) ||
             screen.contains("My Projects", true) ||
             (st.scriptId != null &&
                 screen.contains(st.scriptId!!)) ||
             (screen.contains("Deploy") &&
                 !screen.contains("Viewer", true))
-        val codeSeen = screen.contains(Config.SCRIPT_PROJECT_NAME) &&
+        val codeSeen = nameNode && ownProject &&
+            !noProjectsSeen &&
             !screen.contains(
                 "Copy of ${Config.SCRIPT_PROJECT_NAME}") &&
-            ownProject &&
             !screen.contains("Make a copy", ignoreCase = true) &&
             !screen.contains(Config.TEMPLATE_SCRIPT_ID)
         // Step 4 marker: a deployment URL on screen or clipboard.
@@ -257,7 +272,7 @@ class SetupActivity : Activity() {
         return Evidence(screen, clipScriptUrl, clipFbUrl, anyFbUrl,
             apiSeenOn, apiOffSeen, codeSeen, deploySeen,
             fbConsoleSeen, fbProjectSeen, fbDatabaseSeen,
-            fbRulesSeen, seenProjectId)
+            fbRulesSeen, seenProjectId, noProjectsSeen)
     }
 
     /** One-time audit of ticks saved before the check buttons
@@ -270,8 +285,17 @@ class SetupActivity : Activity() {
     private fun auditLegacyTicks(st: SetupState.State, live: Boolean) {
         if (st.done(TICK_AUDIT)) return
         val scriptProof = live || st.scriptUrl != null
-        if (!scriptProof) st.unmark(SetupState.STEP_SCRIPT_API,
-            SetupState.STEP_SCRIPT, SetupState.STEP_DEPLOYED)
+        if (!scriptProof) {
+            // v2 (2026-12-13): step 3 ticked from "Muse
+            // Bridge" text in any window + "My Projects",
+            // even on "No projects". Remove it; it re-ticks
+            // only from a real project row/editor. Step 2
+            // keeps its tick when On was actually seen.
+            st.unmark(SetupState.STEP_SCRIPT,
+                SetupState.STEP_DEPLOYED)
+            if (Store.get(this, Store.K_API_SEEN_AT) == null)
+                st.unmark(SetupState.STEP_SCRIPT_API)
+        }
         if (st.fbUrl == null) st.unmark(SetupState.STEP_FB_CONSOLE,
             SetupState.STEP_FB_PROJECT, SetupState.STEP_FB_DATABASE,
             SetupState.STEP_FB_URL)
@@ -297,8 +321,10 @@ class SetupActivity : Activity() {
             SetupState.STEP_SCRIPT_API ->
                 live || ev.apiSeenOn || st.scriptUrl != null
             SetupState.STEP_SCRIPT ->
+                // A saved scriptId alone is NOT proof: it can
+                // name a trashed copy (live 2026-12-13).
                 live || ev.codeSeen || ev.deploySeen ||
-                    st.scriptUrl != null || st.scriptId != null
+                    st.scriptUrl != null
             SetupState.STEP_DEPLOYED ->
                 live || ev.deploySeen || st.scriptUrl != null
             SetupState.STEP_FB_CONSOLE ->
@@ -448,6 +474,25 @@ class SetupActivity : Activity() {
             Store.put(this, Store.K_API_SEEN_AT,
                 System.currentTimeMillis().toString())
             mark(SetupState.STEP_SCRIPT_API)
+        }
+        // Definitive negative evidence (owner, 2026-12-13):
+        // script home under the picked Gmail says "No
+        // projects" — there is no own "Muse Bridge" project,
+        // so a step-3 tick is false and comes off, and a
+        // saved scriptId naming a trashed copy is forgotten.
+        // A live bridge / saved /exec URL is stronger proof
+        // and is never broken by an empty list (wrong account).
+        if (ev.noProjectsSeen && !live && st.scriptUrl == null &&
+            (st.done(SetupState.STEP_SCRIPT) ||
+                st.done(SetupState.STEP_DEPLOYED) ||
+                st.scriptId != null)) {
+            st.unmark(SetupState.STEP_SCRIPT,
+                SetupState.STEP_DEPLOYED)
+            st.scriptId = null
+            changed = true
+            knownDone?.set(2, false)
+            lastCheckText = "no Muse Bridge project in this " +
+                "account yet — step 3 needs the copy"
         }
         if (codeSeen) mark(SetupState.STEP_SCRIPT)
         if (deploySeen) {
