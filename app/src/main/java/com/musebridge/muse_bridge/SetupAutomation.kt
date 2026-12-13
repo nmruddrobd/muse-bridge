@@ -233,8 +233,11 @@ internal fun UiTreeService.runSetupSteps(
                     Config.SCRIPT_PROJECT_NAME, true)) {
                 renameSetAt = 0L; renameFailures = 0
                 if (confirm != null) {
-                    autoClick("rename-confirm", confirm,
-                        gestureFirst = true); return
+                    if (autoClick("rename-confirm", confirm,
+                            gestureFirst = true)) {
+                        renameConfirmedAt = System.currentTimeMillis()
+                    }
+                    return
                 }
             } else {
                 val now = System.currentTimeMillis()

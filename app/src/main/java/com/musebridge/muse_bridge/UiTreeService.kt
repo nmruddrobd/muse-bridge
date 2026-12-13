@@ -318,7 +318,20 @@ class UiTreeService : AccessibilityService() {
             val st = SetupState.load(this)
             if (st.done(SetupState.STEP_SCRIPT)) return
             val texts = setupScreenNodes().map { it.first }
-            if (!Step3Logic.proof(texts, st.scriptId)) return
+            val screen = texts.joinToString("\n")
+            val renameDlgOpen = screen.contains("Rename Project", true) ||
+                (texts.any { it.equals("Cancel", true) } &&
+                    texts.any { it.equals("Rename", true) })
+            val ownEditorAfterRename = renameConfirmedAt > 0L &&
+                System.currentTimeMillis() - renameConfirmedAt < 120_000L &&
+                !renameDlgOpen &&
+                !screen.contains(Config.TEMPLATE_SCRIPT_ID) &&
+                !Step3Logic.isNoProjects(screen) &&
+                (screen.contains("Code.gs") || screen.contains("Deploy") ||
+                    (st.scriptId != null && screen.contains(st.scriptId!!)))
+            if (!Step3Logic.proof(texts, st.scriptId) &&
+                !ownEditorAfterRename) return
+            renameConfirmedAt = 0L
             st.mark(SetupState.STEP_SCRIPT)
             SetupState.save(this, st)
             copyHomeCheck = false; resetCopyListWait()
@@ -812,6 +825,7 @@ class UiTreeService : AccessibilityService() {
     private var lastCopyGateLogAt = 0L
     internal var renameSetAt = 0L
     internal var renameFailures = 0
+    internal var renameConfirmedAt = 0L
     internal var copyNameSeenAt = 0L
     internal var makeCopyTappedAt = 0L
     private var lastZoomAt = 0L
