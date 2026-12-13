@@ -840,15 +840,15 @@ class UiTreeService : AccessibilityService() {
      *  signed-in popup zoomed big; OK re-zooms, so the count
      *  restarts after OK and on every new page key. True =
      *  still zooming, caller returns this cycle. */
-    /** Diagonal two-finger pinch-out just below Chrome's address
-     *  bar (185..265dp, 82% -> 22% width). Diagonal avoids
-     *  horizontal toolbar scrolling and shrinks ~3.5x per pinch. */
+    /** Diagonal two-finger pinch-out strictly in the top white
+     *  Apps Script header/toolbar (130..165dp, 82% -> 22% width)
+     *  so it never touches Code.gs and triggers Chrome focus-zoom. */
     internal fun zoomOutBelowBar(): String {
         val dm = resources.displayMetrics
         val w = dm.widthPixels
-        val yTop = (185 * dm.density).toInt()
+        val yTop = (130 * dm.density).toInt()
             .coerceAtMost(dm.heightPixels / 4)
-        val yBot = (265 * dm.density).toInt()
+        val yBot = (165 * dm.density).toInt()
             .coerceAtMost(dm.heightPixels / 3)
         val yMid = (yTop + yBot) / 2
         val p1 = Path().apply {
