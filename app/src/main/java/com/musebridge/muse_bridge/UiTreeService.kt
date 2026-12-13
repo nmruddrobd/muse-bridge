@@ -1029,8 +1029,8 @@ class UiTreeService : AccessibilityService() {
         // Explicit copy check on the empty list: "No
         // projects" is the loaded, empty list — open the
         // Make-a-copy URL now, before any other gate.
-        if (Store.get(this, Store.K_COPY_CHECK) != null &&
-            Step3Logic.isNoProjects(screen) &&
+        if (Step3Logic.isNoProjects(screen) &&
+            st.done(SetupState.STEP_API) &&
             !live && st.scriptUrl == null &&
             !st.done(SetupState.STEP_SCRIPT)) {
             openCopyLink("empty-list")
