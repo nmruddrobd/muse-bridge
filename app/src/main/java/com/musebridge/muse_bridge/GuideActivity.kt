@@ -96,6 +96,23 @@ class GuideActivity : Activity() {
                         "ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N '' " +
                         "then send me the contents of ~/.ssh/id_ed25519.pub")
                 }
+                Ui.text(card, "One-time, for auto account change: " +
+                    "with ADB or Shizuku connected, run this once " +
+                    "in Termux. After that, selecting a Muse " +
+                    "account in the app changes the key in the " +
+                    "background — no Termux setup again.", 14f)
+                Ui.ghostButton(card, "Copy watcher command") {
+                    copyText("key watcher",
+                        "mkdir -p ~/.termux/boot ~/.local/bin && " +
+                        "printf '%s\n' '#!/data/data/ai.antigem/files/usr/bin/sh' " +
+                        "'while true; do if [ -f /data/local/tmp/muse-bridge-active-key ]; then " +
+                        "cp /data/local/tmp/muse-bridge-active-key ~/.ssh/authorized_keys; " +
+                        "chmod 600 ~/.ssh/authorized_keys; " +
+                        "rm /data/local/tmp/muse-bridge-active-key; fi; sleep 2; done' " +
+                        "> ~/.local/bin/muse-bridge-key-watch && " +
+                        "chmod +x ~/.local/bin/muse-bridge-key-watch && " +
+                        "nohup ~/.local/bin/muse-bridge-key-watch >/dev/null 2>&1 & echo WATCHER-ON")
+                }
                 pairCard(root)
             }
         }

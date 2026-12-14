@@ -156,48 +156,38 @@ class TokensActivity : Activity() {
                 cm.setPrimaryClip(
                     ClipData.newPlainText("termux command", cmd))
                 Store.put(this, Store.K_CALLER_KEY, key)
-                Ui.dialog(this, "Command copied",
-                    "Open Termux, paste, press Enter. " +
-                        "KEY-ACTIVE means sshd now accepts " +
-                        "only " + displayName(label) + ".",
+                Ui.dialog(this, "One-time setup needed",
+                    "Auto change needs ADB or Shizuku. Set one " +
+                        "up in Settings → Power, and run the " +
+                        "watcher command once in Termux (Guide " +
+                        "step 3). After that, account changes " +
+                        "happen in the background.\n\nFor now " +
+                        "the command is copied: open Termux, " +
+                        "paste, press Enter — KEY-ACTIVE means " +
+                        "sshd accepts only " +
+                        displayName(label) + ".",
                     "OK", null)
             }, "Just view", null)
     }
 
-    /** Run a Termux command automatically when Shizuku is
-     *  granted: copy it, open Termux, paste, Enter, come back.
-     *  No manual Termux setup each time. Returns false when
-     *  Shizuku is not available (caller falls back to copy). */
+    /** Background key change, no Termux screen: with Shizuku
+     *  the app writes the selected key to a shared drop file;
+     *  a tiny watcher inside Termux (installed once from the
+     *  Guide) picks it up and installs it as authorized_keys.
+     *  Without Shizuku/ADB the caller shows the setup path. */
     private fun autoRunInTermux(cmd: String, done: String): Boolean {
         if (!PowerMode.shizukuGranted()) return false
-        val cm = getSystemService(
-            Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(
-            ClipData.newPlainText("termux command", cmd))
-        Toast.makeText(this, "Changing key in Termux…",
-            Toast.LENGTH_SHORT).show()
+        val key = Store.get(this, Store.K_CALLER_KEY) ?: return false
         thread {
-            val steps = listOf(
-                "am start -n ai.antigem/.app.TermuxActivity " +
-                    "|| am start -n com.termux/.app.TermuxActivity",
-                "input keyevent 279",
-                "input keyevent 66"
-            )
-            var ok = true
-            for ((i, c) in steps.withIndex()) {
-                val r = PowerMode.shizukuShell(this, c)
-                if (r.startsWith("ERROR")) { ok = false; break }
-                Thread.sleep(if (i == 0) 1800 else 700)
-            }
-            Thread.sleep(1200)
-            PowerMode.shizukuShell(this,
-                "am start -n com.musebridge.muse_bridge/" +
-                    ".TokensActivity")
+            val r = PowerMode.shizukuShell(this,
+                "printf '%s\n' '" + key +
+                    "' > /data/local/tmp/muse-bridge-active-key" +
+                    " && chmod 644 /data/local/tmp/muse-bridge-active-key" +
+                    " && echo DROPPED")
             runOnUiThread {
                 Toast.makeText(this,
-                    if (ok) done else
-                        "Auto change failed — command is copied, " +
-                            "paste it in Termux.",
+                    if (r.contains("DROPPED")) done
+                    else "Auto change failed: $r",
                     Toast.LENGTH_LONG).show()
                 load()
             }
