@@ -18,6 +18,14 @@ account**, at Firebase speed, with no relay, no VPS, and no server bill.
 
 ---
 
+## Install
+
+Download the APK from the [latest release](https://github.com/nmruddrobd/muse-bridge/releases)
+and open it. Android may show a Play Protect warning because the app
+is new and not on the Play Store yet — tap **More options →
+Install anyway** to continue. Then open the app and follow the
+guided setup.
+
 ## Why not just Tailscale?
 
 Tailscale is a great general-purpose VPN. Muse Bridge solves a smaller,
