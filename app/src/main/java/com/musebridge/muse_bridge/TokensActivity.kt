@@ -596,6 +596,16 @@ class TokensActivity : Activity() {
                 ).apply { setMargins(0, 0,
                     Ui.dp(this@TokensActivity, 8), 0) }
             }
+            if (hasKey && !revoked) {
+                val mk = Ui.ghostButton(btns, "▶ Make active") {
+                    activateAccount(label)
+                }
+                mk.layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0,
+                    Ui.dp(this@TokensActivity, 8), 0) }
+            }
             val rename = Ui.ghostButton(btns, "✎ Rename") {
                 renameAccount(label)
             }
