@@ -576,9 +576,25 @@ class TokensActivity : Activity() {
                 "This account is connected and working. " else "") +
                 "Expires $expires ($expiryState day(s) left)",
                 12.5f, if (expired) p.error else p.textDim)
+            val hasKey = callerKey(label) != null
+            Ui.text(card, if (hasKey)
+                "🎫 Token ✓   🔑 Key saved ✓"
+            else "🎫 Token ✓   🔑 No key yet — add it " +
+                "so this Muse can log in to Termux",
+                12.5f, if (hasKey) p.success else p.error)
             val btns = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END
+            }
+            if (!hasKey && !revoked) {
+                val addKey = Ui.ghostButton(btns, "🔑 Add key") {
+                    askPublicKey(label)
+                }
+                addKey.layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0,
+                    Ui.dp(this@TokensActivity, 8), 0) }
             }
             val rename = Ui.ghostButton(btns, "✎ Rename") {
                 renameAccount(label)
@@ -708,7 +724,7 @@ class TokensActivity : Activity() {
             }, "Cancel", null)
     }
 
-    private fun askPublicKey() {
+    private fun askPublicKey(forLabel: String? = null) {
         val input = EditText(this).apply {
             hint = "ssh-ed25519 AAAA… caller-name"
             minLines = 3
@@ -727,8 +743,8 @@ class TokensActivity : Activity() {
                         "chmod 600 ~/.ssh/authorized_keys && echo KEY-ADDED"
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("termux command", cmd))
-                    saveCallerKey(
-                        selectedCaller().ifEmpty { "Muse" }, key)
+                    saveCallerKey(forLabel
+                        ?: selectedCaller().ifEmpty { "Muse" }, key)
                     BridgeLog.add(this, "Public key prepared for Termux install")
                     Ui.dialog(this, "Command copied",
                         "Open Termux, paste, press Enter. " +
@@ -828,8 +844,8 @@ class TokensActivity : Activity() {
                         Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(
                         ClipData.newPlainText("termux command", cmd))
-                    saveCallerKey(
-                        selectedCaller().ifEmpty { "Muse" }, key)
+                    saveCallerKey(forLabel
+                        ?: selectedCaller().ifEmpty { "Muse" }, key)
                     BridgeLog.add(this, "Account change: key swap prepared")
                     Ui.dialog(this, "Command copied",
                         "Open Termux, paste, press Enter. When " +
