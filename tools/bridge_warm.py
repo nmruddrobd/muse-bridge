@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Warm Muse Bridge SSH session daemon + CLI.
 
-Cold Bridge SSH connect takes ~10s (Firebase polling handshake).
-This daemon keeps one authenticated SSH session alive and runs
-later commands over fresh channels on it, so repeat commands skip
-the connect entirely. SSH keepalives every 20s keep the phone
-app's 90s session inactivity timeout from closing the session.
+This daemon keeps one authenticated SSH session alive with one
+persistent shell channel on it. Repeat commands are written to
+that shell with an end marker, so they cost one Firebase round
+trip instead of a fresh channel open/exec/close sequence (each
+round trip carries the phone's ~400ms chunk-PUT latency).
+Stderr is merged into stdout. Any shell failure falls back to
+a fresh exec channel on a reconnected session. SSH keepalives
+every 20s keep the phone app's 90s session inactivity timeout
+from closing the session.
 
 Usage (with the caller venv python, which has paramiko):
   bridge_warm.py 'whoami; date'   # starts daemon if needed
@@ -14,7 +18,7 @@ Usage (with the caller venv python, which has paramiko):
 Local Unix socket only, in a 0700 directory; no network listener.
 The daemon exits after 30 minutes idle.
 """
-import json, os, socket, subprocess, sys, threading, time
+import json, os, re, socket, subprocess, sys, threading, time, uuid
 
 import fast_ssh
 
@@ -42,43 +46,83 @@ class Warm:
     def __init__(self):
         self.client = None
         self.sock = None
+        self.shell = None
         self.lock = threading.Lock()
         self.last_used = time.time()
 
     def ensure(self):
         transport = self.client.get_transport() if self.client else None
-        if transport is not None and transport.is_active():
+        if transport is not None and transport.is_active() and \
+                self.shell is not None and not self.shell.closed:
             return False  # warm
         self.close()
         self.client, self.sock = fast_ssh.connect_ssh()
         transport = self.client.get_transport()
         if transport is not None:
             transport.set_keepalive(20)
+        # One persistent shell channel (no PTY: no echo, no
+        # prompt). Commands run in it with an end marker.
+        self.shell = transport.open_session()
+        self.shell.exec_command("sh")
         return True  # cold connect happened
 
     def close(self):
-        for obj in (self.client, self.sock):
+        for obj in (self.shell, self.client, self.sock):
             try:
                 if obj is not None:
                     obj.close()
             except Exception:
                 pass
-        self.client = self.sock = None
+        self.shell = self.client = self.sock = None
+
+    def _run_shell(self, cmd, timeout):
+        marker = f"__MB_DONE_{uuid.uuid4().hex[:12]}__"
+        payload = ("{ " + cmd + "\n} 2>&1\n"
+                   f"echo {marker}$?\n")
+        self.shell.sendall(payload.encode())
+        pattern = re.compile(
+            rb"(?:^|\n)" + marker.encode() + rb"(\d+)\r?\n")
+        buf = b""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.shell.recv_ready():
+                data = self.shell.recv(65536)
+                if not data:
+                    raise IOError("shell channel closed")
+                buf += data
+                match = pattern.search(buf)
+                if match:
+                    out = buf[:match.start()]
+                    if out and not out.endswith(b"\n"):
+                        out += b"\n"
+                    return (out.decode(errors="replace"), "",
+                            int(match.group(1)))
+            elif self.shell.closed:
+                raise IOError("shell channel closed")
+            else:
+                time.sleep(0.01)
+        raise TimeoutError(f"warm shell timeout after {timeout}s")
 
     def run(self, cmd, timeout=120):
         with self.lock:
             t0 = time.time()
             cold = self.ensure()
             try:
-                out, err, code = fast_ssh.run_command(
-                    self.client, cmd, timeout=timeout)
+                if "__MB_DONE_" in cmd:
+                    raise ValueError("marker collision")
+                out, err, code = self._run_shell(cmd, timeout)
             except Exception:
-                # Session may have died between checks: reconnect
-                # once and retry the command on a fresh session.
+                # Shell/session died or timed out: reconnect once
+                # and run on a fresh exec channel. A timed-out
+                # command is not retried (it may have run).
+                timed_out = sys.exc_info()[0] is TimeoutError
                 self.close()
                 cold = self.ensure()
-                out, err, code = fast_ssh.run_command(
-                    self.client, cmd, timeout=timeout)
+                if timed_out:
+                    out, err, code = "", "warm shell timeout", 124
+                else:
+                    out, err, code = fast_ssh.run_command(
+                        self.client, cmd, timeout=timeout)
             self.last_used = time.time()
             return {"out": out, "err": err, "code": code,
                     "cold": cold,
@@ -89,14 +133,15 @@ def serve():
     os.makedirs(CACHE, mode=0o700, exist_ok=True)
     os.chmod(CACHE, 0o700)
     if os.path.exists(SOCK_PATH):
-        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            probe.connect(SOCK_PATH)
-            return  # another daemon is already serving
-        except OSError:
+            if ask({"ping": True}).get("ok"):
+                return  # another daemon is already serving
+        except Exception:
+            pass
+        try:
             os.unlink(SOCK_PATH)  # stale socket file
-        finally:
-            probe.close()
+        except OSError:
+            pass
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(SOCK_PATH)
     os.chmod(SOCK_PATH, 0o600)
@@ -112,6 +157,9 @@ def serve():
             with conn:
                 try:
                     req = _recv(conn)
+                    if req.get("ping"):
+                        _send(conn, {"ok": True})
+                        continue
                     if req.get("stop"):
                         _send(conn, {"out": "", "err": "", "code": 0,
                                      "cold": False, "ms": 0})
@@ -146,11 +194,12 @@ def ask(req):
 
 def ensure_daemon():
     try:
-        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        probe.connect(SOCK_PATH)
-        probe.close()
-        return
-    except OSError:
+        # A bare connect/close probe used to be read by the
+        # daemon as an empty command, queueing real work behind
+        # it. Ping properly instead.
+        if ask({"ping": True}).get("ok"):
+            return
+    except Exception:
         pass
     os.makedirs(CACHE, mode=0o700, exist_ok=True)
     log = open(LOG_PATH, "ab")
