@@ -104,7 +104,7 @@ class GuideActivity : Activity() {
                 Ui.ghostButton(card, "Copy watcher command") {
                     copyText("key watcher",
                         "mkdir -p ~/.termux/boot ~/.local/bin && " +
-                        "printf '%s\n' "#!\$PREFIX/bin/sh" " +
+                        "printf '%s\\n' \"#!\$PREFIX/bin/sh\" " +
                         "'while true; do if [ -f /data/local/tmp/muse-bridge-active-key ]; then " +
                         "cp /data/local/tmp/muse-bridge-active-key ~/.ssh/authorized_keys; " +
                         "chmod 600 ~/.ssh/authorized_keys; " +
