@@ -19,8 +19,21 @@ import kotlin.concurrent.thread
 class GuideActivity : Activity() {
 
     private lateinit var resultChip: TextView
-    @Volatile private var fbLive: Boolean? = null
+    // The Firebase live-test result must survive recreate():
+    // as an instance field it reset to null on every recreate,
+    // so the page re-checked and recreated forever (the page
+    // visibly jumped again and again). Cached in the companion
+    // for 5 minutes instead.
+    private var fbLive: Boolean?
+        get() = if (System.currentTimeMillis() - fbLiveAt < 300000)
+            fbLiveCache else null
+        set(v) { fbLiveCache = v; fbLiveAt = System.currentTimeMillis() }
     @Volatile private var fbChecking = false
+
+    companion object {
+        @Volatile private var fbLiveCache: Boolean? = null
+        @Volatile private var fbLiveAt = 0L
+    }
     private var dangerCard: LinearLayout? = null
     private lateinit var resultText: TextView
 
