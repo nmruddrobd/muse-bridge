@@ -546,6 +546,7 @@ class TokensActivity : Activity() {
             Ui.text(card, "“$sel” is no longer in the list. " +
                 "Pick All accounts above.", 15f, p.text, bold = true)
         }
+        val detailViews = mutableListOf<LinearLayout>()
         shown.forEachIndexed { i, row ->
             val label = row.getOrElse(0) { "" }
             val created = row.getOrElse(2) { "" }
@@ -579,12 +580,15 @@ class TokensActivity : Activity() {
                 else android.view.View.GONE
             }
             card.addView(details)
+            detailViews.add(details)
             head.setOnClickListener {
-                details.visibility =
-                    if (details.visibility ==
-                        android.view.View.VISIBLE)
-                        android.view.View.GONE
-                    else android.view.View.VISIBLE
+                val opening = details.visibility !=
+                    android.view.View.VISIBLE
+                detailViews.forEach {
+                    it.visibility = android.view.View.GONE
+                }
+                if (opening) details.visibility =
+                    android.view.View.VISIBLE
             }
             Ui.text(details, (if (isActive)
                 "This account is connected and working. " else "") +
