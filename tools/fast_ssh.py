@@ -309,7 +309,7 @@ def fb_url(refresh=False):
     return fb, False
 
 
-def request_session(fb, lane, session, wait_s=12):
+def request_session(fb, lane, session, wait_s=20):
     """Write the connect request; return answered value or None.
 
     On timeout, leave a closed marker in the session node so a
