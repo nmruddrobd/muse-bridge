@@ -310,16 +310,27 @@ def fb_url(refresh=False):
 
 
 def request_session(fb, lane, session, wait_s=12):
-    """Write the connect request; return answered value or None."""
+    """Write the connect request; return answered value or None.
+
+    On timeout, leave a closed marker in the session node so a
+    phone that started the session but whose answered flag was
+    lost releases the bridge at once instead of blocking it
+    until the idle timeout.
+    """
     http("PUT", f"{fb}/s/{lane}/request.json",
          {"session": session, "transport": "fast", "label": "Muse",
           "answered": False})
     deadline = time.time() + wait_s
     while time.time() < deadline:
         r = http("GET", f"{fb}/s/{lane}/request.json")
-        if isinstance(r, dict) and r.get("answered") not in (False, None):
+        if isinstance(r, dict) and r.get("session") == session and \
+                r.get("answered") not in (False, None):
             return r["answered"]
         time.sleep(0.1)
+    try:
+        http("PUT", f"{fb}/s/{lane}/{session}/c/closed.json", "1")
+    except Exception:
+        pass
     return None
 
 
@@ -333,11 +344,18 @@ def connect_ssh(t0=None):
     session = str(uuid.uuid4())
     answered = request_session(fb, lane, session)
     if answered is None and cached:
-        # Cached address may be stale: refresh once and retry with
-        # a fresh session id.
-        fb, _ = fb_url(refresh=True)
+        # One retry on the cached address first: a lost answered
+        # flag is likelier than a stale address, and refreshing
+        # through Apps Script can itself fail.
         session = str(uuid.uuid4())
         answered = request_session(fb, lane, session)
+    if answered is None and cached:
+        try:
+            fb, _ = fb_url(refresh=True)
+            session = str(uuid.uuid4())
+            answered = request_session(fb, lane, session)
+        except Exception:
+            pass  # fall through to the Sheet request path
     if answered == "ssh_asleep":
         raise SystemExit("SSH asleep on phone")
     if answered is not True:

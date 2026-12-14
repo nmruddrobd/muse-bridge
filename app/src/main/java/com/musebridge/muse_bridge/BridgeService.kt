@@ -55,6 +55,7 @@ class BridgeService : Service() {
     private val chunkLock = Any()
     private val pendingChunks = sortedMapOf<Int, String>()
     @Volatile private var closePending = false
+    @Volatile private var sessionStartedMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -403,6 +404,19 @@ class BridgeService : Service() {
                         Thread.sleep(1000)
                     }
                 } else {
+                    // Handshake watchdog: a session whose caller
+                    // never sends its first chunk (answered flag
+                    // lost, caller gave up) must not block the
+                    // bridge for the full 90s idle timeout.
+                    if (synchronized(chunkLock) { lastCallerSeq } == 0 &&
+                        System.currentTimeMillis() - sessionStartedMs >
+                        20000) {
+                        BridgeLog.add(this,
+                            "Session abandoned: no caller chunk in 20s")
+                        setState("Session abandoned — waiting")
+                        closeSession()
+                        continue
+                    }
                     if (System.currentTimeMillis() - lastActivityMs > 90000) {
                         setState("Session timed out — waiting")
                         closeSession()
@@ -586,7 +600,8 @@ class BridgeService : Service() {
             sessionId = session
             BridgeClient.touchToken(this)
             firebase = "$fb/s/$space/$session"
-            lastActivityMs = System.currentTimeMillis()
+            sessionStartedMs = System.currentTimeMillis()
+            lastActivityMs = sessionStartedMs
             sessionLabel = req.optString("label", "Muse")
             lastCallerSeq = 0
             phoneSeq = 0
@@ -610,7 +625,27 @@ class BridgeService : Service() {
             thread(name = "bridge-session-sse", isDaemon = true) {
                 stream.run()
             }
-            httpJson("PUT", "$fb/s/$space/request/answered.json", "true")
+            // The answered flag is the caller's only signal to
+            // proceed: verify it landed, retry, and abandon the
+            // session at once if it cannot be written instead
+            // of holding the bridge hostage.
+            var answered = false
+            for (attempt in 1..3) {
+                if (httpJson("PUT", "$fb/s/$space/request/answered.json",
+                        "true") != null) {
+                    answered = true
+                    break
+                }
+                try { Thread.sleep(300L * attempt) }
+                catch (_: InterruptedException) { break }
+            }
+            if (!answered) {
+                BridgeLog.add(this,
+                    "Session abandoned: answered flag not written")
+                setState("Firebase problem — see live map")
+                closeSession()
+                return true
+            }
             httpJson("PUT", "$fb/s/$space/request/transport.json",
                 "\"firebase\"")
             setState("Connected: $sessionLabel")
