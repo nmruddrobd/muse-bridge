@@ -259,6 +259,10 @@ class TokensActivity : Activity() {
                 refreshAccountChip(); load()
                 activateAccount(label)
             }
+            row("✎  Edit name — " + displayName(label),
+                "Give this account your own name", false) {
+                renameAccount(label)
+            }
         }
         row("+ Add Muse account",
             "Connect one more Muse, keep the others", false) {
