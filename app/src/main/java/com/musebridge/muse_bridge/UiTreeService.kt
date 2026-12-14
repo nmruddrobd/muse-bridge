@@ -240,30 +240,47 @@ class UiTreeService : AccessibilityService() {
      *  startActivity(), so prefer Shizuku am start first. */
     internal fun openUrlFromService(base: String) {
         val full = EmailPicker.authUserUrl(this, base)
+        val safe = full.replace("'", "'\\''")
+        val cmd = "am start -a android.intent.action.VIEW -d '$safe'"
         if (PowerMode.shizukuGranted()) {
-            val safe = full.replace("'", "'\\''")
-            val out = PowerMode.shizukuShell(this,
-                "am start -a android.intent.action.VIEW -d '$safe'")
+            val out = PowerMode.shizukuShell(this, cmd)
             if (!out.contains("Error", true)) return
+        } else if (PowerMode.adbConnected(this)) {
+            Thread {
+                val out = AdbClient.shell(this, cmd)
+                if (out.contains("Error", true))
+                    apiHandler.post { EmailPicker.open(this, base) }
+            }.start()
+            return
         }
         EmailPicker.open(this, base)
     }
 
-    /** Bring SetupActivity to front from the service (Shizuku
+    /** Bring SetupActivity to front from the service (Shizuku or ADB
      *  bypasses background-launch restrictions). */
     private fun bringSetupToFront(gotoStep: Int) {
+        val cmd = "am start -n $packageName/.SetupActivity " +
+            "--ei goto_step $gotoStep -f 0x34000000"
+        val fallback = {
+            startActivity(
+                android.content.Intent(this, SetupActivity::class.java)
+                    .putExtra("goto_step", gotoStep)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                        android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        }
         if (PowerMode.shizukuGranted()) {
-            PowerMode.shizukuShell(this,
-                "am start -n $packageName/.SetupActivity " +
-                    "--ei goto_step $gotoStep -f 0x34000000")
+            val out = PowerMode.shizukuShell(this, cmd)
+            if (!out.contains("Error", true)) return
+        } else if (PowerMode.adbConnected(this)) {
+            Thread {
+                val out = AdbClient.shell(this, cmd)
+                if (out.contains("Error", true))
+                    apiHandler.post { fallback() }
+            }.start()
             return
         }
-        startActivity(
-            android.content.Intent(this, SetupActivity::class.java)
-                .putExtra("goto_step", gotoStep)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
-                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        fallback()
     }
 
     internal fun openCopyLink(reason: String): Boolean {
@@ -405,61 +422,11 @@ class UiTreeService : AccessibilityService() {
      *  returns to the wizard (the tap itself permits the
      *  launch). Auto-dismisses so it never traps the screen. */
     fun showReturnBanner(title: String) {
-        apiHandler.post {
-            try {
-                hideReturnBanner()
-                val wm = getSystemService(WINDOW_SERVICE)
-                    as android.view.WindowManager
-                val tv = android.widget.TextView(this).apply {
-                    text = "$title\nTap here to return to setup →"
-                    textSize = 19f
-                    setTextColor(android.graphics.Color.WHITE)
-                    gravity = android.view.Gravity.CENTER
-                    setPadding(48, 40, 48, 40)
-                    background = android.graphics.drawable
-                        .GradientDrawable(
-                            android.graphics.drawable.GradientDrawable
-                                .Orientation.LEFT_RIGHT,
-                            intArrayOf(
-                                android.graphics.Color.rgb(13, 148, 136),
-                                android.graphics.Color.rgb(45, 212, 191))
-                        ).apply { cornerRadius = 36f }
-                    setOnClickListener {
-                        hideReturnBanner()
-                        try {
-                            startActivity(android.content.Intent(
-                                this@UiTreeService,
-                                SetupActivity::class.java)
-                                .putExtra("goto_step", 2)
-                                .addFlags(
-                                    android.content.Intent
-                                        .FLAG_ACTIVITY_NEW_TASK or
-                                    android.content.Intent
-                                        .FLAG_ACTIVITY_SINGLE_TOP or
-                                    android.content.Intent
-                                        .FLAG_ACTIVITY_CLEAR_TOP))
-                        } catch (e: Exception) { /* notification remains */ }
-                    }
-                }
-                val lp = android.view.WindowManager.LayoutParams(
-                    android.view.WindowManager.LayoutParams.MATCH_PARENT,
-                    android.view.WindowManager.LayoutParams.WRAP_CONTENT,
-                    android.view.WindowManager.LayoutParams
-                        .TYPE_ACCESSIBILITY_OVERLAY,
-                    android.view.WindowManager.LayoutParams
-                        .FLAG_NOT_FOCUSABLE,
-                    android.graphics.PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = android.view.Gravity.TOP
-                    y = 140
-                }
-                wm.addView(tv, lp)
-                banner = tv
-                // No auto-dismiss (owner's rule): it stays
-                // until tapped. It sits at the top and never
-                // traps the whole screen.
-            } catch (e: Exception) { /* notification remains */ }
-        }
+        // Owner rule (2026-12-15): no full-width return banner over
+        // Chrome during automation; it hides page elements and causes
+        // misclicks. Return happens via bringSetupToFront() instead.
+        apiHandler.post { hideReturnBanner() }
+        BridgeLog.add(this, "Return banner suppressed: $title")
     }
 
     private fun hideReturnBanner() {

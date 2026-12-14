@@ -359,6 +359,7 @@ class BridgeService : Service() {
     private fun loop() {
         var lastPresenceWrite = 0L
         var lastHealthProbe = 0L
+        var lastAccRescue = 0L
         while (running) {
             try {
                 val scriptUrl = Store.get(this, Store.K_SCRIPT_URL)
@@ -392,6 +393,16 @@ class BridgeService : Service() {
                 if (nowMs - lastPresenceWrite > 30000) {
                     writeFirebasePresence(fb, token)
                     lastPresenceWrite = nowMs
+                    // If MIUI killed UiTreeService, re-enable it via
+                    // Shizuku/ADB at most once a minute.
+                    if (UiTreeService.instance == null &&
+                        nowMs - lastAccRescue > 60000 &&
+                        (PowerMode.shizukuGranted() ||
+                            PowerMode.adbConnected(this))) {
+                        lastAccRescue = nowMs
+                        try { PowerMode.autoEnableAccessibility(this) }
+                        catch (e: Exception) { }
+                    }
                     // Health on the presence cycle (plan step 2):
                     // cheap local checks every cycle, transition
                     // ok->broken notifies even with app closed.
