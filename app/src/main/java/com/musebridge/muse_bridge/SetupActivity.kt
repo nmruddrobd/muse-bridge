@@ -560,23 +560,12 @@ class SetupActivity : Activity() {
             for (i in 0..4) {
                 if (done[i] && !known[i]) {
                     known[i] = true
-                    StepNotify.show(this, "OK ✓ Step ${i + 1} done",
-                        "OK — ${names[i]}. Tap OK to return to setup, " +
-                            "step ${i + 2} is ready.",
-                        SetupActivity::class.java, autoCancel = true,
-                        fullScreen = true, gotoStep = i + 1)
                     advanced = true
                 }
             }
             for (i in 0..5) {
                 if (subDone[i] && !knownSub[i]) {
                     knownSub[i] = true
-                    StepNotify.show(this, "OK ✓ Step 6.${i + 1} done",
-                        "OK — ${subNames[i]}. Tap OK to return to setup" +
-                            if (i < 5) ", step 6.${i + 2} is ready."
-                            else ", all steps are done.",
-                        SetupActivity::class.java, autoCancel = true,
-                        fullScreen = true, gotoStep = 5)
                     advanced = true
                 }
             }

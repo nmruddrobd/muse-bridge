@@ -225,11 +225,6 @@ class UiTreeService : AccessibilityService() {
             // this service path — why nothing appeared.)
             lastReturnBannerAt = System.currentTimeMillis()
             showReturnBanner("OK ✓ Step 2 done")
-            StepNotify.show(this, "OK ✓ Step 2 done",
-                "OK — Apps Script API is ON. Back to setup, " +
-                    "step 3 is ready.",
-                SetupActivity::class.java, autoCancel = true,
-                fullScreen = true, gotoStep = 2)
             bringSetupToFront(2)
         } catch (e: Exception) { /* best-effort; wizard check remains */ }
     }
@@ -339,11 +334,6 @@ class UiTreeService : AccessibilityService() {
             BridgeLog.add(this,
                 "Setup auto-action: step 3 proof, ticked")
             showReturnBanner("OK ✓ Step 3 done")
-            StepNotify.show(this, "OK ✓ Step 3 done",
-                "OK — your Muse Bridge project is ready. " +
-                    "Back to setup, step 4 (Deploy) is next.",
-                SetupActivity::class.java, autoCancel = true,
-                fullScreen = true, gotoStep = 3)
             bringSetupToFront(3)
         } catch (e: Exception) { /* wizard check remains */ }
     }
