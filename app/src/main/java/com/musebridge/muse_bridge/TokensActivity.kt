@@ -21,12 +21,35 @@ class TokensActivity : Activity() {
 
     private lateinit var body: LinearLayout
     @Volatile private var lastRows: List<List<String>> = emptyList()
+    private var accountChip: TextView? = null
     @Volatile private var fbLive: Boolean? = null
     @Volatile private var fbChecking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = Ui.screen(this, "Connect", "Connect Muse",
+            headerRight = { slot ->
+                // Account dropdown, top-right of the header:
+                // pick which Muse account this page shows.
+                val p = Ui.palette(this)
+                val chip = TextView(this).apply {
+                    textSize = 14f
+                    setTextColor(p.accent)
+                    typeface = android.graphics.Typeface.create(
+                        "sans-serif-medium",
+                        android.graphics.Typeface.BOLD)
+                    background = Ui.rounded(this@TokensActivity,
+                        p.surface, 18, p.surfaceStroke)
+                    setPadding(Ui.dp(this@TokensActivity, 14),
+                        Ui.dp(this@TokensActivity, 8),
+                        Ui.dp(this@TokensActivity, 14),
+                        Ui.dp(this@TokensActivity, 8))
+                    setOnClickListener { accountDropdown() }
+                }
+                accountChip = chip
+                slot.addView(chip)
+                refreshAccountChip()
+            },
             drawer = { side, layout ->
                 AppDrawer.build(this, side, layout, "Connect Muse") })
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -47,6 +70,39 @@ class TokensActivity : Activity() {
             }
         }
         load()
+    }
+
+    private fun selectedCaller(): String =
+        Store.get(this, Store.K_SELECTED_CALLER) ?: ""
+
+    private fun refreshAccountChip() {
+        val sel = selectedCaller()
+        accountChip?.text = (if (sel.isEmpty()) "All accounts"
+            else sel) + "  ▾"
+    }
+
+    private fun accountDropdown() {
+        val labels = lastRows.map { it.getOrElse(0) { "" } }
+            .filter { it.isNotEmpty() }.distinct()
+        val items = listOf("All accounts") + labels +
+            listOf("+ Add Muse account", "Change Muse account")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Muse accounts")
+            .setItems(items.toTypedArray()) { _, which ->
+                when (items[which]) {
+                    "All accounts" -> {
+                        Store.put(this, Store.K_SELECTED_CALLER, "")
+                        refreshAccountChip(); load()
+                    }
+                    "+ Add Muse account" -> askLabel()
+                    "Change Muse account" -> changeAccount()
+                    else -> {
+                        Store.put(this, Store.K_SELECTED_CALLER,
+                            items[which])
+                        refreshAccountChip(); load()
+                    }
+                }
+            }.show()
     }
 
     private fun copyText(label: String, value: String) {
@@ -294,7 +350,15 @@ class TokensActivity : Activity() {
             val card = Ui.card(body)
             Ui.text(card, "No tokens in the bridge.", 15f, p.text, bold = true)
         }
-        rows.forEachIndexed { i, row ->
+        val sel = selectedCaller()
+        val shown = if (sel.isEmpty()) rows
+            else rows.filter { it.getOrElse(0) { "" } == sel }
+        if (shown.isEmpty() && rows.isNotEmpty()) {
+            val card = Ui.card(body)
+            Ui.text(card, "“$sel” is no longer in the list. " +
+                "Pick All accounts above.", 15f, p.text, bold = true)
+        }
+        shown.forEachIndexed { i, row ->
             val label = row.getOrElse(0) { "" }
             val created = row.getOrElse(2) { "" }
             val revoked = row.getOrElse(3) { "" }.uppercase() == "TRUE"
