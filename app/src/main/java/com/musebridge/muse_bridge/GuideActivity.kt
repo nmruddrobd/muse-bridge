@@ -37,6 +37,8 @@ class GuideActivity : Activity() {
     private var dangerCard: LinearLayout? = null
     private lateinit var resultText: TextView
     private var pairBody: LinearLayout? = null
+    private var keyBoxRef: android.widget.EditText? = null
+    private var keyStatusRef: TextView? = null
     @Volatile private var pageVisible = false
 
     private data class Step(val title: String, val body: String, val command: String? = null)
@@ -94,29 +96,30 @@ class GuideActivity : Activity() {
         val steps = listOf(
             Step(termuxTitle(),
                 "Install Termux from a trusted source (F-Droid or the official GitHub releases)."),
-            Step("Install OpenSSH",
-                "In Termux, install the SSH server package:", "pkg install openssh"),
-            Step("Give Muse its key",
+            Step("Give Muse its key — one command does all",
                 "1) Copy the message below and send it to Muse. " +
-                    "2) Muse replies with one line starting " +
-                    "with ssh-ed25519. 3) Paste that line in the " +
-                    "box below and tap the button — the app makes " +
-                    "one Termux command and copies it. 4) Paste " +
-                    "it in Termux and press Enter. Only Muse " +
-                    "can log in after that."),
-            Step("Start the SSH server",
-                "Start sshd. It listens on port 8022:", "sshd"),
+                    "2) Muse replies with its key in a code " +
+                    "block — tap its copy button. 3) Come back " +
+                    "here: the app reads the copied key by " +
+                    "itself, checks it, and makes ONE command " +
+                    "that installs OpenSSH, sets the key, " +
+                    "starts sshd and the watcher. 4) Paste it " +
+                    "in Termux, press Enter. With ADB/Shizuku " +
+                    "connected, Auto setup above does it for you."),
         )
         steps.forEachIndexed { i, step ->
             val card = stepCard(root, i + 1, step)
-            if (i == 2) {
+            if (i == 1) {
                 Ui.ghostButton(card, "Copy message to ask Muse for its key") {
                     copyText("Ask Muse for its public key",
-                        "Give me your SSH public key (the one line " +
-                        "starting with ssh-ed25519). If you do not " +
-                        "have one yet, generate it first with: " +
-                        "ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N '' " +
-                        "then send me the contents of ~/.ssh/id_ed25519.pub")
+                        "Give me your SSH public key. If you do " +
+                        "not have one yet, generate it first " +
+                        "with: ssh-keygen -t ed25519 -f " +
+                        "~/.ssh/id_ed25519 -N '' — then reply " +
+                        "with ONLY the contents of " +
+                        "~/.ssh/id_ed25519.pub inside a code " +
+                        "block, so I can copy it with one tap. " +
+                        "The line starts with ssh-ed25519.")
                 }
                 val keyBox = android.widget.EditText(this).apply {
                     hint = "Paste Muse's key here (ssh-ed25519 ...)"
@@ -130,26 +133,27 @@ class GuideActivity : Activity() {
                         Ui.dp(this@GuideActivity, 14))
                 }
                 card.addView(keyBox)
+                keyBoxRef = keyBox
+                keyStatusRef = Ui.text(card,
+                    "Waiting for Muse's key… copy it from " +
+                        "Muse's reply and come back here.", 13.5f)
                 Ui.primaryButton(card,
-                    "Make Termux command from this key") {
+                    "Check key + copy one setup command") {
                     val key = keyBox.text.toString().trim()
-                    if (!key.startsWith("ssh-")) {
-                        Toast.makeText(this,
-                            "Paste the full key line first " +
-                                "(it starts with ssh-)",
+                    val problem = keyProblem(key)
+                    if (problem != null) {
+                        keyStatusRef?.text = "⚠ " + problem
+                        Toast.makeText(this, problem,
                             Toast.LENGTH_LONG).show()
                     } else {
                         Store.put(this, Store.K_CALLER_KEY, key)
-                        copyText("Termux key command",
-                            "mkdir -p ~/.ssh && printf '%s\n' '" +
-                                key + "' > ~/.ssh/authorized_keys" +
-                                " && chmod 700 ~/.ssh && chmod 600 " +
-                                "~/.ssh/authorized_keys && echo KEY-SET")
-                        Toast.makeText(this,
-                            "Command copied — paste it in Termux " +
-                                "and press Enter. You should see " +
-                                "KEY-SET.",
-                            Toast.LENGTH_LONG).show()
+                        copyText("Termux setup command",
+                            oneCommand(key))
+                        keyStatusRef?.text =
+                            "✓ Key looks good. One command " +
+                                "copied — paste it in Termux and " +
+                                "press Enter. You should see " +
+                                "BRIDGE-READY at the end."
                     }
                 }
                 Ui.text(card, "One-time, for auto account change: " +
@@ -230,9 +234,73 @@ class GuideActivity : Activity() {
     /** Live tests run only while this page is open: every 3s,
      *  updating only the card that shows the result, never the
      *  whole page. Leaving the page stops them. */
+    private fun keyProblem(key: String): String? {
+        if (key.isEmpty())
+            return "No key yet — copy Muse's key first."
+        val parts = key.split(Regex("\\s+"))
+        if (parts.size < 2 || !parts[0].startsWith("ssh-"))
+            return "This does not look like a key. It must " +
+                "start with ssh-ed25519 — copy the whole line."
+        val blob = parts[1]
+        if (blob.length < 60 ||
+            !blob.all { it.isLetterOrDigit() || it in "+/=" })
+            return "The key looks cut off or damaged — " +
+                "copy the full line again."
+        return try {
+            android.util.Base64.decode(blob,
+                android.util.Base64.DEFAULT)
+            null
+        } catch (e: Exception) {
+            "The key is damaged (not valid base64) — " +
+                "copy it again from Muse's reply."
+        }
+    }
+
+    private fun oneCommand(key: String): String =
+        "pkg install -y openssh && mkdir -p ~/.ssh " +
+            "~/.local/bin && printf '%s\n' '" + key +
+            "' > ~/.ssh/authorized_keys && chmod 700 " +
+            "~/.ssh && chmod 600 ~/.ssh/authorized_keys " +
+            "&& printf '%s\n' \"#!\$PREFIX/bin/sh\" " +
+            "'while true; do if grep -q ^ssh- " +
+            "/data/local/tmp/muse-bridge-active-key " +
+            "2>/dev/null; then cp " +
+            "/data/local/tmp/muse-bridge-active-key " +
+            "~/.ssh/authorized_keys; chmod 600 " +
+            "~/.ssh/authorized_keys; : > " +
+            "/data/local/tmp/muse-bridge-active-key; " +
+            "fi; sleep 2; done' > " +
+            "~/.local/bin/muse-bridge-key-watch && " +
+            "chmod +x ~/.local/bin/muse-bridge-key-watch " +
+            "&& (pgrep -f muse-bridge-key-watch " +
+            ">/dev/null || nohup " +
+            "~/.local/bin/muse-bridge-key-watch " +
+            ">/dev/null 2>&1 &) && sshd && " +
+            "echo BRIDGE-READY"
+
     override fun onResume() {
         super.onResume()
         pageVisible = true
+        // Muse's key copied from its reply: pick it up
+        // automatically, check it, show the verdict.
+        try {
+            val cm = getSystemService(
+                android.content.ClipboardManager::class.java)
+            val clip = cm.primaryClip?.getItemAt(0)
+                ?.coerceToText(this)?.toString()?.trim()
+            val box = keyBoxRef
+            if (clip != null && box != null &&
+                clip.startsWith("ssh-") &&
+                box.text.toString().trim() != clip) {
+                box.setText(clip)
+                val problem = keyProblem(clip)
+                keyStatusRef?.text = if (problem == null)
+                    "✓ Key copied from Muse and checked — " +
+                        "tap the button below to copy the " +
+                        "one setup command."
+                else "⚠ " + problem
+            }
+        } catch (e: Exception) { }
         thread {
             while (pageVisible) {
                 runTest()
