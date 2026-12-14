@@ -564,7 +564,7 @@ class SetupActivity : Activity() {
                         "OK — ${names[i]}. Tap OK to return to setup, " +
                             "step ${i + 2} is ready.",
                         SetupActivity::class.java, autoCancel = true,
-                        fullScreen = true)
+                        fullScreen = true, gotoStep = i + 1)
                     advanced = true
                 }
             }
@@ -576,7 +576,7 @@ class SetupActivity : Activity() {
                             if (i < 5) ", step 6.${i + 2} is ready."
                             else ", all steps are done.",
                         SetupActivity::class.java, autoCancel = true,
-                        fullScreen = true)
+                        fullScreen = true, gotoStep = 5)
                     advanced = true
                 }
             }
@@ -641,6 +641,8 @@ class SetupActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        Store.put(this, Store.K_SETUP_ACTIVE_AT,
+            System.currentTimeMillis().toString())
         StepNotify.clear(this) // tapped/arrived: OK has done its job
         if (!::body.isInitialized) return
         if (accessibilityBlocked) {

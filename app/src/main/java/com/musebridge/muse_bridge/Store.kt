@@ -42,6 +42,7 @@ object Store {
     const val K_RECOVERY_SECRET = "recovery_secret"
     const val K_AUTO_ENABLED = "setup_auto_enabled"
     const val K_AUTO_WAS_COMPLETE = "setup_auto_was_complete"
+    const val K_SETUP_ACTIVE_AT = "setup_active_at" // setup page last open; automation pill only while setup session live
     const val K_CALLER_KEY = "caller_public_key" // last caller key installed, for account change
     const val K_SELECTED_CALLER = "selected_caller" // account picked in Connect header dropdown
     const val K_CALLER_NAMES = "caller_names" // JSON label -> display name the owner saved

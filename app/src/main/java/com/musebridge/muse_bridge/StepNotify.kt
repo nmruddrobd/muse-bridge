@@ -25,10 +25,13 @@ object StepNotify {
                 description = "Setup progress that needs your tap"
             })
         }
-        val open = PendingIntent.getActivity(ctx, 7,
+        val open = PendingIntent.getActivity(ctx,
+            700 + gotoStep.coerceAtLeast(0),
             Intent(ctx, target).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP
+                data = android.net.Uri.parse(
+                    "musebridge://step/" + gotoStep)
                 if (gotoStep >= 0) putExtra("goto_step", gotoStep)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

@@ -33,7 +33,7 @@ yourself up automatically. Read this file first, then `SKILL.md`.
 **A. Inside Termux on the phone** (app guides the owner, you
 verify — full detail in `TERMUX-SETUP.md`):
 - [ ] Termux installed
-- [ ] `pkg install openssh -y; sshd` done, sshd answering on 8022
+- [ ] One setup command done (see TERMUX-SETUP.md), `BRIDGE-READY user=...` seen, sshd answering on 8022
 - [ ] Only if a task needs them: `python`, `nodejs`,
       `android-tools` (on-phone adb), `gh` — check first, reuse
 - [ ] Accessibility service ON in the Muse Bridge app
@@ -80,11 +80,12 @@ verify — full detail in `TERMUX-SETUP.md`):
    `fb_url` there after first use, and streams chunks by SSE.
    Create the venv once:
    `python3 -m venv caller-venv && caller-venv/bin/pip install paramiko cryptography`
-   Fill `ssh_user` in `bridge-access.json` with the output of
-   `whoami` in the phone's Termux. Make sure your SSH public key
-   (`~/.ssh/id_ed25519.pub`, generate if missing) is in Termux
-   `~/.ssh/authorized_keys` — the app's Guide/Termux setup walks
-   the owner through it. Then run every phone command through
+   Fill `ssh_user` in `bridge-access.json` with the `user=...`
+   from `BRIDGE-READY user=...` (or `whoami` in Termux). Your
+   SSH public key goes in through the app's ONE setup command
+   (TERMUX-SETUP.md). If you must hand the owner a command,
+   hand that full updated command in one copy box — never an
+   old short key-only line. Then run every phone command through
    the warm daemon:
    `caller-venv/bin/python tools/bridge_warm.py '<command>'`
    It starts itself, keeps the session + shell warm (stderr is

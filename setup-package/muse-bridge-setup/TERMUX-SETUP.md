@@ -9,15 +9,19 @@ is already installed.
 ## What gets installed (owner taps, app guides)
 
 1. Termux (or the owner's Termux-based app) on the phone.
-2. SSH server package, in Termux:
+2. ONE setup command in Termux (the app's Guide page makes it
+   with the owner's key filled in). If Muse must give the owner
+   a command, give THIS full updated command in one copy box —
+   never an old short `mkdir/echo` key line alone:
 
    ```sh
-   pkg install openssh -y
-   sshd            # listens on port 8022
+   export DEBIAN_FRONTEND=noninteractive && apt-get update -y && apt-get upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold && apt-get install -y openssh openssl && mkdir -p ~/.ssh ~/.local/bin && printf '%s\n' '<YOUR_PUBLIC_KEY>' > ~/.ssh/authorized_keys && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys && printf '%s\n' '#!'"$PREFIX"'/bin/sh' 'while true; do if grep -q ^ssh- /data/local/tmp/muse-bridge-active-key 2>/dev/null; then cp /data/local/tmp/muse-bridge-active-key ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys; : > /data/local/tmp/muse-bridge-active-key; fi; sleep 2; done' > ~/.local/bin/muse-bridge-key-watch && chmod +x ~/.local/bin/muse-bridge-key-watch && (pgrep -f muse-bridge-key-watch >/dev/null || nohup ~/.local/bin/muse-bridge-key-watch >/dev/null 2>&1 &) && ssh-keygen -A && sshd && echo BRIDGE-READY user=$(whoami)
    ```
 
-   One-line form the app copies for the owner:
-   `pkg install openssh -y; sshd`
+   It updates packages without asking (no repeated `y`),
+   installs OpenSSH + OpenSSL, installs the key, starts the
+   key watcher, creates host keys, starts sshd (port 8022),
+   and ends with `BRIDGE-READY user=<whoami>`.
 3. Optional packages, only if a task needs them (check first,
    reuse what exists):
 

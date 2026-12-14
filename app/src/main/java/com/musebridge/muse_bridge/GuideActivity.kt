@@ -150,7 +150,7 @@ class GuideActivity : Activity() {
                             "✓ Key looks good. One command " +
                                 "copied — paste it in Termux and " +
                                 "press Enter. You should see " +
-                                "BRIDGE-READY at the end."
+                                "BRIDGE-READY at the end, with user=... — send that user name to Muse too."
                     }
                 }
                 val next = Ui.card(root)
@@ -239,7 +239,7 @@ class GuideActivity : Activity() {
     }
 
     private fun oneCommand(key: String): String =
-        "pkg update && pkg upgrade -y && pkg install -y openssh && mkdir -p ~/.ssh " +
+        "export DEBIAN_FRONTEND=noninteractive && apt-get update -y && apt-get upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold && apt-get install -y openssh openssl && mkdir -p ~/.ssh " +
             "~/.local/bin && printf '%s\n' '" + key +
             "' > ~/.ssh/authorized_keys && chmod 700 " +
             "~/.ssh && chmod 600 ~/.ssh/authorized_keys " +
@@ -257,8 +257,8 @@ class GuideActivity : Activity() {
             "&& (pgrep -f muse-bridge-key-watch " +
             ">/dev/null || nohup " +
             "~/.local/bin/muse-bridge-key-watch " +
-            ">/dev/null 2>&1 &) && sshd && " +
-            "echo BRIDGE-READY"
+            ">/dev/null 2>&1 &) && ssh-keygen -A && sshd && " +
+            "echo BRIDGE-READY user=$(whoami)"
 
     override fun onResume() {
         super.onResume()

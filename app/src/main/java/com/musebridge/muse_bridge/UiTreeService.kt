@@ -1147,6 +1147,13 @@ class UiTreeService : AccessibilityService() {
             st.scriptUrl != null) deployZoomOuts = 0
         if (!SetupAutoToggle.sync(this)) {
             AutoOverlay.setRunning(this, false); return }
+        // Pill/automation only while a setup session is live:
+        // setup page opened recently (owner 2026-12-14) —
+        // never in random apps just because a step is open.
+        val activeAt = Store.get(this, Store.K_SETUP_ACTIVE_AT)
+            ?.toLongOrNull() ?: 0L
+        if (System.currentTimeMillis() - activeAt > 30 * 60_000) {
+            AutoOverlay.setRunning(this, false); return }
         if (live && SetupState.firebaseReady(this)) {
             AutoOverlay.setRunning(this, false); return }
         AutoOverlay.setRunning(this, true)

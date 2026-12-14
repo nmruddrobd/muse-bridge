@@ -27,8 +27,13 @@ The owner can give you `muse-bridge-setup.zip` from the app
    above `tools/`, with `url`, `token`, and `ssh_user` (the
    output of `whoami` in the phone's Termux).
 2. `python3 -m venv caller-venv && caller-venv/bin/pip install paramiko cryptography`
-3. Your SSH public key (`~/.ssh/id_ed25519.pub`) must be in
-   Termux `~/.ssh/authorized_keys` on the phone.
+3. Your SSH public key (`~/.ssh/id_ed25519.pub`) goes in
+   through the app's ONE setup command (Guide page; full
+   text in the setup zip's TERMUX-SETUP.md — package
+   update/upgrade, OpenSSH + OpenSSL, key, watcher, host
+   keys, sshd, ending `BRIDGE-READY user=<whoami>`). If you
+   hand the owner a command, hand that full updated command
+   in one copy box, never an old short key-only line.
 4. Run every phone command through the warm daemon:
    `caller-venv/bin/python tools/bridge_warm.py '<command>'`
    It keeps one SSH session + shell channel alive: cold
