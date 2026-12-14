@@ -104,6 +104,62 @@ class TokensActivity : Activity() {
             }, "Cancel", null, input)
     }
 
+    /** The app keeps every account's public key, so selecting
+     *  an account can put exactly that key into Termux. */
+    private fun saveCallerKey(label: String, key: String) {
+        val raw = Store.get(this, Store.K_CALLER_KEYS)
+        val obj = try {
+            if (raw == null) org.json.JSONObject()
+            else org.json.JSONObject(raw)
+        } catch (e: Exception) { org.json.JSONObject() }
+        obj.put(label, key)
+        Store.put(this, Store.K_CALLER_KEYS, obj.toString())
+        Store.put(this, Store.K_CALLER_KEY, key)
+    }
+
+    private fun callerKey(label: String): String? {
+        val raw = Store.get(this, Store.K_CALLER_KEYS) ?: return null
+        return try {
+            org.json.JSONObject(raw).optString(label)
+                .ifEmpty { null }
+        } catch (e: Exception) { null }
+    }
+
+    /** Selecting an account: offer to make its key the only
+     *  active one in Termux authorized_keys. */
+    private fun activateAccount(label: String) {
+        val key = callerKey(label)
+        if (key == null) {
+            Ui.dialog(this, displayName(label),
+                "No public key saved for this account yet. " +
+                    "Add it with “Add a caller's public key” " +
+                    "below — the app then keeps it for this " +
+                    "account.", "OK", null)
+            return
+        }
+        Ui.dialog(this, displayName(label),
+            "Make this account's key the active one in " +
+                "Termux? The command replaces authorized_keys " +
+                "with only this key. Other accounts' keys stay " +
+                "saved in the app and can be activated any time.",
+            "Copy command", {
+                val cmd = "mkdir -p ~/.ssh && echo '" + key +
+                    "' > ~/.ssh/authorized_keys && chmod 700 " +
+                    "~/.ssh && chmod 600 ~/.ssh/authorized_keys" +
+                    " && echo KEY-ACTIVE"
+                val cm = getSystemService(
+                    Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(
+                    ClipData.newPlainText("termux command", cmd))
+                Store.put(this, Store.K_CALLER_KEY, key)
+                Ui.dialog(this, "Command copied",
+                    "Open Termux, paste, press Enter. " +
+                        "KEY-ACTIVE means sshd now accepts " +
+                        "only " + displayName(label) + ".",
+                    "OK", null)
+            }, "Just view", null)
+    }
+
     private fun selectedCaller(): String =
         Store.get(this, Store.K_SELECTED_CALLER) ?: ""
 
@@ -135,6 +191,7 @@ class TokensActivity : Activity() {
                         } ?: items[which]
                         Store.put(this, Store.K_SELECTED_CALLER, label)
                         refreshAccountChip(); load()
+                        activateAccount(label)
                     }
                 }
             }.show()
@@ -530,7 +587,8 @@ class TokensActivity : Activity() {
                         "chmod 600 ~/.ssh/authorized_keys && echo KEY-ADDED"
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("termux command", cmd))
-                    Store.put(this, Store.K_CALLER_KEY, key)
+                    saveCallerKey(
+                        selectedCaller().ifEmpty { "Muse" }, key)
                     BridgeLog.add(this, "Public key prepared for Termux install")
                     Ui.dialog(this, "Command copied",
                         "Open Termux, paste, press Enter. " +
@@ -630,7 +688,8 @@ class TokensActivity : Activity() {
                         Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(
                         ClipData.newPlainText("termux command", cmd))
-                    Store.put(this, Store.K_CALLER_KEY, key)
+                    saveCallerKey(
+                        selectedCaller().ifEmpty { "Muse" }, key)
                     BridgeLog.add(this, "Account change: key swap prepared")
                     Ui.dialog(this, "Command copied",
                         "Open Termux, paste, press Enter. When " +
