@@ -338,7 +338,12 @@ class TokensActivity : Activity() {
         Ui.ghostButton(body, "Remove a caller's public key") { askRemovePublicKey() }
         Ui.text(body, "A caller needs two things: a token (above) and their " +
             "public key installed in Termux. The caller gives you the key; " +
-            "paste it here and the app prepares the Termux command.", 13.5f)
+            "paste it here and the app prepares the Termux command.\n\n" +
+            "You can connect several Muse accounts at once: one token + " +
+            "one key each. Remove any one of them any time by revoking " +
+            "its token and removing its key — the others keep working. " +
+            "“Change Muse account” is for replacing the old one " +
+            "completely.", 13.5f)
     }
 
     private fun confirmRevoke(label: String, sheetRow: Int) {
