@@ -221,7 +221,18 @@ class UiTreeService : AccessibilityService() {
             // this service path — why nothing appeared.)
             lastReturnBannerAt = System.currentTimeMillis()
             showReturnBanner("OK ✓ Step 2 done")
-            bringSetupToFront(2)
+            if (!st.done(SetupState.STEP_SCRIPT) &&
+                st.scriptUrl == null &&
+                SetupAutoToggle.sync(this)) {
+                Store.put(this, Store.K_COPY_CHECK,
+                    System.currentTimeMillis().toString())
+                copyHomeCheck = true; resetCopyListWait()
+                BridgeLog.add(this,
+                    "Setup auto-action: Step 2 done -> auto-start Step 3")
+                openUrlFromService("https://script.google.com/home")
+            } else {
+                bringSetupToFront(2)
+            }
         } catch (e: Exception) { /* best-effort; wizard check remains */ }
     }
 
@@ -782,6 +793,7 @@ class UiTreeService : AccessibilityService() {
     internal var copyNameSeenAt = 0L
     internal var fbListEmptySince = 0L
     internal var makeCopyTappedAt = 0L
+    internal var signedInOkAt = 0L
     private var lastZoomAt = 0L
     private var dialogWaitKey: String? = null
     private var dialogWaitAt = 0L
@@ -1103,7 +1115,8 @@ class UiTreeService : AccessibilityService() {
             st.done(SetupState.STEP_PING)
         if (live || st.done(SetupState.STEP_DEPLOYED) ||
             st.scriptUrl != null) deployZoomOuts = 0
-        if (!SetupAutoToggle.sync(this)) {
+        val copyCheck = Store.get(this, Store.K_COPY_CHECK) != null
+        if (!copyCheck && !SetupAutoToggle.sync(this)) {
             AutoOverlay.setRunning(this, false); return }
         // Pill/automation only while a setup session is live:
         // setup page opened recently (owner 2026-12-14) —
@@ -1115,7 +1128,8 @@ class UiTreeService : AccessibilityService() {
         val apiPending = !st.done(SetupState.STEP_SCRIPT_API) ||
             Store.get(this, Store.K_API_OFF) == "1" ||
             Store.get(this, Store.K_API_AWAIT) != null
-        if (live && SetupState.firebaseReady(this) && !apiPending) {
+        if (live && SetupState.firebaseReady(this) &&
+            !apiPending && !copyCheck) {
             AutoOverlay.setRunning(this, false); return }
         AutoOverlay.setRunning(this, true)
         val nodes = autoNodes()

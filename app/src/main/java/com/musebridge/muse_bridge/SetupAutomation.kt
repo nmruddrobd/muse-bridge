@@ -114,16 +114,20 @@ internal fun UiTreeService.runSetupSteps(
         // Ambiguous/loading: do not block step 3 below.
     }
 
-    // Signed-in popup can appear in Step 3 OR Step 4:
+    // After tapping signed-in OK, wait 2s so the page settles.
+    if (System.currentTimeMillis() - signedInOkAt < 2_000L) return
+
+    // Signed-in popup can appear in Step 2-6:
     // dismiss only when it names the picked Gmail.
-    if (!live &&
+    if ((!live || apiPending || copyCheckArmed) &&
         screen.contains("currently signed in as", true) &&
         screen.contains(email, true)) {
         if (zoomGate("signed-in")) return
         exact("OK")?.let {
             zoomGate.reset("after-signed-in")
-            autoClick("signed-in-ok", it,
-                gestureFirst = true); return
+            if (autoClick("signed-in-ok", it, gestureFirst = true))
+                signedInOkAt = System.currentTimeMillis()
+            return
         }
     }
 
