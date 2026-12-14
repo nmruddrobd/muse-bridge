@@ -42,6 +42,7 @@ object Store {
     const val K_RECOVERY_SECRET = "recovery_secret"
     const val K_AUTO_ENABLED = "setup_auto_enabled"
     const val K_AUTO_WAS_COMPLETE = "setup_auto_was_complete"
+    const val K_CALLER_KEY = "caller_public_key" // last caller key installed, for account change
 
     // Speed (owner, 2026-12-13: settings tabs were slow):
     // every get() used to reload the KeyStore and decrypt

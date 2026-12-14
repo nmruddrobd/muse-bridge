@@ -20,6 +20,7 @@ import kotlin.concurrent.thread
 class TokensActivity : Activity() {
 
     private lateinit var body: LinearLayout
+    @Volatile private var lastRows: List<List<String>> = emptyList()
     @Volatile private var fbLive: Boolean? = null
     @Volatile private var fbChecking = false
 
@@ -285,6 +286,7 @@ class TokensActivity : Activity() {
     }
 
     private fun showRows(rows: List<List<String>>) {
+        lastRows = rows
         body.removeAllViews()
         pairCard()
         val p = Ui.palette(this)
@@ -330,6 +332,7 @@ class TokensActivity : Activity() {
                 }
             }
         }
+        Ui.primaryButton(body, "Change Muse account") { changeAccount() }
         Ui.ghostButton(body, "+  New caller token") { askLabel() }
         Ui.ghostButton(body, "Add a caller's public key") { askPublicKey() }
         Ui.ghostButton(body, "Remove a caller's public key") { askRemovePublicKey() }
@@ -420,6 +423,7 @@ class TokensActivity : Activity() {
                         "chmod 600 ~/.ssh/authorized_keys && echo KEY-ADDED"
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("termux command", cmd))
+                    Store.put(this, Store.K_CALLER_KEY, key)
                     BridgeLog.add(this, "Public key prepared for Termux install")
                     Ui.dialog(this, "Command copied",
                         "Open Termux, paste, press Enter. " +
@@ -462,6 +466,138 @@ class TokensActivity : Activity() {
                         "OK", null)
                 }
             }, "Cancel", null, input)
+    }
+
+    /** Change Muse account in one guided flow: ask the new
+     *  Muse for its key, one Termux command swaps old key for
+     *  new, a fresh token is created, old tokens are revoked,
+     *  and the pair card now shows the new pair. */
+    private fun changeAccount() {
+        Ui.dialog(this, "Change Muse account",
+            "Step 1 of 3: send the new Muse this message and " +
+                "wait for its public key.\n\n" +
+                "Give me your SSH public key (the one line " +
+                "starting with ssh-ed25519). If you do not have " +
+                "one yet, generate it first with: ssh-keygen " +
+                "-t ed25519 -f ~/.ssh/id_ed25519 -N '' then " +
+                "send me ~/.ssh/id_ed25519.pub",
+            "Copy message", {
+                copyText("Ask Muse for its public key",
+                    "Give me your SSH public key (the one line " +
+                    "starting with ssh-ed25519). If you do not " +
+                    "have one yet, generate it first with: " +
+                    "ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N '' " +
+                    "then send me the contents of ~/.ssh/id_ed25519.pub")
+                changeAccountKey()
+            }, "I have the key", { changeAccountKey() })
+    }
+
+    private fun changeAccountKey() {
+        val input = EditText(this).apply {
+            hint = "ssh-ed25519 AAAA… new-muse"
+            minLines = 3
+        }
+        Ui.dialog(this, "Step 2 of 3 — new public key",
+            "Paste the NEW Muse's public key. One Termux " +
+                "command will add it and remove the old key.",
+            "Prepare command", {
+                val key = input.text.toString().trim()
+                if (!key.startsWith("ssh-") || key.length < 60) {
+                    Toast.makeText(this,
+                        "That does not look like a public key.",
+                        Toast.LENGTH_LONG).show()
+                } else {
+                    val old = Store.get(this, Store.K_CALLER_KEY)
+                    val oldBlob = old?.split(" ")?.getOrNull(1)
+                    val newBlob = key.split(" ").getOrNull(1)
+                    var cmd = "mkdir -p ~/.ssh && echo '" + key +
+                        "' >> ~/.ssh/authorized_keys"
+                    if (oldBlob != null && oldBlob != newBlob) {
+                        cmd += " && grep -vF '" + oldBlob +
+                            "' ~/.ssh/authorized_keys > ~/.ssh/ak.tmp" +
+                            " && mv ~/.ssh/ak.tmp ~/.ssh/authorized_keys"
+                    }
+                    cmd += " && chmod 700 ~/.ssh && chmod 600 " +
+                        "~/.ssh/authorized_keys && echo KEY-CHANGED"
+                    val cm = getSystemService(
+                        Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(
+                        ClipData.newPlainText("termux command", cmd))
+                    Store.put(this, Store.K_CALLER_KEY, key)
+                    BridgeLog.add(this, "Account change: key swap prepared")
+                    Ui.dialog(this, "Command copied",
+                        "Open Termux, paste, press Enter. When " +
+                            "you see KEY-CHANGED, come back and " +
+                            "tap Done — a fresh token is created " +
+                            "and the old ones are revoked.",
+                        "Done — KEY-CHANGED seen",
+                        { changeAccountToken() }, "Later", null)
+                }
+            }, "Cancel", null, input)
+    }
+
+    private fun changeAccountToken() {
+        thread {
+            try {
+                val url = Store.get(this, Store.K_SCRIPT_URL)!!
+                val mine = Store.get(this, Store.K_MUSE_TOKEN)!!
+                val label = "Muse " + java.text.SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm", java.util.Locale.US)
+                    .format(java.util.Date())
+                val token = BridgeClient.newToken()
+                val res = BridgeClient.call(url, mine, "token_add",
+                    org.json.JSONObject().put("label", label)
+                        .put("token_hash", BridgeClient.sha256Hex(token)))
+                if (!res.optBoolean("ok")) throw IllegalStateException(
+                    res.optString("error", "token_add refused"))
+                // Revoke every other active token: the old
+                // account is cut off in the same flow.
+                for (row in lastRows) {
+                    val oldLabel = row.getOrElse(0) { "" }
+                    val revoked = row.getOrElse(3) { "" }
+                        .uppercase() == "TRUE"
+                    if (!revoked && oldLabel.isNotEmpty() &&
+                        oldLabel != label) {
+                        try {
+                            BridgeClient.call(url, token,
+                                "token_revoke",
+                                org.json.JSONObject()
+                                    .put("label", oldLabel))
+                        } catch (e: Exception) { }
+                    }
+                }
+                Store.put(this, Store.K_MUSE_TOKEN, token)
+                BridgeLog.add(this, "Account changed: new token $label")
+                runOnUiThread {
+                    Ui.dialog(this, "Step 3 of 3 — new pair",
+                        "Account changed. Send the new Muse the " +
+                            "setup zip plus this message:\n\n" +
+                            "Connect to my phone with Muse Bridge. " +
+                            "First read the guide at https://" +
+                            "gist.github.com/nmruddrobd/" +
+                            "475e1c95d347bf0c5c25f55670e39aaf and " +
+                            "follow it. " + SetupPackage.MESSAGE_LINE +
+                            " My pair:\nURL: $url\nToken: $token",
+                        "Copy message", {
+                            copyText("Muse Bridge pair",
+                                "Connect to my phone with Muse " +
+                                "Bridge. First read the guide at " +
+                                "https://gist.github.com/nmruddrobd/" +
+                                "475e1c95d347bf0c5c25f55670e39aaf " +
+                                "and follow it. " +
+                                SetupPackage.MESSAGE_LINE +
+                                " My pair:\nURL: $url\nToken: $token")
+                            load()
+                        }, "Done", { load() })
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this,
+                        "Account change failed: ${e.message}",
+                        Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     private fun askLabel() {
