@@ -846,7 +846,10 @@ class TokensActivity : Activity() {
                                 SetupPackage.MESSAGE_LINE +
                                 " My pair:\nURL: $url\nToken: $token")
                             load()
-                        }, "Done", { load() })
+                        }, "Download setup zip", {
+                            SetupPackage.download(this)
+                            load()
+                        })
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -885,15 +888,30 @@ class TokensActivity : Activity() {
                 if (!res.optBoolean("ok")) throw IllegalStateException(
                     res.optString("error", "token_add refused"))
                 runOnUiThread {
-                    Ui.dialog(this, "Token for “$label”",
-                        "Copy it now — it is shown only once:\n\n$token",
-                        "Copy token", {
-                            val cm = getSystemService(Context.CLIPBOARD_SERVICE)
-                                as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("token", token))
-                            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+                    Ui.dialog(this, "New Muse account — “$label”",
+                        "Send the new Muse BOTH: the setup zip " +
+                            "and this message. The pair is shown " +
+                            "only once:\n\nConnect to my phone " +
+                            "with Muse Bridge. First read the " +
+                            "guide at https://gist.github.com/" +
+                            "nmruddrobd/475e1c95d347bf0c5c25f5567" +
+                            "0e39aaf and follow it. " +
+                            SetupPackage.MESSAGE_LINE +
+                            " My pair:\nURL: $url\nToken: $token",
+                        "Copy message", {
+                            copyText("Muse Bridge pair",
+                                "Connect to my phone with Muse " +
+                                "Bridge. First read the guide at " +
+                                "https://gist.github.com/nmruddrobd/" +
+                                "475e1c95d347bf0c5c25f55670e39aaf " +
+                                "and follow it. " +
+                                SetupPackage.MESSAGE_LINE +
+                                " My pair:\nURL: $url\nToken: $token")
                             load()
-                        }, "Done", { load() })
+                        }, "Download setup zip", {
+                            SetupPackage.download(this)
+                            load()
+                        })
                 }
             } catch (e: Exception) {
                 runOnUiThread {
