@@ -36,6 +36,8 @@ class GuideActivity : Activity() {
     }
     private var dangerCard: LinearLayout? = null
     private lateinit var resultText: TextView
+    private var pairBody: LinearLayout? = null
+    @Volatile private var pageVisible = false
 
     private data class Step(val title: String, val body: String, val command: String? = null)
 
@@ -129,14 +131,58 @@ class GuideActivity : Activity() {
         dangerCard = danger
 
         Ui.animateIn(root)
-        runTest()
+    }
+
+    /** Live tests run only while this page is open: every 3s,
+     *  updating only the card that shows the result, never the
+     *  whole page. Leaving the page stops them. */
+    override fun onResume() {
+        super.onResume()
+        pageVisible = true
+        thread {
+            while (pageVisible) {
+                runTest()
+                checkFirebaseLive()
+                try { Thread.sleep(3000) }
+                catch (_: InterruptedException) { break }
+            }
+        }
+    }
+
+    override fun onPause() {
+        pageVisible = false
+        super.onPause()
+    }
+
+    private fun checkFirebaseLive() {
+        if (fbChecking) return
+        val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
+        if (url.isEmpty() || !SetupState.firebaseReady(this)) return
+        fbChecking = true
+        val before = fbLive
+        val now = HealthCheck.firebaseSelfTest(this)
+        fbLive = now
+        fbChecking = false
+        if (now != before) runOnUiThread { renderPairBody() }
     }
 
     /** The Muse pair lives here, at the step where it is needed. */
     private fun pairCard(root: LinearLayout) {
-        val p = Ui.palette(this)
         val pair = Ui.card(root)
         Ui.label(pair, "Your Muse pair — always here")
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        pair.addView(body)
+        pairBody = body
+        renderPairBody()
+    }
+
+    /** Rebuilds only the pair card body, in place. */
+    private fun renderPairBody() {
+        val pair = pairBody ?: return
+        pair.removeAllViews()
+        val p = Ui.palette(this)
         val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
         if (url.isEmpty()) {
@@ -158,19 +204,11 @@ class GuideActivity : Activity() {
         if (fbLive != true) {
             Ui.text(pair, when (fbLive) {
                 false -> "⚠ Pair hidden — Firebase refused the " +
-                    "live test. Fix setup step 6.5 (rules), then " +
-                    "reopen this page."
+                    "live test. Fix setup step 6.5 (rules); this " +
+                    "card re-checks every few seconds."
                 else -> "◐ Checking Firebase live… the pair " +
                     "appears only when the test passes."
             }, 15f, p.error, bold = true)
-            if (!fbChecking) {
-                fbChecking = true
-                thread {
-                    fbLive = HealthCheck.firebaseSelfTest(this)
-                    fbChecking = false
-                    runOnUiThread { recreate() }
-                }
-            }
             return
         }
         Ui.text(pair, "Bridge URL", 13f, p.text, bold = true)
@@ -286,8 +324,6 @@ class GuideActivity : Activity() {
 
     private fun runTest() {
         val p = Ui.palette(this)
-        resultChip.text = "TESTING…"
-        resultChip.setTextColor(p.textDim)
         thread {
             val banner = SshCheck.banner()
             runOnUiThread {
