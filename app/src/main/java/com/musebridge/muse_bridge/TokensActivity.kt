@@ -305,7 +305,7 @@ class TokensActivity : Activity() {
         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return
         val p = Ui.palette(this)
         val card = Ui.card(body)
-        Ui.label(card, "Your Muse pair — always here")
+        Ui.label(card, "🤝  Connect your Muse — 2 steps")
         if (!SetupState.firebaseReady(this)) {
             Ui.text(card, "⚠ Pair incomplete — Firebase is not " +
                 "ready yet, so this pair cannot be used. Finish " +
@@ -335,35 +335,41 @@ class TokensActivity : Activity() {
                 }
             return
         }
-        Ui.text(card, "Setup complete: bridge live, Firebase " +
-            "ready. Give this pair to Muse personally — never " +
-            "post it anywhere.", 14f)
-        Ui.primaryButton(card, "Copy message for Muse") {
+        Ui.text(card, "✅ Setup complete — bridge live, " +
+            "Firebase ready. Now hand Muse over in " +
+            "2 easy steps. 🔒 Keep this pair private, " +
+            "never post it anywhere.", 14.5f)
+        Ui.text(card, "1️⃣  Download the setup zip", 16f,
+            p.text, bold = true)
+        Ui.text(card, "📦 Why: the zip teaches Muse how to " +
+            "connect and control this phone by itself.", 13.5f)
+        Ui.primaryButton(card, "⬇️  Download setup package") {
+            SetupPackage.download(this)
+        }
+        Ui.text(card, "2️⃣  Copy the message for Muse", 16f,
+            p.text, bold = true)
+        Ui.text(card, "💬 Why: the message carries your pair " +
+            "(bridge URL + token) and the guide link. " +
+            "Send Muse BOTH — zip file + this message. " +
+            "One alone is not enough. Then Muse connects " +
+            "by itself. 🎉", 13.5f)
+        Ui.primaryButton(card, "📋  Copy message for Muse") {
             copyText("Muse Bridge pair",
                 "Connect to my Muse Bridge. Guide: " +
                 "https://gist.github.com/nmruddrobd/" +
                 "475e1c95d347bf0c5c25f55670e39aaf\n" +
                 SetupPackage.MESSAGE_LINE + "\n$url\n$token")
         }
-        Ui.ghostButton(card, "Copy pair only") {
+        Ui.ghostButton(card, "🔑  Copy pair only (advanced)") {
             copyText("Muse Bridge pair", "$url\n$token")
-        }
-        Ui.text(card, "Give Muse BOTH: this message AND the setup " +
-            "package zip below — one alone is incomplete. " +
-            "Download the setup package " +
-            "(skill, guide, Shizuku commands, helpers) and give " +
-            "the zip to Muse with the message above — Muse " +
-            "reads it and sets itself up.", 13.5f)
-        Ui.ghostButton(card, "Download setup package for Muse") {
-            SetupPackage.download(this)
         }
         // Rotate lives HERE, after setup — never in the wizard
         // where a stray tap would kill a fresh pair.
-        Ui.text(card, "Rotate token: only if the pair may have " +
-            "leaked, or to cut off an old Muse. The old token " +
-            "dies at once; hand Muse the new pair + zip after. " +
-            "Expired token? Use New token below instead.", 13.5f)
-        Ui.ghostButton(card, "Rotate token (old one dies)") {
+        Ui.text(card, "🛡️  Safety: rotate only if the pair " +
+            "may have leaked, or to cut off an old Muse. " +
+            "The old token dies at once; hand Muse the " +
+            "new pair + zip after.", 13.5f)
+        Ui.ghostButton(card, "♻️  Rotate token (old one dies)") {
             confirmRotate()
         }
         // Token expiry (30 days, sliding): shown plainly. The
