@@ -872,8 +872,8 @@ class TokensActivity : Activity() {
                         Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(
                         ClipData.newPlainText("termux command", cmd))
-                    saveCallerKey(forLabel
-                        ?: selectedCaller().ifEmpty { "Muse" }, key)
+                    saveCallerKey("Muse", key)
+
                     BridgeLog.add(this, "Account change: key swap prepared")
                     Ui.dialog(this, "Command copied",
                         "Open Termux, paste, press Enter. When " +
