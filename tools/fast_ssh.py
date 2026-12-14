@@ -1,14 +1,34 @@
 #!/usr/bin/env python3
-"""Muse Bridge fast-lane caller: SSH via the owner's Firebase RTDB.
-Control plane (request/answer) still goes through the Sheet script;
-data plane is RTDB REST polling at ~250ms.
-Usage: fast_ssh.py [command...]"""
-import base64, hashlib, json, os, socket, sys, threading, time
-import urllib.request, uuid
+"""Muse Bridge caller: SSH via the owner's Firebase RTDB.
+
+Speed design (2026-12-14, goal: beat fresh Tailscale SSH ~5.3s):
+- fb_url is cached in bridge-access.json, so the slow Apps Script
+  `info` call (~3s) is off the hot path; it only runs on first use
+  or when a cached address stops answering.
+- Firebase HTTP uses persistent keep-alive connections (one per
+  thread, through the runtime proxy when present) instead of a new
+  TLS handshake per chunk.
+- Phone chunks arrive by Firebase SSE streaming (p.json,
+  text/event-stream): push latency measured 0-12ms after the
+  phone's PUT, keep-alive every ~30s. Next-chunk polling
+  (p/<seq>.json) remains as fallback whenever the stream is
+  unhealthy, and chunks are deduped by sequence so a reconnect
+  snapshot can never deliver a byte twice.
+- Chunk nodes are parsed as both JSON array and object: RTDB
+  returns purely numeric keys as an array ([null, chunk]).
+
+Usage: fast_ssh.py [command...]
+"""
+import base64, hashlib, json, os, socket, sys
+import http.client as http_client
+import threading, time, urllib.parse, urllib.request, uuid
 import paramiko
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CFG = json.load(open(os.path.join(HERE, "..", "bridge-access.json")))
+CFG_PATH = os.path.join(HERE, "..", "bridge-access.json")
+CFG = json.load(open(CFG_PATH))
+
 
 def call(action, **kw):
     body = json.dumps({"token": CFG["token"], "action": action, **kw}).encode()
@@ -19,95 +39,356 @@ def call(action, **kw):
             with urllib.request.urlopen(req, timeout=40) as r:
                 return json.loads(r.read().decode())
         except Exception:
-            if attempt == 3: raise
+            if attempt == 3:
+                raise
             time.sleep(3)
 
-def http(method, url, data=None):
-    req = urllib.request.Request(url, method=method,
-        data=json.dumps(data).encode() if data is not None else None,
-        headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        t = r.read().decode()
-        return json.loads(t) if t and t != "null" else None
 
-class FastSocket:
-    def __init__(self, base):
-        self.base = base; self.seq = 0; self.pseq = 0
-        self.buf = bytearray(); self.lock = threading.Lock()
-        self.alive = True; self.timeout = None; self._closed = False
-        threading.Thread(target=self._poll, daemon=True).start()
-    def _poll(self):
-        while self.alive:
+def _key():
+    return hashlib.sha256(
+        f"muse-bridge-enc-v1:{CFG['token']}".encode()).digest()
+
+
+def encrypt(plain):
+    iv = os.urandom(12)
+    ct = AESGCM(_key()).encrypt(iv, plain, None)
+    return "enc1:" + base64.b64encode(iv + ct).decode()
+
+
+def decrypt(value):
+    if not value.startswith("enc1:"):
+        return base64.b64decode(value)
+    packed = base64.b64decode(value[len("enc1:"):])
+    return AESGCM(_key()).decrypt(packed[:12], packed[12:], None)
+
+
+# --- persistent Firebase HTTP (keep-alive, proxy aware) ---
+
+_tls = threading.local()
+
+
+def _connection(host):
+    conns = getattr(_tls, "conns", None)
+    if conns is None:
+        conns = _tls.conns = {}
+    conn = conns.get(host)
+    if conn is None:
+        proxy = (os.environ.get("HTTPS_PROXY")
+                 or os.environ.get("https_proxy") or "")
+        if proxy:
+            p = urllib.parse.urlparse(proxy)
+            conn = http_client.HTTPSConnection(
+                p.hostname, p.port or 3128, timeout=15)
+            headers = {}
+            if p.username:
+                cred = base64.b64encode(
+                    f"{urllib.parse.unquote(p.username)}:"
+                    f"{urllib.parse.unquote(p.password or '')}"
+                    .encode()).decode()
+                headers["Proxy-Authorization"] = f"Basic {cred}"
+            conn.set_tunnel(host, 443, headers=headers)
+        else:
+            conn = http_client.HTTPSConnection(host, 443, timeout=15)
+        conns[host] = conn
+    return conn
+
+
+def http(method, url, data=None):
+    """One Firebase REST call on a reused connection.
+
+    Retries once on a stale keep-alive connection; every call here
+    is idempotent (same path, same value), so retry is safe.
+    """
+    parts = urllib.parse.urlsplit(url)
+    path = parts.path + (f"?{parts.query}" if parts.query else "")
+    body = json.dumps(data).encode() if data is not None else None
+    last = None
+    for _ in range(2):
+        conn = _connection(parts.hostname)
+        try:
+            conn.request(method, path, body=body,
+                         headers={"Content-Type": "application/json"})
+            resp = conn.getresponse()
+            text = resp.read().decode()
+            if resp.status >= 400:
+                raise IOError(f"HTTP {resp.status}: {text[:120]}")
+            return json.loads(text) if text and text != "null" else None
+        except (http_client.HTTPException, ConnectionError,
+                socket.timeout, OSError) as e:
+            last = e
             try:
-                obj = http("GET", f"{self.base}/p.json") or {}
-                for k in sorted((int(x) for x in obj if x.isdigit())):
-                    if k == self.pseq + 1:
-                        with self.lock:
-                            self.buf += base64.b64decode(obj[str(k)])
-                        self.pseq = k
+                conn.close()
             except Exception:
                 pass
-            time.sleep(0.25)
+            _tls.conns.pop(parts.hostname, None)
+    raise last
+
+
+def sse_chunks(event, data):
+    """Yield (seq, raw) chunk pairs from one Firebase SSE event.
+
+    Handles the shapes RTDB actually sends: initial snapshot
+    put path=/ with data as array [null, chunk, ...] or object
+    {"1": chunk}, later put path=/<seq>, and patch with
+    data {"/<seq>": chunk}. Non-numeric keys (dummy x, closed)
+    are ignored here.
+    """
+    if not isinstance(data, dict):
+        return
+    path = data.get("path") or "/"
+    inner = data.get("data")
+    if path == "/":
+        if isinstance(inner, list):
+            for i, value in enumerate(inner):
+                if i >= 1 and isinstance(value, str) and value:
+                    yield i, value
+        elif isinstance(inner, dict):
+            for key, value in inner.items():
+                seq = key.lstrip("/")
+                if seq.isdigit() and isinstance(value, str) and value:
+                    yield int(seq), value
+    else:
+        seq = path.lstrip("/")
+        if seq.isdigit() and isinstance(inner, str) and inner:
+            yield int(seq), inner
+
+
+class FastSocket:
+    """SSH byte stream over Firebase chunk nodes c/<seq>, p/<seq>.
+
+    Receiving is SSE-first with polling fallback; both paths feed
+    _deliver, which dedupes by sequence and holds out-of-order
+    chunks until the gap fills.
+    """
+
+    def __init__(self, base):
+        self.base = base
+        self.seq = 0
+        self.pseq = 0
+        self.buf = bytearray()
+        self.pending = {}
+        self.lock = threading.Lock()
+        self.alive = True
+        self.timeout = None
+        self._closed = False
+        self._stream_ok = False
+        self._stream_seen = 0.0
+        threading.Thread(target=self._stream, daemon=True).start()
+        threading.Thread(target=self._poll, daemon=True).start()
+
+    def _deliver(self, seq, raw):
+        with self.lock:
+            if seq <= self.pseq or seq in self.pending:
+                return
+            self.pending[seq] = raw
+            while self.pseq + 1 in self.pending:
+                chunk = decrypt(self.pending.pop(self.pseq + 1))
+                self.buf += chunk
+                self.pseq += 1
+
+    def _stream(self):
+        # One dedicated connection per attempt (never the shared
+        # keep-alive pool). Reconnect with backoff; the initial
+        # snapshot on reconnect is deduped by _deliver.
+        backoff = 0.5
+        parts = urllib.parse.urlsplit(f"{self.base}/p.json")
+        while self.alive:
+            conn = None
+            try:
+                conn = _connection(parts.hostname)
+                conn.request("GET", parts.path, headers={
+                    "Accept": "text/event-stream",
+                    "Cache-Control": "no-cache",
+                })
+                resp = conn.getresponse()
+                if resp.status != 200:
+                    raise IOError(f"stream HTTP {resp.status}")
+                self._stream_ok = True
+                self._stream_seen = time.time()
+                backoff = 0.5
+                event, lines = None, []
+                while self.alive:
+                    line = resp.readline()
+                    if not line:
+                        raise IOError("stream eof")
+                    self._stream_seen = time.time()
+                    text = line.decode(errors="replace").rstrip("\r\n")
+                    if text == "":
+                        if event in ("put", "patch") and lines:
+                            try:
+                                data = json.loads("\n".join(lines))
+                            except Exception:
+                                data = None
+                            for seq, raw in sse_chunks(event, data):
+                                self._deliver(seq, raw)
+                        event, lines = None, []
+                    elif text.startswith("event:"):
+                        event = text[6:].strip()
+                    elif text.startswith("data:"):
+                        lines.append(text[5:].strip())
+            except Exception:
+                pass
+            finally:
+                self._stream_ok = False
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    conns = getattr(_tls, "conns", None)
+                    if conns is not None:
+                        conns.pop(parts.hostname, None)
+            if self.alive:
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 5.0)
+
+    def _poll(self):
+        # Fallback only: while the SSE stream is healthy (event or
+        # keep-alive within 45s) this thread just watches health.
+        # When the stream is down it polls only the next chunk,
+        # fast while chunks flow, slower for an idle warm session.
+        last_chunk = time.time()
+        while self.alive:
+            if self._stream_ok and time.time() - self._stream_seen < 45:
+                time.sleep(0.25)
+                continue
+            try:
+                with self.lock:
+                    want = self.pseq + 1
+                value = http("GET", f"{self.base}/p/{want}.json")
+                if isinstance(value, str) and value:
+                    self._deliver(want, value)
+                    last_chunk = time.time()
+                    continue  # next chunk may already be there
+            except Exception:
+                pass
+            time.sleep(0.05 if time.time() - last_chunk < 10 else 0.3)
+
     def sendall(self, data):
         self.seq += 1
-        http("PUT", f"{self.base}/c/{self.seq}.json",
-             base64.b64encode(data).decode())
+        http("PUT", f"{self.base}/c/{self.seq}.json", encrypt(data))
         return len(data)
+
     send = sendall
+
     def recv(self, n):
         deadline = time.time() + (self.timeout or 120)
         while time.time() < deadline:
             with self.lock:
                 if self.buf:
-                    out = bytes(self.buf[:n]); del self.buf[:n]; return out
-            time.sleep(0.05)
+                    out = bytes(self.buf[:n])
+                    del self.buf[:n]
+                    return out
+            time.sleep(0.01)
         raise socket.timeout("fast lane recv timeout")
-    def settimeout(self, t): self.timeout = t
-    def close(self):
-        self.alive = False; self._closed = True
-        try: http("PUT", f"{self.base}/c/closed.json", "1")
-        except Exception: pass
 
-def main():
-    t0 = time.time()
-    info = call("info")["info"]
-    fb = info["fb_url"].rstrip("/")
-    lane = hashlib.sha256(CFG["token"].encode()).hexdigest()
-    session = str(uuid.uuid4())
-    # Firebase-first start (~1s), Sheet request as fallback.
+    def settimeout(self, t):
+        self.timeout = t
+
+    def close(self):
+        self.alive = False
+        self._closed = True
+        try:
+            http("PUT", f"{self.base}/c/closed.json", "1")
+        except Exception:
+            pass
+
+
+def fb_url(refresh=False):
+    """Firebase base URL, cached in bridge-access.json (mode 600)."""
+    if not refresh and CFG.get("fb_url"):
+        return CFG["fb_url"].rstrip("/"), True
+    fb = call("info")["info"]["fb_url"].rstrip("/")
+    if CFG.get("fb_url") != fb:
+        CFG["fb_url"] = fb
+        tmp = CFG_PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(CFG, f)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, CFG_PATH)
+    return fb, False
+
+
+def request_session(fb, lane, session, wait_s=12):
+    """Write the connect request; return answered value or None."""
     http("PUT", f"{fb}/s/{lane}/request.json",
          {"session": session, "transport": "fast", "label": "Muse",
           "answered": False})
-    answered = False
-    while time.time() - t0 < 15:
+    deadline = time.time() + wait_s
+    while time.time() < deadline:
         r = http("GET", f"{fb}/s/{lane}/request.json")
-        if r and r.get("answered") is True:
-            answered = True; break
-        if r and r.get("answered") == "ssh_asleep":
-            raise SystemExit("SSH asleep on phone")
-        time.sleep(0.5)
-    if not answered:
+        if isinstance(r, dict) and r.get("answered") not in (False, None):
+            return r["answered"]
+        time.sleep(0.1)
+    return None
+
+
+def connect_ssh(t0=None):
+    """Open one Bridge SSH session; return (client, socket)."""
+    t0 = t0 or time.time()
+    fb, cached = fb_url()
+    print(f"[fb {'cached' if cached else 'from info'} "
+          f"in {time.time() - t0:.1f}s]", file=sys.stderr)
+    lane = hashlib.sha256(CFG["token"].encode()).hexdigest()
+    session = str(uuid.uuid4())
+    answered = request_session(fb, lane, session)
+    if answered is None and cached:
+        # Cached address may be stale: refresh once and retry with
+        # a fresh session id.
+        fb, _ = fb_url(refresh=True)
+        session = str(uuid.uuid4())
+        answered = request_session(fb, lane, session)
+    if answered == "ssh_asleep":
+        raise SystemExit("SSH asleep on phone")
+    if answered is not True:
         payload = json.dumps({"session": session, "transport": "fast"})
         rid = call("request_connect", payload=payload)["request_id"]
         while True:
             st = call("get_request", request_id=rid)
-            if st["status"] == "answered": break
-            if st["status"] not in ("pending",): raise SystemExit(st)
+            if st["status"] == "answered":
+                break
+            if st["status"] not in ("pending",):
+                raise SystemExit(st)
             time.sleep(1.5)
-    print(f"[answered in {time.time()-t0:.1f}s]", file=sys.stderr)
+    print(f"[answered in {time.time() - t0:.1f}s]", file=sys.stderr)
+    # Older app versions parse chunk nodes as objects only; one
+    # dummy non-numeric key forces object shape for them. Current
+    # app and this caller parse arrays too. One PATCH, not two PUTs.
+    try:
+        http("PATCH", f"{fb}/s/{lane}/{session}.json",
+             {"c/x": "1", "p/x": "1"})
+    except Exception:
+        pass
     sock = FastSocket(f"{fb}/s/{lane}/{session}")
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     client.connect(hostname="phone", sock=sock, username="u0_a490",
         key_filename=os.path.expanduser("~/.ssh/id_ed25519"),
-        timeout=60, banner_timeout=60, auth_timeout=60)
-    print(f"[ssh up in {time.time()-t0:.1f}s]", file=sys.stderr)
+        timeout=60, banner_timeout=60, auth_timeout=60,
+        look_for_keys=False, allow_agent=False)
+    print(f"[ssh up in {time.time() - t0:.1f}s]", file=sys.stderr)
+    return client, sock
+
+
+def run_command(client, cmd, timeout=120):
+    _, out, err = client.exec_command(cmd, timeout=timeout)
+    stdout = out.read().decode(errors="replace")
+    stderr = err.read().decode(errors="replace")
+    return stdout, stderr, out.channel.recv_exit_status()
+
+
+def main():
+    t0 = time.time()
+    client, sock = connect_ssh(t0)
     cmd = " ".join(sys.argv[1:]) or "whoami; hostname; date"
-    _, out, err = client.exec_command(cmd, timeout=120)
-    sys.stdout.write(out.read().decode())
-    sys.stderr.write(err.read().decode())
-    client.close(); sock.close()
-    print(f"[done in {time.time()-t0:.1f}s]", file=sys.stderr)
+    stdout, stderr, code = run_command(client, cmd)
+    sys.stdout.write(stdout)
+    sys.stderr.write(stderr)
+    client.close()
+    sock.close()
+    print(f"[done in {time.time() - t0:.1f}s]", file=sys.stderr)
+    raise SystemExit(code)
+
 
 if __name__ == "__main__":
     main()

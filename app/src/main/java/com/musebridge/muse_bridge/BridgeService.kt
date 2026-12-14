@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.Socket
@@ -41,6 +42,19 @@ class BridgeService : Service() {
     @Volatile private var socketAlive = false
     @Volatile private var lastActivityMs = 0L
     @Volatile private var firebase: String? = null  // RTDB base for session
+    @Volatile private var sessionGeneration = 0
+    private var lastClosedCheckMs = 0L
+
+    // SSE fast path (polling remains the fallback): one stream
+    // watches the request node while idle, one watches the
+    // session c node while connected.
+    @Volatile private var requestStream: FirebaseSse? = null
+    @Volatile private var requestStreamKey: String? = null
+    @Volatile private var sessionStream: FirebaseSse? = null
+    private val sessionLock = Any()
+    private val chunkLock = Any()
+    private val pendingChunks = sortedMapOf<Int, String>()
+    @Volatile private var closePending = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -87,12 +101,14 @@ class BridgeService : Service() {
     override fun onDestroy() {
         if (instance == this) instance = null
         running = false
+        stopRequestStream()
         closeSession()
         super.onDestroy()
     }
 
     private fun stopBridge() {
         running = false
+        stopRequestStream()
         closeSession()
         thread {
             try {
@@ -201,6 +217,12 @@ class BridgeService : Service() {
                 sb.append("shell_tool=").append(Store.get(this, "tool_shell") == "1").append("\n")
                 sb.append("last_session=").append(Store.get(this, "last_session") ?: "none").append("\n")
                 sb.append("service_running=").append(isRunning()).append("\n")
+                sb.append("request_stream=").append(
+                    if (requestStream?.healthy == true) "healthy"
+                    else "polling-fallback").append("\n")
+                sb.append("session_stream=").append(
+                    if (sessionStream?.healthy == true) "healthy"
+                    else "polling-fallback").append("\n")
                 for (item in HealthCheck.evaluate(this)) {
                     sb.append("health.").append(item.id).append("=")
                         .append(item.status).append(" ")
@@ -363,12 +385,23 @@ class BridgeService : Service() {
                     lastHealthProbe = nowMs
                     healthProbes(scriptUrl, token)
                 }
+                ensureRequestStream(fb, token)
                 if (sessionId == null) {
-                    // Firebase only: requests polled there every
-                    // second. The Sheet is bootstrap/claim/token/
-                    // log only and is never polled for work.
-                    pollFirebaseRequest(fb)
-                    Thread.sleep(1000)
+                    // Firebase only. The request SSE stream is
+                    // the fast path; 1s polling is only the
+                    // fallback while the stream is unhealthy
+                    // (faster idle polling would keep the radio
+                    // awake all day and burn Firebase quota).
+                    // The Sheet is bootstrap/claim/token/log
+                    // only and is never polled for work.
+                    if (requestStream?.healthy == true) {
+                        setState("Waiting for callers")
+                        Thread.sleep(500)
+                    } else {
+                        setState("Waiting — polling fallback")
+                        pollFirebaseRequest(fb)
+                        Thread.sleep(1000)
+                    }
                 } else {
                     if (System.currentTimeMillis() - lastActivityMs > 90000) {
                         setState("Session timed out — waiting")
@@ -381,13 +414,30 @@ class BridgeService : Service() {
                         closeSession()
                         continue
                     }
-                    pollFirebase()
-                    flushFirebase()
+                    // Flushing runs on its own thread (started
+                    // with the session) so sending never waits
+                    // behind receiving, or the other way round.
+                    // Receiving is SSE-first; next-chunk polling
+                    // runs only while the c stream is unhealthy
+                    // or a sequence gap needs filling.
+                    val gap = synchronized(chunkLock) {
+                        pendingChunks.isNotEmpty() &&
+                            !pendingChunks.containsKey(lastCallerSeq + 1)
+                    }
+                    val worked = if (sessionStream?.healthy == true &&
+                        !gap) false else pollFirebase()
                     if (!socketAlive) {
                         setState("Session ended")
                         closeSession()
                     }
-                    Thread.sleep(250)
+                    val idleMs = System.currentTimeMillis() -
+                        lastActivityMs
+                    Thread.sleep(when {
+                        sessionStream?.healthy == true && !gap -> 100
+                        worked -> 10
+                        idleMs < 10000 -> 40
+                        else -> 500
+                    })
                 }
             } catch (e: InterruptedException) {
                 return
@@ -432,6 +482,9 @@ class BridgeService : Service() {
                 .put("status", "online")
                 .put("at", System.currentTimeMillis())
                 .put("session", sessionId ?: "")
+                .put("stream",
+                    if (requestStream?.healthy == true) "healthy"
+                    else "polling-fallback")
                 .toString()
             val ok = httpJson("PUT", "$fb/s/$space/presence.json",
                 body) != null
@@ -461,6 +514,34 @@ class BridgeService : Service() {
         }
     }
 
+    /** Keep one SSE stream on the request node for the current
+     *  Firebase/token pair; restart it if either changes. The
+     *  event is a wake-up: the request itself is then read once
+     *  through the same checked path polling uses, so partial
+     *  patch events can never start a half-known session. */
+    private fun ensureRequestStream(fb: String, token: String) {
+        val space = BridgeClient.sha256Hex(token)
+        val key = "$fb|$space"
+        if (requestStreamKey == key && requestStream != null) return
+        stopRequestStream()
+        requestStreamKey = key
+        val stream = FirebaseSse("$fb/s/$space/request.json") { _, _, _ ->
+            if (running && sessionId == null &&
+                !BridgeClient.tokenExpired(this) &&
+                Store.get(this, Store.K_FB_URL) == fb) {
+                try { pollFirebaseRequest(fb) } catch (e: Exception) { }
+            }
+        }
+        requestStream = stream
+        thread(name = "bridge-request-sse", isDaemon = true) { stream.run() }
+    }
+
+    private fun stopRequestStream() {
+        requestStream?.stop()
+        requestStream = null
+        requestStreamKey = null
+    }
+
     private fun pollFirebaseRequest(fb: String): Boolean {
         return try {
             val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return false
@@ -476,11 +557,26 @@ class BridgeService : Service() {
                 return false
             }
             Store.remove(this, Store.K_FB_ERROR)
-            val body = c.inputStream.bufferedReader().readText()
+            val body = c.inputStream.bufferedReader().use { it.readText() }
             if (body == "null" || body.isBlank()) return false
             val req = JSONObject(body)
+            startSession(fb, space, req)
+        } catch (e: Exception) {
+            Store.put(this, Store.K_FB_ERROR,
+                "Firebase unreachable: ${e.message?.take(60)}")
+            setState("Firebase problem — see live map")
+            false
+        }
+    }
+
+    /** Single door into a session: the SSE wake-up and the
+     *  polling fallback can race, but only one start wins. */
+    private fun startSession(fb: String, space: String,
+                             req: JSONObject): Boolean {
+        synchronized(sessionLock) {
             val session = req.optString("session")
-            if (session.isEmpty() || req.optBoolean("answered")) return false
+            if (session.isEmpty() || req.optBoolean("answered") ||
+                sessionId != null) return false
             if (!openSshSocket()) {
                 httpJson("PUT", "$fb/s/$space/request/answered.json",
                     "\"ssh_asleep\"")
@@ -494,17 +590,127 @@ class BridgeService : Service() {
             sessionLabel = req.optString("label", "Muse")
             lastCallerSeq = 0
             phoneSeq = 0
+            lastClosedCheckMs = 0L
+            closePending = false
+            synchronized(chunkLock) { pendingChunks.clear() }
+            val gen = ++sessionGeneration
+            val base = firebase
+            thread(name = "bridge-firebase-flush") {
+                while (gen == sessionGeneration && sessionId != null) {
+                    if (!flushFirebase(base, gen)) {
+                        try { Thread.sleep(20) }
+                        catch (_: InterruptedException) { break }
+                    }
+                }
+            }
+            val stream = FirebaseSse("$base/c.json") { _, path, data ->
+                if (gen == sessionGeneration) onCallerChunkEvent(path, data)
+            }
+            sessionStream = stream
+            thread(name = "bridge-session-sse", isDaemon = true) {
+                stream.run()
+            }
             httpJson("PUT", "$fb/s/$space/request/answered.json", "true")
             httpJson("PUT", "$fb/s/$space/request/transport.json",
                 "\"firebase\"")
             setState("Connected: $sessionLabel")
             BridgeLog.add(this, "Session started: $sessionLabel (firebase)")
-            true
-        } catch (e: Exception) {
-            Store.put(this, Store.K_FB_ERROR,
-                "Firebase unreachable: ${e.message?.take(60)}")
-            setState("Firebase problem — see live map")
-            false
+            return true
+        }
+    }
+
+    /** Caller chunks from the c stream: snapshot array/object,
+     *  single put /<seq>, patch {"/<seq>": chunk}, closed marker. */
+    private fun onCallerChunkEvent(path: String, data: Any?) {
+        when {
+            path == "/" && data is JSONArray -> {
+                for (i in 1 until data.length()) {
+                    val raw = data.optString(i)
+                    if (raw.isNotEmpty()) deliverCallerChunk(i, raw)
+                }
+            }
+            path == "/" && data is JSONObject -> {
+                val keys = data.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val seq = key.trim('/').toIntOrNull()
+                    val raw = data.optString(key)
+                    when {
+                        seq != null && raw.isNotEmpty() ->
+                            deliverCallerChunk(seq, raw)
+                        key.trim('/') == "closed" && raw == "1" ->
+                            onCallerClosed()
+                    }
+                }
+            }
+            path == "/closed" && data?.toString() == "1" ->
+                onCallerClosed()
+            else -> {
+                val seq = path.trim('/').toIntOrNull()
+                val raw = data as? String
+                if (seq != null && !raw.isNullOrEmpty()) {
+                    deliverCallerChunk(seq, raw)
+                }
+            }
+        }
+    }
+
+    private fun onCallerClosed() {
+        val drained = synchronized(chunkLock) { pendingChunks.isEmpty() }
+        if (drained) {
+            setState("Session ended")
+            closeSession()
+        } else {
+            // Final chunks still in a gap: close once they land.
+            closePending = true
+        }
+    }
+
+    /** Dedupe by sequence and hold out-of-order chunks until
+     *  the gap fills, so no SSH byte is delivered twice or
+     *  out of order whichever path (SSE or polling) brought it. */
+    private fun deliverCallerChunk(seq: Int, raw: String) {
+        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+        synchronized(chunkLock) {
+            if (seq <= lastCallerSeq || pendingChunks.containsKey(seq)) {
+                return
+            }
+            pendingChunks[seq] = raw
+            while (pendingChunks.containsKey(lastCallerSeq + 1)) {
+                val next = lastCallerSeq + 1
+                val value = pendingChunks.remove(next) ?: break
+                lastActivityMs = System.currentTimeMillis()
+                val bytes = try {
+                    BridgeCrypto.decrypt(token, value)
+                } catch (e: Exception) {
+                    BridgeLog.add(this,
+                        "firebase c$next decrypt failed: " +
+                            "${e.message?.take(60)}")
+                    setState("Firebase decrypt failed — session closed")
+                    closeSession()
+                    return
+                }
+                if (next <= 3) BridgeLog.add(this,
+                    "firebase c$next ${bytes.size}B: " +
+                        String(bytes.take(24).toByteArray())
+                            .replace("\n", " "))
+                try {
+                    socket?.getOutputStream()?.apply {
+                        write(bytes); flush()
+                    }
+                } catch (e: Exception) {
+                    BridgeLog.add(this, "firebase c$next ssh write failed")
+                    socketAlive = false
+                    return
+                }
+                lastCallerSeq = next
+            }
+        }
+        if (closePending &&
+            synchronized(chunkLock) { pendingChunks.isEmpty() }) {
+            closePending = false
+            setState("Session ended")
+            closeSession()
         }
     }
 
@@ -548,86 +754,59 @@ class BridgeService : Service() {
                 conn.outputStream.use { it.write(body.toByteArray()) }
             }
             val code = conn.responseCode
+            // Fully read and close so the connection returns to
+            // the keep-alive pool instead of a fresh TLS handshake
+            // for every chunk.
             val text = (if (code in 200..299) conn.inputStream
-                else conn.errorStream)?.bufferedReader()?.readText()
+                else conn.errorStream)?.bufferedReader()
+                ?.use { it.readText() }
             if (code in 200..299) text else null
         } catch (e: Exception) { null }
     }
 
-    private fun pollFirebase() {
-        val base = firebase ?: return
-        val text = httpJson("GET", "$base/c.json", null) ?: return
-        if (text == "null" || text.isBlank()) return
-        val trimmed = text.trim()
-        val entries = mutableMapOf<Int, String>()
-        var closed = false
-        try {
-            if (trimmed.startsWith("[")) {
-                // Firebase RTDB converts sequential int keys (1,2,3...)
-                // into a JSON array: [null, "enc1:...", "enc1:..."].
-                val arr = org.json.JSONArray(trimmed)
-                for (i in 0 until arr.length()) {
-                    if (!arr.isNull(i)) {
-                        val v = arr.optString(i, "")
-                        if (v.isNotEmpty() && i > lastCallerSeq) {
-                            entries[i] = v
-                        }
-                    }
-                }
-            } else {
-                val obj = JSONObject(trimmed)
-                closed = obj.optString("closed") == "1"
-                val it = obj.keys()
-                while (it.hasNext()) {
-                    val k = it.next()
-                    val seq = k.toIntOrNull() ?: continue
-                    if (seq > lastCallerSeq && !obj.isNull(k)) {
-                        val v = obj.optString(k, "")
-                        if (v.isNotEmpty()) entries[seq] = v
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            BridgeLog.add(this, "firebase c.json parse error: ${e.message?.take(60)}")
-            return
+    /** Receive caller chunks. Polls only the next expected chunk
+     *  (c/<seq>.json), never the whole c node: replies stay tiny
+     *  however long the session runs, and queued chunks are drained
+     *  back to back without sleeping between them. Returns true
+     *  when at least one chunk was processed. */
+    private fun pollFirebase(): Boolean {
+        val base = firebase ?: return false
+        var worked = false
+        for (step in 1..50) {
+            val seq = synchronized(chunkLock) { lastCallerSeq + 1 }
+            val text = httpJson("GET", "$base/c/$seq.json", null)
+                ?: return worked
+            if (text == "null" || text.isBlank()) break
+            val raw = try {
+                org.json.JSONTokener(text.trim()).nextValue()
+                    as? String ?: ""
+            } catch (e: Exception) { "" }
+            if (raw.isEmpty()) break
+            // Same dedupe door as SSE: a chunk the stream
+            // already delivered is ignored, never written twice.
+            deliverCallerChunk(seq, raw)
+            if (sessionId == null) return true
+            worked = true
+            if (synchronized(chunkLock) { lastCallerSeq } < seq) break
         }
-        val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
-        for (seq in entries.keys.sorted()) {
-            if (seq != lastCallerSeq + 1) break
-            lastActivityMs = System.currentTimeMillis()
-            val raw = entries[seq] ?: break
-            val bytes = try {
-                BridgeCrypto.decrypt(token, raw)
-            } catch (e: Exception) {
-                BridgeLog.add(this,
-                    "firebase c$seq decrypt failed: ${e.message?.take(60)}")
-                setState("Firebase decrypt failed — session closed")
-                closeSession()
-                return
+        // Caller close marker, checked at most every 2 seconds.
+        val now = System.currentTimeMillis()
+        if (now - lastClosedCheckMs > 2000) {
+            lastClosedCheckMs = now
+            val closed = httpJson("GET", "$base/c/closed.json", null)
+            if (closed?.trim() == "\"1\"") {
+                onCallerClosed()
+                return true
             }
-            if (seq <= 3) BridgeLog.add(this,
-                "firebase c$seq ${bytes.size}B: " +
-                    String(bytes.take(24).toByteArray()).replace("\n", " "))
-            try {
-                socket?.getOutputStream()?.apply { write(bytes); flush() }
-            } catch (e: Exception) {
-                BridgeLog.add(this, "firebase c$seq ssh write failed")
-                socketAlive = false
-                return
-            }
-            lastCallerSeq = seq
         }
-        if (closed) {
-            setState("Session ended")
-            closeSession()
-        }
+        return worked
     }
 
-    private fun flushFirebase() {
-        val base = firebase ?: return
+    private fun flushFirebase(base: String?, gen: Int): Boolean {
+        if (base == null || gen != sessionGeneration) return false
         val bytes: ByteArray
         synchronized(outBuffer) {
-            if (outBuffer.size() == 0) return
+            if (outBuffer.size() == 0) return false
             bytes = outBuffer.toByteArray()
             outBuffer.reset()
         }
@@ -658,13 +837,22 @@ class BridgeService : Service() {
                     "firebase p$phoneSeq PUT failed after 3 attempts")
                 setState("Firebase send failed — session closed")
                 closeSession()
-                return
+                return true
             }
             off = end
         }
+        return true
     }
 
     private fun closeSession() {
+        sessionGeneration++
+        // Stop the c stream before deleting the session node,
+        // so it cannot reconnect into a deleted path or feed
+        // chunks into the next session.
+        sessionStream?.stop()
+        sessionStream = null
+        closePending = false
+        synchronized(chunkLock) { pendingChunks.clear() }
         if (sessionId != null) {
             BridgeLog.add(this, "Session ended: $sessionLabel")
             Store.put(this, "last_session",
