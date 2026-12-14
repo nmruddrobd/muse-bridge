@@ -119,7 +119,7 @@ object AppDrawer {
         } catch (e: Exception) { "" }, 12.5f)
         ver.layoutParams = LinearLayout.LayoutParams(0,
             LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        fun releaseIcon(pkgs: List<String>, letter: String,
+        fun releaseIcon(iconRes: Int, letter: String,
                         url: String, desc: String) {
             val iv = android.widget.ImageView(activity).apply {
                 contentDescription = desc
@@ -137,30 +137,16 @@ object AppDrawer {
                     } catch (e: Exception) { }
                 }
             }
-            var icon: android.graphics.drawable.Drawable? = null
-            for (pkg in pkgs) {
-                try {
-                    icon = activity.packageManager
-                        .getApplicationIcon(pkg)
-                    break
-                } catch (e: Exception) { }
-            }
-            if (icon != null) iv.setImageDrawable(icon)
-            else iv.setImageDrawable(
-                android.graphics.drawable.BitmapDrawable(
-                    activity.resources,
-                    android.graphics.Bitmap.createBitmap(1, 1,
-                        android.graphics.Bitmap.Config.ARGB_8888)))
+            iv.setImageResource(iconRes)
             foot.addView(iv, LinearLayout.LayoutParams(
                 Ui.dp(activity, 42), Ui.dp(activity, 42)).apply {
                 setMargins(Ui.dp(activity, 10), 0, 0, 0)
             })
         }
-        releaseIcon(listOf("com.hamondev.shevery",
-            "moe.shizuku.privileged.api"), "S",
+        releaseIcon(R.drawable.ic_shevery, "S",
             "https://github.com/HmnDev-Tech/shevery/releases",
             "Shevery releases")
-        releaseIcon(listOf("com.termux", "ai.antigem"), "T",
+        releaseIcon(R.drawable.ic_termux, "T",
             "https://github.com/termux/termux-app/releases",
             "Termux releases")
         side.addView(foot)

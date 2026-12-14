@@ -358,18 +358,51 @@ class TokensActivity : Activity() {
                 "475e1c95d347bf0c5c25f55670e39aaf\n" +
                 SetupPackage.MESSAGE_LINE + "\n$url\n$token")
         }
-        Ui.ghostButton(card, "🔑  Copy pair only (advanced)") {
+        val cells = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        fun cell(colors: IntArray, title: String,
+                 desc: String, btn: String, go: () -> Unit) {
+            val c = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = android.graphics.drawable
+                    .GradientDrawable(
+                        android.graphics.drawable
+                            .GradientDrawable.Orientation.TL_BR,
+                        colors).apply { cornerRadius =
+                            Ui.dp(this@TokensActivity, 18)
+                                .toFloat() }
+                setPadding(Ui.dp(this@TokensActivity, 14),
+                    Ui.dp(this@TokensActivity, 14),
+                    Ui.dp(this@TokensActivity, 14),
+                    Ui.dp(this@TokensActivity, 14))
+                layoutParams = LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                    .apply { setMargins(
+                        Ui.dp(this@TokensActivity, 4), 0,
+                        Ui.dp(this@TokensActivity, 4), 0) }
+            }
+            Ui.text(c, title, 14.5f, p.text, bold = true)
+            Ui.text(c, desc, 12.5f, p.textDim)
+            val spacer = android.view.View(this)
+            c.addView(spacer, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            Ui.ghostButton(c, btn) { go() }
+            cells.addView(c)
+        }
+        cell(intArrayOf(0xFF3B2F63.toInt(), 0xFF241D42.toInt()),
+            "🔑 Pair only",
+            "Advanced: copy just the bridge URL + token, " +
+                "without the message.",
+            "Copy pair") {
             copyText("Muse Bridge pair", "$url\n$token")
         }
-        // Rotate lives HERE, after setup — never in the wizard
-        // where a stray tap would kill a fresh pair.
-        Ui.text(card, "🛡️  Safety: rotate only if the pair " +
-            "may have leaked, or to cut off an old Muse. " +
-            "The old token dies at once; hand Muse the " +
-            "new pair + zip after.", 13.5f)
-        Ui.ghostButton(card, "♻️  Rotate token (old one dies)") {
-            confirmRotate()
-        }
+        cell(intArrayOf(0xFF5C2E2E.toInt(), 0xFF3A1D24.toInt()),
+            "🛡️ Rotate token",
+            "Only if the pair may have leaked, or to cut " +
+                "off an old Muse. Old token dies at once.",
+            "♻️ Rotate") { confirmRotate() }
+        card.addView(cells)
         // Token expiry (30 days, sliding): shown plainly. The
         // "New token" recover button appears ONLY when the token
         // has expired (owner's design) — hidden in normal use.
@@ -546,6 +579,15 @@ class TokensActivity : Activity() {
             Ui.text(card, "“$sel” is no longer in the list. " +
                 "Pick All accounts above.", 15f, p.text, bold = true)
         }
+        val heading = Ui.text(body,
+            "👥  Your Muse accounts", 17f, p.text, bold = true)
+        heading.gravity = android.view.Gravity.CENTER
+        heading.setPadding(0, Ui.dp(this, 14), 0,
+            Ui.dp(this, 4))
+        val sub = Ui.text(body,
+            "Tap an account to open its token + key controls",
+            12.5f, p.textDim)
+        sub.gravity = android.view.Gravity.CENTER
         val detailViews = mutableListOf<LinearLayout>()
         shown.forEachIndexed { i, row ->
             val label = row.getOrElse(0) { "" }

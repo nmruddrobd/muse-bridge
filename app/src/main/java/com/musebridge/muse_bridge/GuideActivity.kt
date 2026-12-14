@@ -153,23 +153,6 @@ class GuideActivity : Activity() {
                                 "BRIDGE-READY at the end."
                     }
                 }
-                Ui.text(card, "One-time, for auto account change: " +
-                    "with ADB or Shizuku connected, run this once " +
-                    "in Termux. After that, selecting a Muse " +
-                    "account in the app changes the key in the " +
-                    "background — no Termux setup again.", 14f)
-                Ui.ghostButton(card, "Copy watcher command") {
-                    copyText("key watcher",
-                        "mkdir -p ~/.termux/boot ~/.local/bin && " +
-                        "printf '%s\\n' \"#!\$PREFIX/bin/sh\" " +
-                        "'while true; do if grep -q ^ssh- /data/local/tmp/muse-bridge-active-key 2>/dev/null; then " +
-                        "cp /data/local/tmp/muse-bridge-active-key ~/.ssh/authorized_keys; " +
-                        "chmod 600 ~/.ssh/authorized_keys; " +
-                        ": > /data/local/tmp/muse-bridge-active-key; fi; sleep 2; done' " +
-                        "> ~/.local/bin/muse-bridge-key-watch && " +
-                        "chmod +x ~/.local/bin/muse-bridge-key-watch && " +
-                        "nohup ~/.local/bin/muse-bridge-key-watch >/dev/null 2>&1 & echo WATCHER-ON")
-                }
                 val next = Ui.card(root)
                 Ui.label(next, "Next: connect Muse")
                 Ui.text(next, "Your pair (bridge URL + token) " +
@@ -183,16 +166,18 @@ class GuideActivity : Activity() {
             }
         }
 
-        // — Step 5: the live test —
+        // Optional live test — not a numbered step.
         val test = Ui.card(root)
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        head.addView(numberBadge(5))
-        Ui.text(head, "  Test the connection", 16.5f, p.text, bold = true)
-        test.addView(head)
-        Ui.text(test, "This asks the SSH server on this very phone to say hello.")
+        test.background = Ui.rounded(this,
+            android.graphics.Color.argb(40, 45, 212, 191),
+            24, p.accent)
+        Ui.text(test, "🔍  OPTIONAL CHECK", 12f, p.accent,
+            bold = true)
+        Ui.text(test, "Is SSH awake right now?", 16.5f,
+            p.text, bold = true)
+        Ui.text(test, "Only if you want to peek — setup " +
+            "works without this. It asks the SSH server " +
+            "on this phone to say hello.")
         resultChip = Ui.chip(test, "TESTING…", p.textDim)
         resultText = Ui.text(test, "", 14f)
         Ui.ghostButton(test, "Test again") { runTest() }
