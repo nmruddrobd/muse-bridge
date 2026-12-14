@@ -80,12 +80,9 @@ class GuideActivity : Activity() {
         val power = PowerMode.shizukuGranted() ||
             Store.get(this, Store.K_ADB_STATE) == "connected"
         if (power) {
-            Ui.text(story, "⚡ Shizuku/ADB connected — auto setup is " +
-                "available, you do not need the manual steps below.",
+            Ui.text(story, "⚡ Shizuku/ADB connected — the app " +
+                "can run the setup command by itself below.",
                 14.5f, p.success)
-            Ui.primaryButton(story, "Auto setup (recommended)") {
-                autoSetup(story)
-            }
         } else {
             Ui.text(story, "💡 Tip: connect Shizuku or ADB first " +
                 "(Settings → Power) and your work becomes easy — " +
@@ -105,7 +102,7 @@ class GuideActivity : Activity() {
                     "that installs OpenSSH, sets the key, " +
                     "starts sshd and the watcher. 4) Paste it " +
                     "in Termux, press Enter. With ADB/Shizuku " +
-                    "connected, Auto setup above does it for you."),
+                    "connected, the app runs it for you."),
         )
         steps.forEachIndexed { i, step ->
             val card = stepCard(root, i + 1, step)
@@ -400,32 +397,6 @@ class GuideActivity : Activity() {
         val cm = getSystemService(android.content.ClipboardManager::class.java)
         cm.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
         android.widget.Toast.makeText(this, "Copied", android.widget.Toast.LENGTH_SHORT).show()
-    }
-
-    private fun autoSetup(card: LinearLayout) {
-        val p = Ui.palette(this)
-        val status = Ui.text(card, "Working…", 14f, p.accent)
-        thread {
-            val cmds = listOf(
-                "am start -n ai.antigem/.app.TermuxActivity",
-                "input text 'pkg update && pkg upgrade -y && pkg install openssh -y; sshd'",
-                "input keyevent 66"
-            )
-            var ok = true
-            for (c in cmds) {
-                val r = PowerMode.shizukuShell(this, c)
-                if (r.startsWith("ERROR")) { ok = false; break }
-                Thread.sleep(1200)
-            }
-            runOnUiThread {
-                status.text = if (ok)
-                    "Auto setup sent to Termux — give it a minute, " +
-                    "then tap Test again below."
-                else "Auto setup could not run — use the manual " +
-                    "steps below."
-                runTest()
-            }
-        }
     }
 
     private fun termuxTitle(): String {

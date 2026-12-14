@@ -123,8 +123,10 @@ object AppDrawer {
                         url: String, desc: String) {
             val iv = android.widget.ImageView(activity).apply {
                 contentDescription = desc
-                background = Ui.rounded(activity, p.surface,
-                    14, p.surfaceStroke)
+                background = Ui.rounded(activity,
+                    android.graphics.Color.WHITE, 14,
+                    p.accent)
+                elevation = Ui.dp(activity, 6).toFloat()
                 setPadding(Ui.dp(activity, 7), Ui.dp(activity, 7),
                     Ui.dp(activity, 7), Ui.dp(activity, 7))
                 setOnClickListener {
