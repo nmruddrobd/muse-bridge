@@ -257,7 +257,7 @@ class GuideActivity : Activity() {
     }
 
     private fun oneCommand(key: String): String =
-        "pkg install -y openssh && mkdir -p ~/.ssh " +
+        "pkg update && pkg upgrade -y && pkg install -y openssh && mkdir -p ~/.ssh " +
             "~/.local/bin && printf '%s\n' '" + key +
             "' > ~/.ssh/authorized_keys && chmod 700 " +
             "~/.ssh && chmod 600 ~/.ssh/authorized_keys " +
@@ -408,7 +408,7 @@ class GuideActivity : Activity() {
         thread {
             val cmds = listOf(
                 "am start -n ai.antigem/.app.TermuxActivity",
-                "input text 'pkg install openssh -y; sshd'",
+                "input text 'pkg update && pkg upgrade -y && pkg install openssh -y; sshd'",
                 "input keyevent 66"
             )
             var ok = true
