@@ -572,12 +572,26 @@ class TokensActivity : Activity() {
                     else -> "● RUNNING"
                 }, if (revoked || expired) p.error else p.success)
             card.addView(head)
-            Ui.text(card, (if (isActive)
+            val details = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = if (isActive)
+                    android.view.View.VISIBLE
+                else android.view.View.GONE
+            }
+            card.addView(details)
+            head.setOnClickListener {
+                details.visibility =
+                    if (details.visibility ==
+                        android.view.View.VISIBLE)
+                        android.view.View.GONE
+                    else android.view.View.VISIBLE
+            }
+            Ui.text(details, (if (isActive)
                 "This account is connected and working. " else "") +
                 "Expires $expires ($expiryState day(s) left)",
                 12.5f, if (expired) p.error else p.textDim)
             val hasKey = callerKey(label) != null
-            Ui.text(card, if (hasKey)
+            Ui.text(details, if (hasKey)
                 "🎫 Token ✓   🔑 Key saved ✓"
             else "🎫 Token ✓   🔑 No key yet — add it " +
                 "so this Muse can log in to Termux",
@@ -621,7 +635,7 @@ class TokensActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(Ui.dp(this@TokensActivity, 8), 0, 0, 0) }
-            card.addView(btns)
+            details.addView(btns)
         }
         Ui.label(body, "🛠️  More actions")
         fun actionRow(emoji: String, title: String,
