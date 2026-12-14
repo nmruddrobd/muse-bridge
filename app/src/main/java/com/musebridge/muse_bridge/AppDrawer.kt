@@ -109,9 +109,58 @@ object AppDrawer {
         val spacer = android.view.View(activity)
         side.addView(spacer, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        Ui.text(side, "Muse Bridge v" + try {
+        val foot = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val ver = Ui.text(foot, "Muse Bridge v" + try {
             activity.packageManager
                 .getPackageInfo(activity.packageName, 0).versionName
         } catch (e: Exception) { "" }, 12.5f)
+        ver.layoutParams = LinearLayout.LayoutParams(0,
+            LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        fun releaseIcon(pkgs: List<String>, letter: String,
+                        url: String, desc: String) {
+            val iv = android.widget.ImageView(activity).apply {
+                contentDescription = desc
+                background = Ui.rounded(activity, p.surface,
+                    14, p.surfaceStroke)
+                setPadding(Ui.dp(activity, 7), Ui.dp(activity, 7),
+                    Ui.dp(activity, 7), Ui.dp(activity, 7))
+                setOnClickListener {
+                    try {
+                        activity.startActivity(Intent(
+                            Intent.ACTION_VIEW,
+                            android.net.Uri.parse(url)))
+                    } catch (e: Exception) { }
+                }
+            }
+            var icon: android.graphics.drawable.Drawable? = null
+            for (pkg in pkgs) {
+                try {
+                    icon = activity.packageManager
+                        .getApplicationIcon(pkg)
+                    break
+                } catch (e: Exception) { }
+            }
+            if (icon != null) iv.setImageDrawable(icon)
+            else iv.setImageDrawable(
+                android.graphics.drawable.BitmapDrawable(
+                    activity.resources,
+                    android.graphics.Bitmap.createBitmap(1, 1,
+                        android.graphics.Bitmap.Config.ARGB_8888)))
+            foot.addView(iv, LinearLayout.LayoutParams(
+                Ui.dp(activity, 42), Ui.dp(activity, 42)).apply {
+                setMargins(Ui.dp(activity, 10), 0, 0, 0)
+            })
+        }
+        releaseIcon(listOf("com.hamondev.shevery",
+            "moe.shizuku.privileged.api"), "S",
+            "https://github.com/HmnDev-Tech/shevery/releases",
+            "Shevery releases")
+        releaseIcon(listOf("com.termux", "ai.antigem"), "T",
+            "https://github.com/termux/termux-app/releases",
+            "Termux releases")
+        side.addView(foot)
     }
 }
