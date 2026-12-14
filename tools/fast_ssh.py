@@ -374,7 +374,11 @@ def connect_ssh(t0=None):
     sock = FastSocket(f"{fb}/s/{lane}/{session}")
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    client.connect(hostname="phone", sock=sock, username="u0_a490",
+    if not CFG.get("ssh_user"):
+        raise SystemExit("bridge-access.json needs ssh_user "
+                         "(output of whoami in Termux)")
+    client.connect(hostname="phone", sock=sock,
+        username=CFG["ssh_user"],
         key_filename=os.path.expanduser("~/.ssh/id_ed25519"),
         timeout=60, banner_timeout=60, auth_timeout=60,
         look_for_keys=False, allow_agent=False)

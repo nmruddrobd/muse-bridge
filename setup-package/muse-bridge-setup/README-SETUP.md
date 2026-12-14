@@ -15,8 +15,14 @@ yourself up automatically. Read this file first, then `SKILL.md`.
   through the Shizuku/ADB shell
 - `TERMUX-SETUP.md` — how sshd and Termux packages get installed on
   the phone (the app guides the owner; you verify)
-- `phone-connect/phone-ssh.sh` + `proxy_connect.py` — SSH helper
-  (fill in the phone's host/user; placeholders inside)
+- `tools/fast_ssh.py` — the caller: SSH through the owner's
+  Firebase with SSE streaming, fb_url cache, enc1 encryption
+- `tools/bridge_warm.py` — warm-session daemon: keeps one SSH
+  session + shell channel alive so repeat commands take ~0.5s
+  instead of a fresh ~4s connect. **This is where the speed is;
+  without it every command pays the cold connect.**
+- `phone-connect/phone-ssh.sh` + `proxy_connect.py` — direct SSH
+  helper for when a network path to the phone exists (optional)
 - `tools/collage.py` — combine screenshots into one grid image
 - `bridge-access.example.json` — copy to `bridge-access.json` and
   fill in the pair the owner gave you. The real file holds a secret
@@ -34,10 +40,15 @@ verify — full detail in `TERMUX-SETUP.md`):
 - [ ] Optional: Shizuku and/or built-in ADB connected
 
 **B. Inside Muse** (you do this yourself, automatically):
-- [ ] `bridge-access.json` created from the example + pair
+- [ ] `bridge-access.json` created from the example + pair,
+      mode 600, `ssh_user` filled from Termux `whoami`
+- [ ] Caller venv created with `paramiko` + `cryptography`
+- [ ] Your SSH public key added to Termux
+      `~/.ssh/authorized_keys` on the phone (owner/app guide)
 - [ ] `SKILL.md` installed/read before every phone task
-- [ ] `phone-connect/phone-ssh.sh` placeholders filled for
-      this phone, one harmless test command passed
+- [ ] One harmless warm test passed:
+      `caller-venv/bin/python tools/bridge_warm.py 'whoami'`
+      (first run cold ~4-6s, second run warm ~0.5s)
 - [ ] Bridge ping live, `capabilities` checked
 - [ ] Rules learned: UI tree first, diff-only, tap_text,
       settle-wait, collage for screenshots, approval guard,
@@ -63,15 +74,32 @@ verify — full detail in `TERMUX-SETUP.md`):
    extends by 30 days). If expired, ask the owner to tap
    "New token" in the app (it appears only then) and hand you the
    new pair. Same Sheet, same project — never create duplicates.
-6. **sshd / Termux.** The app guides the owner to install sshd
+6. **Caller tools (the speed setup).** Keep `tools/` and
+   `bridge-access.json` together: `fast_ssh.py` reads the pair
+   from `../bridge-access.json` relative to itself, caches
+   `fb_url` there after first use, and streams chunks by SSE.
+   Create the venv once:
+   `python3 -m venv caller-venv && caller-venv/bin/pip install paramiko cryptography`
+   Fill `ssh_user` in `bridge-access.json` with the output of
+   `whoami` in the phone's Termux. Make sure your SSH public key
+   (`~/.ssh/id_ed25519.pub`, generate if missing) is in Termux
+   `~/.ssh/authorized_keys` — the app's Guide/Termux setup walks
+   the owner through it. Then run every phone command through
+   the warm daemon:
+   `caller-venv/bin/python tools/bridge_warm.py '<command>'`
+   It starts itself, keeps the session + shell warm (stderr is
+   merged into stdout, `cd` persists), and exits after 30 min
+   idle. `--stop` closes it. Expected: cold connect ~4s,
+   warm commands ~0.5-0.8s. If a connect gets no answer in
+   ~10s, tell the owner at that point instead of waiting
+   silently.
+7. **sshd / Termux.** The app guides the owner to install sshd
    (`pkg install openssh -y; sshd`, port 8022) — see
-   `TERMUX-SETUP.md`. Once sshd answers, fill the placeholders in
-   `phone-connect/phone-ssh.sh` (host/user/port/key) and test one
-   harmless command (`echo ok`) before real work.
-7. **Verify capabilities.** Ask the bridge for `capabilities`
+   `TERMUX-SETUP.md`.
+8. **Verify capabilities.** Ask the bridge for `capabilities`
    (ui_tree / gestures / screenshot / shizuku / shell) and pick the
    route that actually exists on that phone. Never assume.
-8. **First phone task rules.** Explicit owner permission, note the
+9. **First phone task rules.** Explicit owner permission, note the
    foreground app, rotation OFF, restore the owner's app at the end,
    report completion in chat. Full rules in `SKILL.md`.
 

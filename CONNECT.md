@@ -17,19 +17,49 @@ Expect {"ok":true,"label":"Muse","version":"..."}.
 Then {"token":"<token>","action":"info"} returns the Info tab,
 including fb_url (the user's own Firebase) if ready.
 
-## 2. Connect (Firebase, main path)
+## 2. Caller setup (do this first — this is where the speed is)
+The app alone is not fast; the caller side must be set up too.
+The owner can give you `muse-bridge-setup.zip` from the app
+(Connect Muse / Guide). It contains `tools/fast_ssh.py` and
+`tools/bridge_warm.py`. Set up once:
+
+1. Save the pair as `bridge-access.json` (mode 600) one level
+   above `tools/`, with `url`, `token`, and `ssh_user` (the
+   output of `whoami` in the phone's Termux).
+2. `python3 -m venv caller-venv && caller-venv/bin/pip install paramiko cryptography`
+3. Your SSH public key (`~/.ssh/id_ed25519.pub`) must be in
+   Termux `~/.ssh/authorized_keys` on the phone.
+4. Run every phone command through the warm daemon:
+   `caller-venv/bin/python tools/bridge_warm.py '<command>'`
+   It keeps one SSH session + shell channel alive: cold
+   connect ~4s, warm commands ~0.5-0.8s. Without it, every
+   command pays the cold connect. `fb_url` is cached in
+   `bridge-access.json` automatically after first use.
+
+## 3. Connect (Firebase, main path — what the caller tools do)
 With fb_url known, do not use the Sheet to connect. Write the
 request straight into Firebase:
 PUT {fb_url}/s/{sha256(token)}/request.json
   {"session":"<uuid>","label":"Muse","answered":false}
-Poll {fb_url}/s/{sha256(token)}/request/answered.json until true
-(or "ssh_asleep" — then guide the user to open Termux).
-Live presence: GET {fb_url}/s/{sha256(token)}/presence.json.
-SSH bytes travel as base64 chunks in Firebase:
+Wait for {fb_url}/s/{sha256(token)}/request/answered.json to
+become true for the same session (allow up to ~20s; if nothing
+answers in ~10s, tell the user instead of waiting silently;
+"ssh_asleep" means guide the user to open Termux). On timeout,
+write "1" to {session}/c/closed.json so the phone releases
+the session at once.
+Live presence: GET {fb_url}/s/{sha256(token)}/presence.json
+(includes stream health and answered/flush timing).
+SSH bytes travel as enc1-encrypted chunks in Firebase
+(enc1: + Base64(iv || AES-256-GCM), key =
+SHA-256("muse-bridge-enc-v1:" + token)):
 {fb_url}/s/{sha256(token)}/{session}/c/{seq}.json  (caller → phone)
 {fb_url}/s/{sha256(token)}/{session}/p/{seq}.json  (phone → caller)
-Close by writing "1" to .../c/closed.json. Delete the session path
-when done.
+Stream p.json with SSE (Accept: text/event-stream) instead of
+polling; dedupe chunks by sequence (RTDB returns numeric keys
+as a JSON array [null, chunk, ...] in snapshots). Polling
+p/<seq>.json is only the fallback when the stream is unhealthy.
+Close by writing "1" to .../c/closed.json. Delete the session
+path when done.
 
 If fb_url is missing, Firebase setup (step 6) is not finished —
 do not fall back to the Sheet. Tell the user to finish step 6.
@@ -39,7 +69,7 @@ no token/hash. The token hash is the secret space address, so a
 Recover/New token changes only that address; never ask the user to
 edit or republish Firebase rules for a token change.
 
-## 3. Phone control (UI tree)
+## 4. Phone control (UI tree)
 On the phone, POST plain text to http://127.0.0.1:8766 with header
 X-Bridge-Token: <token>. Commands: capabilities, ui_tree,
 tap_node <i> <snapshot>, tap_text <words>, set_text, scroll_node,
@@ -48,7 +78,7 @@ Tap replies are diff-only (+ added / - removed lines).
 NEEDS_APPROVAL means ask the user first, then approve_tap <label>.
 Password fields refuse plain text. Bridge OFF disables everything.
 
-## 4. Rules
+## 5. Rules
 - Never print or commit the token. It is revocable in the app.
 - Every use is logged in the user's Usage page under your label.
 - Guide the user through Termux setup if SSH is asleep: the app's
