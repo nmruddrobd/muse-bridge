@@ -134,7 +134,16 @@ class GuideActivity : Activity() {
                         "chmod +x ~/.local/bin/muse-bridge-key-watch && " +
                         "nohup ~/.local/bin/muse-bridge-key-watch >/dev/null 2>&1 & echo WATCHER-ON")
                 }
-                pairCard(root)
+                val next = Ui.card(root)
+                Ui.label(next, "Next: connect Muse")
+                Ui.text(next, "Your pair (bridge URL + token) " +
+                    "lives on the Connect Muse page — give it " +
+                    "to Muse from there, with the setup zip.")
+                Ui.primaryButton(next, "Open Connect Muse") {
+                    startActivity(android.content.Intent(
+                        this@GuideActivity,
+                        TokensActivity::class.java))
+                }
             }
         }
 
