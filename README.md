@@ -12,7 +12,7 @@ account**, at Firebase speed, with no relay, no VPS, and no server bill.
 ![Platform](https://img.shields.io/badge/Android-native%20Kotlin-2ea44f)
 ![Transport](https://img.shields.io/badge/transport-Firebase%20Realtime%20Database-ffca28)
 ![Cost](https://img.shields.io/badge/server%20cost-%240-blue)
-![Version](https://img.shields.io/badge/version-v0.12.16-teal)
+![Version](https://img.shields.io/badge/version-v0.13.41-teal)
 
 </div>
 
@@ -34,18 +34,22 @@ with pieces you already own:
 | Access control | Named token per caller, **30-day sliding expiry**, revoke anytime | Device/account based |
 | Setup | Guided wizard with pictures, auto-checks each step | Install + sign in on every device |
 
-### Measured speed (live test, 12 Dec 2026)
+### Measured speed (live test, 14 Dec 2026, same phone)
 
-| Path | Round trip |
+| Path | Time |
 |---|---|
-| ⚡ **Muse Bridge (Firebase)** | **~0.4 s** |
-| Apps Script / Sheet only | ~3 s |
-| Tailscale SSH connection | ~5.3 s |
+| ⚡ **Muse Bridge warm command** (session already open) | **0.5–0.8 s** |
+| Muse Bridge cold SSH connect (median of 5) | ~4.0 s |
+| Tailscale fresh SSH connect | ~3.5–5 s (avg ~5.3 s) |
 
-The phone app listens on Firebase live, so a command lands in
-milliseconds — no polling, no waiting for a tunnel to open. (The Sheet
-is used once, at first setup, for identity and logs — never as the
-daily road.)
+Cold connect is in the same league as Tailscale; repeat commands
+through the warm caller session are far faster than opening a new
+SSH connection each time. The phone app and the caller both stream
+Firebase chunks over SSE (push, not polling), with polling only as
+a fallback. The Sheet is used once, at first setup, for identity
+and logs — never as the daily road. Speed needs the caller setup
+too: the app's setup zip carries the caller tools, see
+`CONNECT.md`.
 
 ## How it works
 
