@@ -60,6 +60,10 @@ class BridgeService : Service() {
     // last answered flag took, and the last chunk PUT latency.
     @Volatile private var lastAnsweredMs = -1L
     @Volatile private var lastFlushPutMs = -1L
+    // Last known sshd state, surfaced in presence so a caller
+    // can tell "Termux asleep" without trying to connect.
+    // null = not probed yet.
+    @Volatile private var lastSshdAwake: Boolean? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -484,6 +488,7 @@ class BridgeService : Service() {
                     else "not answering")
             }
             val banner = SshCheck.banner()
+            lastSshdAwake = banner != null
             HealthCheck.recordProbe(this, HealthCheck.TERMUX,
                 banner != null,
                 if (banner != null) "sshd awake" else "sshd asleep")
@@ -505,6 +510,11 @@ class BridgeService : Service() {
                     else "polling-fallback")
                 .put("answered_ms", lastAnsweredMs)
                 .put("flush_put_ms", lastFlushPutMs)
+                .put("sshd", when (lastSshdAwake) {
+                    true -> "awake"
+                    false -> "asleep"
+                    null -> "unknown"
+                })
                 .toString()
             val ok = httpJson("PUT", "$fb/s/$space/presence.json",
                 body) != null
@@ -596,9 +606,24 @@ class BridgeService : Service() {
                              req: JSONObject, seenAt: Long): Boolean {
         synchronized(sessionLock) {
             val session = req.optString("session")
-            if (session.isEmpty() || req.optBoolean("answered") ||
-                sessionId != null) return false
+            if (session.isEmpty() || req.optBoolean("answered"))
+                return false
+            if (sessionId != null) {
+                // Never leave a caller waiting in silence: if a
+                // previous session is still held (possibly
+                // stuck), say so at once. The watchdog/idle
+                // timeout frees it; the caller can retry.
+                if (session != sessionId) {
+                    httpJson("PUT",
+                        "$fb/s/$space/request/answered.json",
+                        "\"busy\"")
+                    BridgeLog.add(this,
+                        "Connect refused: session busy")
+                }
+                return false
+            }
             if (!openSshSocket()) {
+                lastSshdAwake = false
                 httpJson("PUT", "$fb/s/$space/request/answered.json",
                     "\"ssh_asleep\"")
                 setState("SSH asleep — open Termux")
@@ -763,6 +788,7 @@ class BridgeService : Service() {
             s.tcpNoDelay = true
             socket = s
             socketAlive = true
+            lastSshdAwake = true
             synchronized(outBuffer) { outBuffer.reset() }
             thread(name = "bridge-sshd-reader") {
                 val buf = ByteArray(16384)

@@ -356,8 +356,24 @@ def connect_ssh(t0=None):
             answered = request_session(fb, lane, session)
         except Exception:
             pass  # fall through to the Sheet request path
+    if answered == "busy":
+        # A previous session is still held on the phone; the
+        # app watchdog frees a stuck one within ~20-90s.
+        print("[bridge busy: previous session held, "
+              "waiting 25s and retrying once]", file=sys.stderr)
+        time.sleep(25)
+        session = str(uuid.uuid4())
+        answered = request_session(fb, lane, session)
+        if answered == "busy":
+            raise SystemExit(
+                "Bridge busy: a previous session is still held "
+                "on the phone. Wait a minute and retry; if it "
+                "persists, open Muse Bridge on the phone.")
     if answered == "ssh_asleep":
-        raise SystemExit("SSH asleep on phone")
+        raise SystemExit(
+            "SSH asleep on phone: Termux/sshd is not running. "
+            "Open Termux on the phone (sshd starts with it), "
+            "then retry.")
     if answered is not True:
         payload = json.dumps({"session": session, "transport": "fast"})
         rid = call("request_connect", payload=payload)["request_id"]
