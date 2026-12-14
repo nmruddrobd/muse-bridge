@@ -16,7 +16,11 @@ object BridgeLog {
             val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
             val f = file(ctx)
             val lines = if (f.exists()) f.readLines() else emptyList()
-            val kept = (lines + "$stamp  $event").takeLast(200)
+            val clean = event.map { ch ->
+                if (ch == '\uFFFD' || (ch < ' ' && ch != '\t'))
+                    '·' else ch
+            }.joinToString("")
+            val kept = (lines + "$stamp  $clean").takeLast(200)
             f.writeText(kept.joinToString("\n") + "\n")
         } catch (e: Exception) { /* logging must never break the bridge */ }
     }

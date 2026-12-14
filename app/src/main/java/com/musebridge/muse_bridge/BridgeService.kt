@@ -27,6 +27,14 @@ import kotlin.concurrent.thread
  * live map with its reason, never silently routed via the Sheet.
  */
 class BridgeService : Service() {
+    private fun preview(b: ByteArray): String {
+        val s = String(b, Charsets.UTF_8)
+        val printable = s.count { it in ' '..'~' }
+        return if (s.isNotEmpty() && printable * 10 >= s.length * 9)
+            s.replace("\n", " ").replace("\r", " ")
+        else "(binary data)"
+    }
+
 
     @Volatile private var running = false
     @Volatile private var stateText = "Waiting for callers"
@@ -760,8 +768,7 @@ class BridgeService : Service() {
                 }
                 if (next <= 3) BridgeLog.add(this,
                     "firebase c$next ${bytes.size}B: " +
-                        String(bytes.take(24).toByteArray())
-                            .replace("\n", " "))
+                        preview(bytes.take(24).toByteArray()))
                 try {
                     socket?.getOutputStream()?.apply {
                         write(bytes); flush()
@@ -898,8 +905,7 @@ class BridgeService : Service() {
                 bytes.copyOfRange(off, end))
             if (phoneSeq <= 3) BridgeLog.add(this,
                 "firebase p$phoneSeq ${end - off}B: " +
-                    String(bytes.copyOfRange(off, minOf(off + 24, end)))
-                        .replace("\n", " "))
+                    preview(bytes.copyOfRange(off, minOf(off + 24, end))))
             val payload = JSONObject.quote(b64)
             var sent = false
             for (attempt in 1..3) {
