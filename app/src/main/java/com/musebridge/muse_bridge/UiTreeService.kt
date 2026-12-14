@@ -1154,7 +1154,10 @@ class UiTreeService : AccessibilityService() {
             ?.toLongOrNull() ?: 0L
         if (System.currentTimeMillis() - activeAt > 30 * 60_000) {
             AutoOverlay.setRunning(this, false); return }
-        if (live && SetupState.firebaseReady(this)) {
+        val apiPending = !st.done(SetupState.STEP_SCRIPT_API) ||
+            Store.get(this, Store.K_API_OFF) == "1" ||
+            Store.get(this, Store.K_API_AWAIT) != null
+        if (live && SetupState.firebaseReady(this) && !apiPending) {
             AutoOverlay.setRunning(this, false); return }
         AutoOverlay.setRunning(this, true)
         val nodes = autoNodes()
