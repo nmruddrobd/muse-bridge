@@ -369,14 +369,8 @@ def connect_ssh(t0=None):
                 raise SystemExit(st)
             time.sleep(1.5)
     print(f"[answered in {time.time() - t0:.1f}s]", file=sys.stderr)
-    # Older app versions parse chunk nodes as objects only; one
-    # dummy non-numeric key forces object shape for them. Current
-    # app and this caller parse arrays too. One PATCH, not two PUTs.
-    try:
-        http("PATCH", f"{fb}/s/{lane}/{session}.json",
-             {"c/x": "1", "p/x": "1"})
-    except Exception:
-        pass
+    # No dummy keys: app and caller both parse the array shape
+    # RTDB returns for numeric chunk keys (proven live).
     sock = FastSocket(f"{fb}/s/{lane}/{session}")
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())

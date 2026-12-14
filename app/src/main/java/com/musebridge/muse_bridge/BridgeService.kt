@@ -56,6 +56,10 @@ class BridgeService : Service() {
     private val pendingChunks = sortedMapOf<Int, String>()
     @Volatile private var closePending = false
     @Volatile private var sessionStartedMs = 0L
+    // Speed diagnostics, surfaced in presence: how long the
+    // last answered flag took, and the last chunk PUT latency.
+    @Volatile private var lastAnsweredMs = -1L
+    @Volatile private var lastFlushPutMs = -1L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -499,6 +503,8 @@ class BridgeService : Service() {
                 .put("stream",
                     if (requestStream?.healthy == true) "healthy"
                     else "polling-fallback")
+                .put("answered_ms", lastAnsweredMs)
+                .put("flush_put_ms", lastFlushPutMs)
                 .toString()
             val ok = httpJson("PUT", "$fb/s/$space/presence.json",
                 body) != null
@@ -557,6 +563,7 @@ class BridgeService : Service() {
     }
 
     private fun pollFirebaseRequest(fb: String): Boolean {
+        val seenAt = System.currentTimeMillis()
         return try {
             val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return false
             val space = BridgeClient.sha256Hex(token)
@@ -574,7 +581,7 @@ class BridgeService : Service() {
             val body = c.inputStream.bufferedReader().use { it.readText() }
             if (body == "null" || body.isBlank()) return false
             val req = JSONObject(body)
-            startSession(fb, space, req)
+            startSession(fb, space, req, seenAt)
         } catch (e: Exception) {
             Store.put(this, Store.K_FB_ERROR,
                 "Firebase unreachable: ${e.message?.take(60)}")
@@ -586,7 +593,7 @@ class BridgeService : Service() {
     /** Single door into a session: the SSE wake-up and the
      *  polling fallback can race, but only one start wins. */
     private fun startSession(fb: String, space: String,
-                             req: JSONObject): Boolean {
+                             req: JSONObject, seenAt: Long): Boolean {
         synchronized(sessionLock) {
             val session = req.optString("session")
             if (session.isEmpty() || req.optBoolean("answered") ||
@@ -646,6 +653,7 @@ class BridgeService : Service() {
                 closeSession()
                 return true
             }
+            lastAnsweredMs = System.currentTimeMillis() - seenAt
             httpJson("PUT", "$fb/s/$space/request/transport.json",
                 "\"firebase\"")
             setState("Connected: $sessionLabel")
@@ -839,6 +847,16 @@ class BridgeService : Service() {
 
     private fun flushFirebase(base: String?, gen: Int): Boolean {
         if (base == null || gen != sessionGeneration) return false
+        // Coalesce bursts: sshd often emits several small SSH
+        // packets back to back (channel confirm, exec success,
+        // data). Waiting 25ms to merge them into one chunk PUT
+        // saves whole network round trips on warm commands.
+        val small = synchronized(outBuffer) {
+            outBuffer.size() in 1..4095
+        }
+        if (small) {
+            try { Thread.sleep(25) } catch (_: InterruptedException) { }
+        }
         val bytes: ByteArray
         synchronized(outBuffer) {
             if (outBuffer.size() == 0) return false
@@ -859,7 +877,10 @@ class BridgeService : Service() {
             val payload = JSONObject.quote(b64)
             var sent = false
             for (attempt in 1..3) {
+                val putStart = System.currentTimeMillis()
                 if (httpJson("PUT", "$base/p/$phoneSeq.json", payload) != null) {
+                    lastFlushPutMs =
+                        System.currentTimeMillis() - putStart
                     sent = true
                     break
                 }
