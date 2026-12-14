@@ -207,29 +207,68 @@ class TokensActivity : Activity() {
     private fun accountDropdown() {
         val labels = lastRows.map { it.getOrElse(0) { "" } }
             .filter { it.isNotEmpty() }.distinct()
-        val items = listOf("All accounts") +
-            labels.map { displayName(it) } +
-            listOf("+ Add Muse account", "Change Muse account")
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Muse accounts")
-            .setItems(items.toTypedArray()) { _, which ->
-                when (items[which]) {
-                    "All accounts" -> {
-                        Store.put(this, Store.K_SELECTED_CALLER, "")
-                        refreshAccountChip(); load()
-                    }
-                    "+ Add Muse account" -> askLabel()
-                    "Change Muse account" -> changeAccount()
-                    else -> {
-                        val label = labels.firstOrNull {
-                            displayName(it) == items[which]
-                        } ?: items[which]
-                        Store.put(this, Store.K_SELECTED_CALLER, label)
-                        refreshAccountChip(); load()
-                        activateAccount(label)
-                    }
-                }
-            }.show()
+        val pal = Ui.palette(this)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.rounded(this@TokensActivity,
+                pal.surface, 22, pal.surfaceStroke)
+            setPadding(Ui.dp(this@TokensActivity, 22),
+                Ui.dp(this@TokensActivity, 20),
+                Ui.dp(this@TokensActivity, 22),
+                Ui.dp(this@TokensActivity, 14))
+        }
+        Ui.text(card, "Muse accounts", 19f, pal.text, bold = true)
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setView(card).create()
+        dlg.window?.setBackgroundDrawable(
+            android.graphics.drawable.ColorDrawable(
+                android.graphics.Color.TRANSPARENT))
+        fun row(title: String, sub: String, selected: Boolean,
+                action: () -> Unit) {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = Ui.rounded(this@TokensActivity,
+                    if (selected) pal.accentDeep else pal.bgTop,
+                    14, pal.surfaceStroke)
+                setPadding(Ui.dp(this@TokensActivity, 16),
+                    Ui.dp(this@TokensActivity, 12),
+                    Ui.dp(this@TokensActivity, 16),
+                    Ui.dp(this@TokensActivity, 12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, Ui.dp(this@TokensActivity, 8), 0, 0) }
+                setOnClickListener { dlg.dismiss(); action() }
+            }
+            Ui.text(r, (if (selected) "✓  " else "") + title,
+                16f, pal.text, bold = true)
+            Ui.text(r, sub, 13f, pal.textDim)
+            card.addView(r)
+        }
+        val sel = selectedCaller()
+        row("All accounts", "Show every Muse account",
+            sel.isEmpty()) {
+            Store.put(this, Store.K_SELECTED_CALLER, "")
+            refreshAccountChip(); load()
+        }
+        for (label in labels) {
+            row(displayName(label),
+                "Use this account — its key becomes active",
+                sel == label) {
+                Store.put(this, Store.K_SELECTED_CALLER, label)
+                refreshAccountChip(); load()
+                activateAccount(label)
+            }
+        }
+        row("+ Add Muse account",
+            "Connect one more Muse, keep the others", false) {
+            askLabel()
+        }
+        row("Change Muse account",
+            "Replace the old Muse with a new one", false) {
+            changeAccount()
+        }
+        dlg.show()
     }
 
     private fun copyText(label: String, value: String) {
