@@ -47,6 +47,27 @@ class GuideActivity : Activity() {
         val root = Ui.screen(this, "Guide", "How it works",
             drawer = { side, layout ->
                 AppDrawer.build(this, side, layout, "Termux SSH guide") })
+        if (Store.get(this, Store.K_MUSE_TOKEN) == null) {
+            val open = Ui.card(root)
+            Ui.label(open, "First: your Muse account")
+            Ui.text(open, "No Muse account is connected yet. " +
+                "Open your Muse account first — it takes a " +
+                "minute. When you are done, come back to this " +
+                "page and continue with the Termux steps below.",
+                15f, p.text, bold = true)
+            Ui.primaryButton(open, "Open my Muse account") {
+                try {
+                    startActivity(android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://muse.ai")))
+                } catch (e: Exception) {
+                    Toast.makeText(this, "No browser found",
+                        Toast.LENGTH_SHORT).show()
+                }
+            }
+            Ui.text(open, "Already have Muse? Then skip this " +
+                "card and start from step 1.", 13.5f, p.textDim)
+        }
         val story = Ui.card(root)
         Ui.label(story, "The story in 10 seconds")
         Ui.text(story, "📱 Your phone  →  ☁️ your Google bridge  →  🤖 Muse", 16f, p.text, bold = true)
