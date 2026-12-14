@@ -97,12 +97,13 @@ class GuideActivity : Activity() {
             Step("Install OpenSSH",
                 "In Termux, install the SSH server package:", "pkg install openssh"),
             Step("Give Muse its key",
-                "First ask Muse for its public key with the " +
-                    "button below and send that message to Muse. " +
-                    "Muse replies with one line. Paste it in " +
-                    "Connect Muse → Add a caller's public key; the app " +
-                    "prepares one Termux command — copy it, paste in " +
-                    "Termux, press Enter. Only Muse can log in after that."),
+                "1) Copy the message below and send it to Muse. " +
+                    "2) Muse replies with one line starting " +
+                    "with ssh-ed25519. 3) Paste that line in the " +
+                    "box below and tap the button — the app makes " +
+                    "one Termux command and copies it. 4) Paste " +
+                    "it in Termux and press Enter. Only Muse " +
+                    "can log in after that."),
             Step("Start the SSH server",
                 "Start sshd. It listens on port 8022:", "sshd"),
         )
@@ -116,6 +117,40 @@ class GuideActivity : Activity() {
                         "have one yet, generate it first with: " +
                         "ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N '' " +
                         "then send me the contents of ~/.ssh/id_ed25519.pub")
+                }
+                val keyBox = android.widget.EditText(this).apply {
+                    hint = "Paste Muse's key here (ssh-ed25519 ...)"
+                    setTextColor(p.text)
+                    setHintTextColor(p.textDim)
+                    background = Ui.rounded(this@GuideActivity,
+                        p.bgTop, 14, p.surfaceStroke)
+                    setPadding(Ui.dp(this@GuideActivity, 16),
+                        Ui.dp(this@GuideActivity, 14),
+                        Ui.dp(this@GuideActivity, 16),
+                        Ui.dp(this@GuideActivity, 14))
+                }
+                card.addView(keyBox)
+                Ui.primaryButton(card,
+                    "Make Termux command from this key") {
+                    val key = keyBox.text.toString().trim()
+                    if (!key.startsWith("ssh-")) {
+                        Toast.makeText(this,
+                            "Paste the full key line first " +
+                                "(it starts with ssh-)",
+                            Toast.LENGTH_LONG).show()
+                    } else {
+                        Store.put(this, Store.K_CALLER_KEY, key)
+                        copyText("Termux key command",
+                            "mkdir -p ~/.ssh && printf '%s\n' '" +
+                                key + "' > ~/.ssh/authorized_keys" +
+                                " && chmod 700 ~/.ssh && chmod 600 " +
+                                "~/.ssh/authorized_keys && echo KEY-SET")
+                        Toast.makeText(this,
+                            "Command copied — paste it in Termux " +
+                                "and press Enter. You should see " +
+                                "KEY-SET.",
+                            Toast.LENGTH_LONG).show()
+                    }
                 }
                 Ui.text(card, "One-time, for auto account change: " +
                     "with ADB or Shizuku connected, run this once " +
