@@ -72,19 +72,52 @@ class TokensActivity : Activity() {
         load()
     }
 
+    /** Owner-saved display name per account, kept on-device. */
+    private fun displayName(label: String): String {
+        val raw = Store.get(this, Store.K_CALLER_NAMES) ?: return label
+        return try {
+            org.json.JSONObject(raw).optString(label, label)
+                .ifEmpty { label }
+        } catch (e: Exception) { label }
+    }
+
+    private fun renameAccount(label: String) {
+        val input = EditText(this).apply {
+            hint = "Account name, e.g. Muse 1"
+            setText(displayName(label))
+        }
+        Ui.dialog(this, "Name this Muse account",
+            "Saved on this phone and shown in the account " +
+                "dropdown above.", "Save", {
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    val raw = Store.get(this, Store.K_CALLER_NAMES)
+                    val obj = try {
+                        if (raw == null) org.json.JSONObject()
+                        else org.json.JSONObject(raw)
+                    } catch (e: Exception) { org.json.JSONObject() }
+                    obj.put(label, name)
+                    Store.put(this, Store.K_CALLER_NAMES, obj.toString())
+                    refreshAccountChip()
+                    load()
+                }
+            }, "Cancel", null, input)
+    }
+
     private fun selectedCaller(): String =
         Store.get(this, Store.K_SELECTED_CALLER) ?: ""
 
     private fun refreshAccountChip() {
         val sel = selectedCaller()
         accountChip?.text = (if (sel.isEmpty()) "All accounts"
-            else sel) + "  ▾"
+            else displayName(sel)) + "  ▾"
     }
 
     private fun accountDropdown() {
         val labels = lastRows.map { it.getOrElse(0) { "" } }
             .filter { it.isNotEmpty() }.distinct()
-        val items = listOf("All accounts") + labels +
+        val items = listOf("All accounts") +
+            labels.map { displayName(it) } +
             listOf("+ Add Muse account", "Change Muse account")
         android.app.AlertDialog.Builder(this)
             .setTitle("Muse accounts")
@@ -97,8 +130,10 @@ class TokensActivity : Activity() {
                     "+ Add Muse account" -> askLabel()
                     "Change Muse account" -> changeAccount()
                     else -> {
-                        Store.put(this, Store.K_SELECTED_CALLER,
-                            items[which])
+                        val label = labels.firstOrNull {
+                            displayName(it) == items[which]
+                        } ?: items[which]
+                        Store.put(this, Store.K_SELECTED_CALLER, label)
                         refreshAccountChip(); load()
                     }
                 }
@@ -370,7 +405,7 @@ class TokensActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            Ui.text(head, label, 17f, p.text, bold = true)
+            Ui.text(head, displayName(label), 17f, p.text, bold = true)
             Ui.chip(head, when {
                     revoked -> "REVOKED"
                     expired -> "EXPIRED"
@@ -383,6 +418,9 @@ class TokensActivity : Activity() {
                 else "Expires $expires ($expiryState day(s) left, " +
                     "use extends it)", 13f,
                 if (expired) p.error else p.text)
+            Ui.ghostButton(card, "Rename this account") {
+                renameAccount(label)
+            }
             if (!revoked) {
                 Ui.ghostButton(card, "Revoke this token") {
                     confirmRevoke(label, i + 2)
