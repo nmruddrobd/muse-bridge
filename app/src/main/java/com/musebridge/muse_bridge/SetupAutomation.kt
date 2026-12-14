@@ -521,9 +521,12 @@ internal fun UiTreeService.runSetupSteps(
             (screen.contains("New project", true) ||
                 screen.contains("My Projects", true)) &&
             !screen.contains("doPost")) {
+            val dmList = resources.displayMetrics
+            val minHy = (110 * dmList.density).toInt()
+            val maxHy = (240 * dmList.density).toInt()
             val execMenu = nodes.firstOrNull {
                 norm(it.text).equals("Executions", true) &&
-                    it.cy !in minHeaderY..maxHeaderY
+                    it.cy !in minHy..maxHy
             }
             if (execMenu != null) {
                 autoClick("deploy-executions-menu", execMenu,
