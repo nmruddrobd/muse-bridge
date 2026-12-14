@@ -332,6 +332,7 @@ class TokensActivity : Activity() {
         }
         Ui.ghostButton(body, "+  New caller token") { askLabel() }
         Ui.ghostButton(body, "Add a caller's public key") { askPublicKey() }
+        Ui.ghostButton(body, "Remove a caller's public key") { askRemovePublicKey() }
         Ui.text(body, "A caller needs two things: a token (above) and their " +
             "public key installed in Termux. The caller gives you the key; " +
             "paste it here and the app prepares the Termux command.", 13.5f)
@@ -424,6 +425,41 @@ class TokensActivity : Activity() {
                         "Open Termux, paste, press Enter. " +
                             "When you see KEY-ADDED, this caller can log in " +
                             "through the bridge.", "OK", null)
+                }
+            }, "Cancel", null, input)
+    }
+
+    /** Removing a caller = revoke their token (above) AND take
+     *  their public key out of Termux authorized_keys. Without
+     *  this, an old Muse account's key would keep working. */
+    private fun askRemovePublicKey() {
+        val input = EditText(this).apply {
+            hint = "ssh-ed25519 AAAA… caller-name"
+            minLines = 3
+        }
+        Ui.dialog(this, "Remove caller's public key",
+            "Paste the OLD caller's public key (the one to remove). " +
+                "Also revoke their token above — both together " +
+                "cut the old caller off completely.",
+            "Prepare command", {
+                val key = input.text.toString().trim()
+                if (!key.startsWith("ssh-") || key.length < 60) {
+                    Toast.makeText(this, "That does not look like a public key.",
+                        Toast.LENGTH_LONG).show()
+                } else {
+                    val blob = key.split(" ").getOrNull(1) ?: key
+                    val cmd = "grep -vF '" + blob +
+                        "' ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.tmp" +
+                        " && mv ~/.ssh/authorized_keys.tmp ~/.ssh/authorized_keys" +
+                        " && chmod 600 ~/.ssh/authorized_keys && echo KEY-REMOVED"
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("termux command", cmd))
+                    BridgeLog.add(this, "Public key removal prepared for Termux")
+                    Ui.dialog(this, "Command copied",
+                        "Open Termux, paste, press Enter. " +
+                            "When you see KEY-REMOVED, that caller can " +
+                            "no longer log in.",
+                        "OK", null)
                 }
             }, "Cancel", null, input)
     }
