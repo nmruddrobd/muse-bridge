@@ -243,7 +243,7 @@ class GuideActivity : Activity() {
             "~/.local/bin && printf '%s\n' '" + key +
             "' > ~/.ssh/authorized_keys && chmod 700 " +
             "~/.ssh && chmod 600 ~/.ssh/authorized_keys " +
-            "&& printf '%s\n' \"#!\$PREFIX/bin/sh\" " +
+            "&& printf '%s\n' '#!'\"\$PREFIX\"'/bin/sh' " +
             "'while true; do if grep -q ^ssh- " +
             "/data/local/tmp/muse-bridge-active-key " +
             "2>/dev/null; then cp " +

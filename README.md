@@ -12,7 +12,7 @@ account**, at Firebase speed, with no relay, no VPS, and no server bill.
 ![Platform](https://img.shields.io/badge/Android-native%20Kotlin-2ea44f)
 ![Transport](https://img.shields.io/badge/transport-Firebase%20Realtime%20Database-ffca28)
 ![Cost](https://img.shields.io/badge/server%20cost-%240-blue)
-![Version](https://img.shields.io/badge/version-v0.13.78-teal)
+![Version](https://img.shields.io/badge/version-v0.13.79-teal)
 
 </div>
 
