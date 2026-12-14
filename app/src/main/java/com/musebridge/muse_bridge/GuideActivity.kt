@@ -105,10 +105,10 @@ class GuideActivity : Activity() {
                     copyText("key watcher",
                         "mkdir -p ~/.termux/boot ~/.local/bin && " +
                         "printf '%s\\n' \"#!\$PREFIX/bin/sh\" " +
-                        "'while true; do if [ -f /data/local/tmp/muse-bridge-active-key ]; then " +
+                        "'while true; do if grep -q ^ssh- /data/local/tmp/muse-bridge-active-key 2>/dev/null; then " +
                         "cp /data/local/tmp/muse-bridge-active-key ~/.ssh/authorized_keys; " +
                         "chmod 600 ~/.ssh/authorized_keys; " +
-                        "rm /data/local/tmp/muse-bridge-active-key; fi; sleep 2; done' " +
+                        ": > /data/local/tmp/muse-bridge-active-key; fi; sleep 2; done' " +
                         "> ~/.local/bin/muse-bridge-key-watch && " +
                         "chmod +x ~/.local/bin/muse-bridge-key-watch && " +
                         "nohup ~/.local/bin/muse-bridge-key-watch >/dev/null 2>&1 & echo WATCHER-ON")
