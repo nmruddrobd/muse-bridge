@@ -597,18 +597,52 @@ class TokensActivity : Activity() {
             ).apply { setMargins(Ui.dp(this@TokensActivity, 8), 0, 0, 0) }
             card.addView(btns)
         }
-        Ui.primaryButton(body, "Change Muse account") { changeAccount() }
-        Ui.ghostButton(body, "+  New caller token") { askLabel() }
-        Ui.ghostButton(body, "Add a caller's public key") { askPublicKey() }
-        Ui.ghostButton(body, "Remove a caller's public key") { askRemovePublicKey() }
-        Ui.text(body, "A caller needs two things: a token (above) and their " +
-            "public key installed in Termux. The caller gives you the key; " +
-            "paste it here and the app prepares the Termux command.\n\n" +
-            "You can connect several Muse accounts at once: one token + " +
-            "one key each. Remove any one of them any time by revoking " +
-            "its token and removing its key — the others keep working. " +
-            "“Change Muse account” is for replacing the old one " +
-            "completely.", 13.5f)
+        Ui.label(body, "🛠️  More actions")
+        fun actionRow(emoji: String, title: String,
+                      desc: String, btn: String,
+                      primary: Boolean = false,
+                      go: () -> Unit) {
+            val card = Ui.card(body)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val left = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            Ui.text(left, "$emoji  $title", 15.5f, p.text,
+                bold = true)
+            Ui.text(left, desc, 12.5f, p.textDim)
+            row.addView(left)
+            val b = if (primary)
+                Ui.primaryButton(row, btn) { go() }
+            else Ui.ghostButton(row, btn) { go() }
+            b.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(Ui.dp(this@TokensActivity, 12), 0, 0, 0) }
+            card.addView(row)
+        }
+        actionRow("🔄", "Change Muse account",
+            "Old Muse out, new Muse in — guided 3 steps.",
+            "Start", primary = true) { changeAccount() }
+        actionRow("➕", "Add another Muse",
+            "Connect one more Muse; the others keep working.",
+            "Add") { askLabel() }
+        actionRow("🔑", "Add a Muse key",
+            "Paste a Muse public key; the app makes the " +
+                "Termux command.", "Add key") { askPublicKey() }
+        actionRow("🗑️", "Remove a Muse key",
+            "Cut off one Muse's Termux login.", "Remove") {
+            askRemovePublicKey()
+        }
+        Ui.text(body, "💡 Each Muse needs two things: a " +
+            "token (its account above) and its key in " +
+            "Termux. Remove any one Muse any time — " +
+            "revoke its token and remove its key; the " +
+            "others keep working.", 13f, p.textDim)
     }
 
     private fun confirmRevoke(label: String, sheetRow: Int) {
