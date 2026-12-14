@@ -1012,7 +1012,13 @@ class UiTreeService : AccessibilityService() {
                           gestureFirst: Boolean = false,
                           durationMs: Long = 60L): Boolean {
         val t = node.text.lowercase()
-        if (consentWords.any { t.contains(it) }) return false
+        // Chrome's Apps Script API detail switch is labelled
+        // "Toggle allow Google Apps Script API", which trips
+        // the generic "allow" consent guard (live 2026-12-15).
+        val isApiToggle = key == "api-toggle-on" &&
+            t == "toggle allow google apps script api"
+        if (!isApiToggle && consentWords.any { t.contains(it) })
+            return false
         val now = System.currentTimeMillis()
         if (now < (autoCooldownUntil[key] ?: 0L)) return false
         // Screen fingerprint: same ask on a changed screen
