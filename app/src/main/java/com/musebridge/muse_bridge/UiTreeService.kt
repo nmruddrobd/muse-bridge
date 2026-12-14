@@ -794,6 +794,7 @@ class UiTreeService : AccessibilityService() {
     internal var fbListEmptySince = 0L
     internal var makeCopyTappedAt = 0L
     internal var signedInOkAt = 0L
+    internal var lastHomeForRenameAt = 0L
     private var lastZoomAt = 0L
     private var dialogWaitKey: String? = null
     private var dialogWaitAt = 0L
@@ -1247,18 +1248,36 @@ class UiTreeService : AccessibilityService() {
                             ?.contains("CheckBox", true) == true
                 }
             } else null
+            val isSelectWhat = screen.contains("Select what", true) &&
+                screen.contains("can access", true)
+            val selectAllLabel = if (isSelectWhat) contains("Select all")
+                else null
+            val selectAllBox = if (selectAllLabel != null) {
+                nodes.filter {
+                    it.className.contains("CheckBox", true) &&
+                        !it.info.isChecked
+                }.minByOrNull {
+                    kotlin.math.abs(it.cy - selectAllLabel.cy) }
+            } else null
             val targetBtn = fbTermsBox
+                ?: selectAllBox
                 ?: contains("Authorize access")
                 ?: contains("unsafe")
                 ?: contains("Allow")
                 ?: contains("Continue")
                 ?: contains("Accept")
                 ?: contains("Agree")
+            val pointerLabel = when {
+                isFbCreateTerms -> "Tick terms & tap Continue"
+                selectAllBox != null -> "Tick Select all"
+                isSelectWhat -> "Tap Continue"
+                contains("Authorize access") != null -> "Tap Authorize access"
+                contains("unsafe") != null -> "Tap Go to … (unsafe)"
+                else -> "Tap here to continue"
+            }
             waitOrZoomOut("dialog-consent", targetBtn != null)
             AutoOverlay.showPointer(this,
-                targetBtn?.cx ?: 0, targetBtn?.cy ?: 0,
-                if (isFbCreateTerms) "Tick terms & tap Continue"
-                else "Next 3 steps in your finger")
+                targetBtn?.cx ?: 0, targetBtn?.cy ?: 0, pointerLabel)
             autoNotify("consent:${consent.hashCode()}",
                 "Your tap is needed", consent)
             return
@@ -1366,7 +1385,7 @@ class UiTreeService : AccessibilityService() {
                     } else {
                         val target = st.scriptId?.let {
                             "https://script.google.com/home/" +
-                                "projects/$it/edit"
+                                "projects/$it/executions"
                         } ?: "https://script.google.com/home"
                         openUrlFromService(target)
                     }

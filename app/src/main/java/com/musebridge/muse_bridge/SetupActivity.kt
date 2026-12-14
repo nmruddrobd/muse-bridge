@@ -45,6 +45,10 @@ class SetupActivity : Activity() {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var knownDone: BooleanArray? = null
     private var knownSubDone: BooleanArray? = null
+    private val stepBadges = arrayOfNulls<TextView>(6)
+    private val subStepBadges = arrayOfNulls<TextView>(6)
+    private var lastBadgeDone: BooleanArray? = null
+    private var lastBadgeSubDone: BooleanArray? = null
     @Volatile private var netBusy = false
     private var lastNetAt = 0L
     // Step 5 (owner's design): a copied deployment link is captured
@@ -373,8 +377,8 @@ class SetupActivity : Activity() {
 
     /** One auto-check pass over all six steps. */
     private fun checkSteps() {
-        // Waiting row: real elapsed time + last real result.
-        waitStatus?.let { tv ->
+        // Waiting row: real elapsed time + last real result (UI only when visible).
+        if (resumed) waitStatus?.let { tv ->
             if (waitStartedAt == 0L)
                 waitStartedAt = System.currentTimeMillis()
             val secs = (System.currentTimeMillis() - waitStartedAt) / 1000
@@ -390,7 +394,7 @@ class SetupActivity : Activity() {
         }
         val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
         auditLegacyTicks(st, live)
-        refreshAutoToggle?.invoke()
+        if (resumed) refreshAutoToggle?.invoke()
         val ev = evidence(st)
         val screen = ev.screen
         val clipScriptUrl = ev.clipScriptUrl
@@ -564,12 +568,14 @@ class SetupActivity : Activity() {
                 }
             }
             if (done[5]) known[5] = true
+            if (resumed) refreshBadges(done, subDone)
             if (advanced) {
+                val prevStep = currentStep
                 val firstOpen = done.indexOfFirst { !it }
                 if (firstOpen >= 0 && currentStep <= firstOpen)
                     currentStep = firstOpen
                 else if (firstOpen < 0) currentStep = 5
-                show()
+                if (currentStep != prevStep) show()
                 // The user is in the browser doing the step —
                 // a notification alone left them sitting there
                 if (!resumed) {
@@ -714,14 +720,47 @@ class SetupActivity : Activity() {
         card.addView(row)
     }
 
+    /** Update only changed step number badges in place (no full-page rebuild). */
+    private fun refreshBadges(done: BooleanArray, subDone: BooleanArray) {
+        val p = Ui.palette(this)
+        val prev = lastBadgeDone
+        for (i in 0..5) {
+            val tv = stepBadges[i] ?: continue
+            if (prev != null && prev[i] == done[i]) continue
+            tv.text = if (done[i] && i != currentStep) "✓" else "${i + 1}"
+            tv.background = Ui.rounded(this, when {
+                i == currentStep -> p.accent; done[i] -> p.success; else -> p.surface
+            }, 21, if (i == currentStep || done[i]) null else p.surfaceStroke)
+            tv.setTextColor(if (i == currentStep || done[i]) p.onAccent else p.textDim)
+            tv.setOnClickListener(if (done[i] && i < currentStep)
+                android.view.View.OnClickListener { currentStep = i; show() } else null)
+        }
+        val prevSub = lastBadgeSubDone
+        val subCur = subDone.indexOfFirst { !it }.let { if (it < 0) 5 else it }
+        val allSub = subDone.all { it }
+        for (i in 0..5) {
+            val tv = subStepBadges[i] ?: continue
+            if (prevSub != null && prevSub[i] == subDone[i]) continue
+            tv.text = if (subDone[i] && i != subCur) "✓" else "6.${i + 1}"
+            tv.background = Ui.rounded(this, when {
+                i == subCur && !allSub -> p.accent; subDone[i] -> p.success; else -> p.surface
+            }, 18, if (i == subCur || subDone[i]) null else p.surfaceStroke)
+            tv.setTextColor(if (i == subCur || subDone[i]) p.onAccent else p.textDim)
+        }
+        lastBadgeDone = done.copyOf()
+        lastBadgeSubDone = subDone.copyOf()
+    }
+
     private fun show() {
+        stepBadges.fill(null); subStepBadges.fill(null)
+        lastBadgeDone = null; lastBadgeSubDone = null
         body.removeAllViews()
         val p = Ui.palette(this)
         val email = EmailPicker.current(this)
         val st = SetupState.load(this)
         val live = Store.isSetUp(this) && st.done(SetupState.STEP_PING)
         auditLegacyTicks(st, live)
-        refreshAutoToggle?.invoke()
+        if (resumed) refreshAutoToggle?.invoke()
 
         val intro = Ui.card(body)
         Ui.text(intro, "Build your bridge in your own Google account. " +
@@ -1091,6 +1130,7 @@ class SetupActivity : Activity() {
                     currentStep = i; show()
                 }
             }
+            if (i in 0..5) stepBadges[i] = tv
             row.addView(tv)
         }
         body.addView(row, 1) // after intro
@@ -1550,6 +1590,7 @@ class SetupActivity : Activity() {
                 setTextColor(if (i == current || subDone[i])
                     p.onAccent else p.textDim)
             }
+            subStepBadges[i] = tv
             row.addView(tv)
         }
         card.addView(row)

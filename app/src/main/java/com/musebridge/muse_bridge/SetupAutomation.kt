@@ -331,6 +331,9 @@ internal fun UiTreeService.runSetupSteps(
             norm(it.text).equals("Rename", true) &&
                 it.cy in minHeaderY..maxHeaderY
         }
+        // New Step 3 Rename flow (owner 2026-12-15):
+        // After copying, open the file list (script.google.com/home)
+        // instead of renaming from the editor header.
         if (!onTemplate && nameField == null &&
             (screen.contains(
                 "Copy of ${Config.SCRIPT_PROJECT_NAME}") ||
@@ -342,85 +345,78 @@ internal fun UiTreeService.runSetupSteps(
                 return
             }
             if (now - copyNameSeenAt < 1_000L) return
-            val dm = resources.displayMetrics
-            val minHeaderY = (110 * dm.density).toInt()
-            val nameCandidates = nodes.filter {
-                it.text.contains(
-                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true) &&
-                    it.text.length < 60 &&
-                    !it.text.contains("script.google.com", true) &&
-                    (it.cy <= 0 || it.cy >= minHeaderY)
+            if (now - lastHomeForRenameAt >= 15_000L) {
+                lastHomeForRenameAt = now
+                BridgeLog.add(this,
+                    "Setup auto-action: copy seen -> open file list for rename")
+                openUrlFromService("https://script.google.com/home")
             }
-            val nameNode = nameCandidates.firstOrNull {
-                it.cx > 0 && it.cy >= minHeaderY &&
-                    norm(it.text).equals(
-                        "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
-            } ?: nameCandidates.firstOrNull {
-                it.cx > 0 && it.cy >= minHeaderY
-            } ?: headerRenameBtn
-                ?: nameCandidates.firstOrNull {
-                norm(it.text).equals(
-                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
-            } ?: nameCandidates.minByOrNull {
-                if (it.cy > 0) it.cy else Int.MAX_VALUE }
-            if (nameNode != null) {
-                if (nameNode.cx > 0 && nameNode.cy >= minHeaderY) {
-                    autoClick("rename-copy", nameNode,
-                        gestureFirst = true)
-                } else {
-                    // Chrome 0x0 bounds on header title: anchor Y
-                    // to Deploy / Apps Script on the exact same
-                    // header row, and X between them.
-                    val appsNode = exact("Apps Script")
-                    val ty = deployBtn?.cy?.takeIf { it >= minHeaderY }
-                        ?: appsNode?.cy?.takeIf { it >= minHeaderY }
-                        ?: (142 * dm.density).toInt()
-                    val tx = if (appsNode != null && appsNode.cx > 0 &&
-                        deployBtn != null && deployBtn.cx > appsNode.cx) {
-                        (appsNode.cx +
-                            (deployBtn.cx - appsNode.cx) * 0.35).toInt()
-                    } else {
-                        (dm.widthPixels * 0.30).toInt()
-                    }
-                    suppressTouchUntil = now + 2500
-                    gesture(tx, ty, 60)
-                    BridgeLog.add(this,
-                        "Setup auto-action: rename-copy " +
-                            "(anchor-xy $tx,$ty)")
-                }
-                return
-            }
-            autoNotify("rename-stuck",
-                "Rename needs your hand",
-                "Your copy is still named \"Copy of " +
-                    "Muse Bridge\". Tap the project " +
-                    "name in the editor and rename it " +
-                    "to exactly \"Muse Bridge\" — " +
-                    "step 3 ticks only after that.")
+            return
         } else {
             copyNameSeenAt = 0L
         }
-        // Home list check (owner sequence step 1/4):
-        // real project first, copy second — both listed
-        // must not stall. Opening a row is gesture-first.
+        // Home list check (owner sequence 2026-12-15):
+        // - "Executions" menu open -> tap "Executions"
+        // - real "Muse Bridge" exists -> long-press 1.5s for menu
+        // - "Rename" menu open (with icon prefix) -> tap "Rename"
+        // - "Copy of Muse Bridge" exists -> long-press 1.5s for menu
         if ((screen.contains("New project", true) ||
                 screen.contains("My Projects", true)) &&
             !screen.contains("doPost")) {
-            val row = exact(Config.SCRIPT_PROJECT_NAME)
-                ?: nodes.firstOrNull {
-                    it.text.startsWith(
-                        "${Config.SCRIPT_PROJECT_NAME} -",
-                        true) }
-                ?: nodes.firstOrNull {
-                    it.text.startsWith(
-                        "Copy of " +
-                            Config.SCRIPT_PROJECT_NAME,
-                        true) }
-            if (row != null) {
+            val execMenu = if (nameField == null && !hasCancelBtn)
+                nodes.firstOrNull {
+                    norm(it.text).equals("Executions", true) &&
+                        it.cy !in minHeaderY..maxHeaderY
+                } else null
+            if (execMenu != null) {
                 copyHomeCheck = false; resetCopyListWait()
                 Store.remove(this, Store.K_COPY_CHECK)
-                autoClick("open-existing-project", row,
+                autoClick("list-executions-menu", execMenu,
                     gestureFirst = true); return
+            }
+            val realRow = nodes.firstOrNull {
+                it.cx > 0 && norm(it.text).equals(
+                    Config.SCRIPT_PROJECT_NAME, true)
+            } ?: nodes.firstOrNull {
+                it.cx > 0 && it.text.startsWith(
+                    "${Config.SCRIPT_PROJECT_NAME} -", true)
+            } ?: nodes.firstOrNull {
+                norm(it.text).equals(Config.SCRIPT_PROJECT_NAME, true)
+            } ?: nodes.firstOrNull {
+                it.text.startsWith(
+                    "${Config.SCRIPT_PROJECT_NAME} -", true) }
+            if (realRow != null) {
+                autoClick("list-real-longpress", realRow,
+                    gestureFirst = true, durationMs = 1500L); return
+            }
+            val renameMenu = if (nameField == null && !hasCancelBtn)
+                nodes.firstOrNull {
+                    val t = norm(it.text)
+                    (t.equals("Rename", true) ||
+                        (t.endsWith("Rename", true) && t.length <= 12)) &&
+                        it.cy !in minHeaderY..maxHeaderY
+                } else null
+            if (renameMenu != null) {
+                autoClick("list-rename-menu", renameMenu,
+                    gestureFirst = true); return
+            }
+            val copyRow = nodes.firstOrNull {
+                it.cx > 0 && norm(it.text).equals(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
+            } ?: nodes.firstOrNull {
+                it.cx > 0 && it.text.startsWith(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
+            } ?: nodes.firstOrNull {
+                norm(it.text).equals(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
+            } ?: nodes.firstOrNull {
+                it.text.startsWith(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true) }
+            if (copyRow != null) {
+                copyHomeCheck = false; resetCopyListWait()
+                Store.remove(this, Store.K_COPY_CHECK)
+                autoClick("list-copy-longpress", copyRow,
+                    gestureFirst = true, durationMs = 1500L); return
             }
             if (copyHomeCheck || copyCheckArmed ||
                 st.done(SetupState.STEP_SCRIPT_API)) {
@@ -455,6 +451,17 @@ internal fun UiTreeService.runSetupSteps(
             screen.contains(
                 "Copy of ${Config.SCRIPT_PROJECT_NAME}"))
             return
+    }
+
+    // Owner rule (2026-12-15): on .../executions page before Deploy,
+    // zoom out 2x at the top side using zoomOutBelowBar() (even if
+    // STEP_SCRIPT hasn't finished ticking yet).
+    if (!live && !st.done(SetupState.STEP_DEPLOYED) &&
+        st.scriptUrl == null) {
+        val onExecutions = screen.contains("/executions", true) ||
+            (screen.contains("Executions", true) &&
+                !screen.contains("My Projects", true))
+        if (onExecutions && zoomGateMax("executions-page", 2)) return
     }
 
     // Step 4: deploy selections. Consent stops above.
@@ -514,13 +521,22 @@ internal fun UiTreeService.runSetupSteps(
             (screen.contains("New project", true) ||
                 screen.contains("My Projects", true)) &&
             !screen.contains("doPost")) {
-            val row = exact(Config.SCRIPT_PROJECT_NAME)
-                ?: nodes.firstOrNull {
-                    it.text.startsWith(
-                        "${Config.SCRIPT_PROJECT_NAME} -", true) }
-            if (row != null) {
-                autoClick("deploy-open-project", row,
+            val execMenu = nodes.firstOrNull {
+                norm(it.text).equals("Executions", true) &&
+                    it.cy !in minHeaderY..maxHeaderY
+            }
+            if (execMenu != null) {
+                autoClick("deploy-executions-menu", execMenu,
                     gestureFirst = true); return
+            }
+            val row = nodes.firstOrNull {
+                norm(it.text).equals(Config.SCRIPT_PROJECT_NAME, true)
+            } ?: nodes.firstOrNull {
+                it.text.startsWith(
+                    "${Config.SCRIPT_PROJECT_NAME} -", true) }
+            if (row != null) {
+                autoClick("deploy-real-longpress", row,
+                    gestureFirst = true, durationMs = 1500L); return
             }
             // Script home without our project: wrong
             // account, or the copy is not here. Stop and
@@ -665,7 +681,14 @@ internal fun UiTreeService.runSetupSteps(
                             kotlin.math.abs(it.cy - label.cy) < 60
                     }.minByOrNull { it.cx }
                 } else null
-                (gearBtn ?: exact("settings") ?: label)?.let {
+                val labelIdx = if (label != null) nodes.indexOf(label) else -1
+                val adjacentGear = if (labelIdx >= 0)
+                    nodes.drop(labelIdx + 1).take(3).firstOrNull {
+                        it.info.isClickable &&
+                            it.className.contains("Button", true) &&
+                            it.text.isBlank()
+                    } else null
+                (gearBtn ?: adjacentGear ?: exact("settings") ?: label)?.let {
                     autoClick("select-type", it,
                         gestureFirst = true); return
                 }
