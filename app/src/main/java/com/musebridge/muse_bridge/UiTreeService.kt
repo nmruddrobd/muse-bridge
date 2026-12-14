@@ -184,11 +184,7 @@ class UiTreeService : AccessibilityService() {
                     Store.put(this, Store.K_API_OFF, "1")
                     st.unmark(SetupState.STEP_SCRIPT_API)
                     SetupState.save(this, st)
-                    StepNotify.show(this, "⚠ Apps Script API is OFF",
-                        "Step 2 needs redoing — turn the toggle " +
-                            "ON (blue) on this page and the app " +
-                            "will tick it and bring you back.",
-                        SetupActivity::class.java, autoCancel = true)
+                    BridgeLog.add(this, "Apps Script API seen OFF")
                 }
                 return
             }
@@ -1114,8 +1110,7 @@ class UiTreeService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (now - (autoNotifiedAt[key] ?: 0L) < 60_000) return
         autoNotifiedAt[key] = now
-        StepNotify.show(this, title, body,
-            SetupActivity::class.java, autoCancel = true)
+        BridgeLog.add(this, "Setup auto-notice ($key): $title — $body")
     }
 
     private fun autoSetup() {

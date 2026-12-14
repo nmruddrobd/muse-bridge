@@ -425,8 +425,6 @@ class SetupActivity : Activity() {
         if (deployHint != null && deployHint != lastHintNotified) {
             lastHintNotified = deployHint
             lastCheckText = deployHint
-            StepNotify.show(this, "Next tap", deployHint,
-                SetupActivity::class.java, autoCancel = true)
         } else if (deployHint == null) lastHintNotified = null
 
         // Post-authorize rescue lives in UiTreeService now:
@@ -450,10 +448,6 @@ class SetupActivity : Activity() {
             knownDone?.set(1, false) // re-ON must advance again
             lastCheckText = "Apps Script API is OFF — step 2 " +
                 "needs redoing, turn the toggle ON"
-            StepNotify.show(this, "⚠ Apps Script API is OFF",
-                "Step 2 needs redoing — turn the toggle ON " +
-                    "(blue) and the app ticks it by itself.",
-                SetupActivity::class.java, autoCancel = true)
         }
         // Proof broken = tick off (owner-approved logic
         // 2026-12-13, every step): only definitive negative
