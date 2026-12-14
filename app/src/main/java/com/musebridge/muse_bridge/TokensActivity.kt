@@ -224,6 +224,7 @@ class TokensActivity : Activity() {
             android.graphics.drawable.ColorDrawable(
                 android.graphics.Color.TRANSPARENT))
         fun row(title: String, sub: String, selected: Boolean,
+                onEdit: (() -> Unit)? = null,
                 action: () -> Unit) {
             val r = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -240,8 +241,24 @@ class TokensActivity : Activity() {
                 ).apply { setMargins(0, Ui.dp(this@TokensActivity, 8), 0, 0) }
                 setOnClickListener { dlg.dismiss(); action() }
             }
-            Ui.text(r, (if (selected) "✓  " else "") + title,
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val t = Ui.text(head,
+                (if (selected) "✓  " else "") + title,
                 16f, pal.text, bold = true)
+            t.layoutParams = LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            if (onEdit != null) {
+                val pencil = Ui.text(head, "✎", 18f, pal.accent,
+                    bold = true)
+                pencil.setPadding(Ui.dp(this@TokensActivity, 14),
+                    0, Ui.dp(this@TokensActivity, 4), 0)
+                pencil.setOnClickListener {
+                    dlg.dismiss(); onEdit()
+                }
+            }
+            r.addView(head)
             Ui.text(r, sub, 13f, pal.textDim)
             card.addView(r)
         }
@@ -254,14 +271,11 @@ class TokensActivity : Activity() {
         for (label in labels) {
             row(displayName(label),
                 "Use this account — its key becomes active",
-                sel == label) {
+                sel == label,
+                onEdit = { renameAccount(label) }) {
                 Store.put(this, Store.K_SELECTED_CALLER, label)
                 refreshAccountChip(); load()
                 activateAccount(label)
-            }
-            row("✎  Edit name — " + displayName(label),
-                "Give this account your own name", false) {
-                renameAccount(label)
             }
         }
         row("+ Add Muse account",
