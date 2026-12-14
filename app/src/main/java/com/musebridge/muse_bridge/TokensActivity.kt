@@ -315,7 +315,6 @@ class TokensActivity : Activity() {
                 startActivity(android.content.Intent(this,
                     SetupActivity::class.java))
             }
-            return
         }
         if (fbLive != true) {
             Ui.text(card, when (fbLive) {
@@ -323,8 +322,8 @@ class TokensActivity : Activity() {
                     "live test just now. Fix step 6.5 (rules), " +
                     "then come back; copy opens when the test " +
                     "passes."
-                else -> "◐ Checking Firebase live… copy opens " +
-                    "only when the test passes."
+                else -> "◐ Checking Firebase live… the steps below stay " +
+                    "visible; copy works once the test passes."
             }, 15f, p.error, bold = true)
             if (fbLive == false)
                 Ui.primaryButton(card,
@@ -333,7 +332,6 @@ class TokensActivity : Activity() {
                         SetupActivity::class.java)
                         .putExtra("goto_step", 5))
                 }
-            return
         }
         Ui.text(card, "✅ Setup complete — bridge live, " +
             "Firebase ready. Now hand Muse over in " +
@@ -555,39 +553,49 @@ class TokensActivity : Activity() {
             val expires = row.getOrElse(4) { "" }
             val expiryState = row.getOrElse(5) { "" }
             val expired = expiryState == "EXPIRED"
+            val isActive = !revoked && !expired
             val card = Ui.card(body)
+            if (isActive) card.background = Ui.rounded(this,
+                p.accentDeep, 22, p.accent)
             val head = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            Ui.text(head, displayName(label), 17f, p.text, bold = true)
+            val name = Ui.text(head,
+                (if (isActive) "🟢 " else "⚪ ") +
+                    displayName(label), 16f, p.text, bold = true)
+            name.layoutParams = LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             Ui.chip(head, when {
                     revoked -> "REVOKED"
                     expired -> "EXPIRED"
-                    else -> "ACTIVE"
+                    else -> "● RUNNING"
                 }, if (revoked || expired) p.error else p.success)
             card.addView(head)
-            Ui.text(card, "Created $created", 13f)
-            if (expires.isNotEmpty()) Ui.text(card,
-                if (expired) "Expired $expires — recover with New token"
-                else "Expires $expires ($expiryState day(s) left, " +
-                    "use extends it)", 13f,
-                if (expired) p.error else p.text)
-            Ui.ghostButton(card, "Rename this account") {
+            Ui.text(card, (if (isActive)
+                "This account is connected and working. " else "") +
+                "Expires $expires ($expiryState day(s) left)",
+                12.5f, if (expired) p.error else p.textDim)
+            val btns = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+            }
+            val rename = Ui.ghostButton(btns, "✎ Rename") {
                 renameAccount(label)
             }
-            if (!revoked) {
-                Ui.ghostButton(card, "Revoke this token") {
-                    confirmRevoke(label, i + 2)
-                }
-            } else {
-                // Owner's design: revoked tokens stay in the
-                // list, each with a Remove button to clean it
-                // out of the Sheet for good.
-                Ui.ghostButton(card, "Remove from list") {
-                    confirmRemove(label, created)
-                }
+            rename.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT)
+            val act = Ui.ghostButton(btns,
+                if (!revoked) "Revoke" else "Remove") {
+                if (!revoked) confirmRevoke(label, i + 2)
+                else confirmRemove(label, created)
             }
+            act.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(Ui.dp(this@TokensActivity, 8), 0, 0, 0) }
+            card.addView(btns)
         }
         Ui.primaryButton(body, "Change Muse account") { changeAccount() }
         Ui.ghostButton(body, "+  New caller token") { askLabel() }
