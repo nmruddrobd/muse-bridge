@@ -76,7 +76,9 @@ class GuideActivity : Activity() {
             Step("Install OpenSSH",
                 "In Termux, install the SSH server package:", "pkg install openssh"),
             Step("Give Muse its key",
-                "Muse gives you a public key. Paste it in " +
+                "First ask Muse for its public key with the " +
+                    "button below and send that message to Muse. " +
+                    "Muse replies with one line. Paste it in " +
                     "Connect Muse → Add a caller's public key; the app " +
                     "prepares one Termux command — copy it, paste in " +
                     "Termux, press Enter. Only Muse can log in after that."),
@@ -84,8 +86,18 @@ class GuideActivity : Activity() {
                 "Start sshd. It listens on port 8022:", "sshd"),
         )
         steps.forEachIndexed { i, step ->
-            stepCard(root, i + 1, step)
-            if (i == 2) pairCard(root)
+            val card = stepCard(root, i + 1, step)
+            if (i == 2) {
+                Ui.ghostButton(card, "Copy message to ask Muse for its key") {
+                    copyText("Ask Muse for its public key",
+                        "Give me your SSH public key (the one line " +
+                        "starting with ssh-ed25519). If you do not " +
+                        "have one yet, generate it first with: " +
+                        "ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N '' " +
+                        "then send me the contents of ~/.ssh/id_ed25519.pub")
+                }
+                pairCard(root)
+            }
         }
 
         // — Step 5: the live test —
@@ -289,7 +301,7 @@ class GuideActivity : Activity() {
         }
     }
 
-    private fun stepCard(root: LinearLayout, n: Int, step: Step) {
+    private fun stepCard(root: LinearLayout, n: Int, step: Step): LinearLayout {
         val p = Ui.palette(this)
         val card = Ui.card(root)
         val head = LinearLayout(this).apply {
@@ -320,6 +332,7 @@ class GuideActivity : Activity() {
                 Toast.makeText(this, "Copied — paste it in Termux", Toast.LENGTH_SHORT).show()
             }
         }
+        return card
     }
 
     private fun runTest() {
