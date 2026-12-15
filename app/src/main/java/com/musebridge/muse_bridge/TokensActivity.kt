@@ -305,7 +305,7 @@ class TokensActivity : Activity() {
         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return
         val p = Ui.palette(this)
         val card = Ui.card(body)
-        Ui.label(card, "🤝  Connect your Muse — 2 steps")
+        Ui.label(card, "Connect your Muse — 2 steps")
         if (!SetupState.firebaseReady(this)) {
             Ui.text(card, "⚠ Pair incomplete — Firebase is not " +
                 "ready yet, so this pair cannot be used. Finish " +
@@ -333,25 +333,22 @@ class TokensActivity : Activity() {
                         .putExtra("goto_step", 5))
                 }
         }
-        Ui.text(card, "✅ Setup complete — bridge live, " +
-            "Firebase ready. Now hand Muse over in " +
-            "2 easy steps. 🔒 Keep this pair private, " +
-            "never post it anywhere.", 14.5f)
-        Ui.text(card, "1️⃣  Download the setup zip", 16f,
+        Ui.text(card, "✓ Setup complete — bridge live, " +
+            "Firebase ready. Hand Muse over in " +
+            "2 steps (keep this pair private).", 14.5f)
+        Ui.text(card, "1 · Download the setup zip", 16f,
             p.text, bold = true)
-        Ui.text(card, "📦 Why: the zip teaches Muse how to " +
+        Ui.text(card, "Teaches Muse how to " +
             "connect and control this phone by itself.", 13.5f)
-        Ui.primaryButton(card, "⬇️  Download setup package") {
+        Ui.ghostButton(card, "Download setup package") {
             SetupPackage.download(this)
         }
-        Ui.text(card, "2️⃣  Copy the message for Muse", 16f,
+        Ui.text(card, "2 · Copy the message for Muse", 16f,
             p.text, bold = true)
-        Ui.text(card, "💬 Why: the message carries your pair " +
-            "(bridge URL + token) and the guide link. " +
-            "Send Muse BOTH — zip file + this message. " +
-            "One alone is not enough. Then Muse connects " +
-            "by itself. 🎉", 13.5f)
-        Ui.primaryButton(card, "📋  Copy message for Muse") {
+        Ui.text(card, "Carries your pair (bridge URL + token) " +
+            "and the guide link. Send Muse BOTH the zip file " +
+            "and this message.", 13.5f)
+        Ui.primaryButton(card, "Copy message for Muse") {
             copyText("Muse Bridge pair",
                 "Connect to my Muse Bridge. Guide: " +
                 "https://gist.github.com/nmruddrobd/" +
@@ -360,8 +357,11 @@ class TokensActivity : Activity() {
         }
         val cells = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT)
         }
-        fun cell(colors: IntArray, title: String,
+        fun cell(colors: IntArray, stroke: Int, title: String,
                  desc: String, btn: String, go: () -> Unit) {
             val c = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -369,39 +369,41 @@ class TokensActivity : Activity() {
                     .GradientDrawable(
                         android.graphics.drawable
                             .GradientDrawable.Orientation.TL_BR,
-                        colors).apply { cornerRadius =
-                            Ui.dp(this@TokensActivity, 18)
-                                .toFloat() }
+                        colors).apply {
+                            cornerRadius = Ui.dp(this@TokensActivity, 18).toFloat()
+                            setStroke(Ui.dp(this@TokensActivity, 1), stroke)
+                        }
                 setPadding(Ui.dp(this@TokensActivity, 14),
                     Ui.dp(this@TokensActivity, 14),
                     Ui.dp(this@TokensActivity, 14),
                     Ui.dp(this@TokensActivity, 14))
                 layoutParams = LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     .apply { setMargins(
                         Ui.dp(this@TokensActivity, 4), 0,
                         Ui.dp(this@TokensActivity, 4), 0) }
             }
             Ui.text(c, title, 14.5f, p.text, bold = true)
-            Ui.text(c, desc, 12.5f, p.textDim)
-            val spacer = android.view.View(this)
-            c.addView(spacer, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            Ui.text(c, desc, 12.5f, p.textDim).apply {
+                setPadding(0, Ui.dp(this@TokensActivity, 4), 0,
+                    Ui.dp(this@TokensActivity, 10))
+            }
             Ui.ghostButton(c, btn) { go() }
             cells.addView(c)
         }
-        cell(intArrayOf(0xFF3B2F63.toInt(), 0xFF241D42.toInt()),
-            "🔑 Pair only",
+        cell(intArrayOf(p.surfaceAlt, p.surface), p.surfaceStroke,
+            "Pair only",
             "Advanced: copy just the bridge URL + token, " +
                 "without the message.",
             "Copy pair") {
             copyText("Muse Bridge pair", "$url\n$token")
         }
-        cell(intArrayOf(0xFF5C2E2E.toInt(), 0xFF3A1D24.toInt()),
-            "🛡️ Rotate token",
+        cell(intArrayOf(0xFF3A1B1E.toInt(), 0xFF281214.toInt()),
+            0xFF7F1D1D.toInt(),
+            "Rotate token",
             "Only if the pair may have leaked, or to cut " +
-                "off an old Muse. Old token dies at once.",
-            "♻️ Rotate") { confirmRotate() }
+                "off an old Muse.",
+            "Rotate") { confirmRotate() }
         card.addView(cells)
         // Token expiry (30 days, sliding): shown plainly. The
         // "New token" recover button appears ONLY when the token

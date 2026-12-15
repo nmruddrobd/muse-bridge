@@ -256,7 +256,7 @@ class WizardActivity : Activity() {
 
         // One test at a time, inside its own tab.
         section = shizukuBox
-        Ui.primaryButton(section, "Test Shizuku") {
+        Ui.ghostButton(section, "Test Shizuku") {
             refreshStates()
             val msg = "Shizuku: ${PowerMode.shizukuState(this)}" +
                 (if (PowerMode.shizukuGranted())
@@ -266,7 +266,7 @@ class WizardActivity : Activity() {
             Ui.dialog(this, "Shizuku test", msg, "OK", null)
         }
         section = adbBox
-        Ui.primaryButton(section, "Test ADB") {
+        Ui.ghostButton(section, "Test ADB") {
             kotlin.concurrent.thread {
                 val msg = AdbClient.test(this)
                 HealthCheck.recordProbe(this, HealthCheck.ADB,
