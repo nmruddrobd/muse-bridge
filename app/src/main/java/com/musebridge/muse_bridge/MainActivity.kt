@@ -775,35 +775,6 @@ class MainActivity : Activity() {
             (if (Store.get(this, Store.K_ADB_STATE) == "connected") "●" else "○") +
             " ADB", 13.5f)
         // Bridge toggle row
-        val toggleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, Ui.dp(this@MainActivity, 8), 0, 0)
-        }
-        Ui.text(toggleRow, "Bridge", 15f, p.text, bold = true).apply {
-            layoutParams = LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val drawerLabel = TextView(this).apply {
-            textSize = 13f
-            typeface = android.graphics.Typeface.create(
-                "sans-serif-medium", android.graphics.Typeface.BOLD)
-            setPadding(0, 0, Ui.dp(this@MainActivity, 8), 0)
-        }
-        drawerToggleLabel = drawerLabel
-        toggleRow.addView(drawerLabel)
-        val drawerSwitch = BridgeToggleView(this)
-        drawerToggle = drawerSwitch
-        toggleRow.addView(drawerSwitch, LinearLayout.LayoutParams(
-            Ui.dp(this, 58), Ui.dp(this, 34)))
-        val tapToggle = android.view.View.OnClickListener { toggleBridge() }
-        drawerSwitch.setOnClickListener(tapToggle)
-        drawerLabel.setOnClickListener(tapToggle)
-        // Drawer is built once — refreshToggle keeps its switch and
-        // ON/OFF label in step with the header from here on.
-        refreshToggle(Store.isSetUp(this))
-        side.addView(toggleRow)
-        divider()
         Ui.label(side, "Bridge tools")
         updateBtn = Ui.ghostButton(side,
             "Update bridge script (only if app asks)") {
@@ -812,7 +783,8 @@ class MainActivity : Activity() {
             drawerLayout.closeDrawers(); setupFirebase() }
         reauthBtn = Ui.ghostButton(side, "Change Gmail") {
             drawerLayout.closeDrawers(); EmailPicker.pick(this) }
-        listOf(updateBtn, fastBtn, reauthBtn).forEach { b ->
+        reauthBtn.visibility = android.view.View.GONE
+        listOf(updateBtn, fastBtn).forEach { b ->
             b.textSize = 13.5f
             b.layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
