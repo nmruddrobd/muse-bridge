@@ -877,6 +877,25 @@ internal fun UiTreeService.runSetupSteps(
                 gestureFirst = true, durationMs = 250L); return
         }
     }
+    // If 6.2 is already marked but Database link landed on the
+    // project picker ("Create or select a project to continue"),
+    // still tap the muse-bridge card to enter the project.
+    if (!st.done(SetupState.STEP_FB_DATABASE) &&
+        (screen.contains("Create or select a project", true) ||
+            screen.contains("Your Firebase projects", true) ||
+            screen.contains("All Firebase projects", true)) &&
+        !screen.contains("Create a project", true)) {
+        val card = nodes.filter {
+            it.text.contains(Config.FIREBASE_PROJECT_NAME, true) &&
+                !it.text.contains("console", true) &&
+                !it.text.contains("http", true) &&
+                it.text.length < 80
+        }.minByOrNull { it.text.length }
+        if (card != null) {
+            autoClick("fb-open-project", card,
+                gestureFirst = true, durationMs = 250L); return
+        }
+    }
     if (!st.done(SetupState.STEP_FB_PROJECT) &&
         screen.contains("Firebase", true) &&
         !screen.contains("Project overview", true) &&
@@ -1102,12 +1121,26 @@ internal fun UiTreeService.runSetupSteps(
                 gestureFirst = true, durationMs = 250L); return }
         if (screen.contains("locked mode", true)) {
             val locked = nodes.firstOrNull {
+                (it.className.contains("RadioButton", true) ||
+                    it.info.className?.toString()
+                        ?.contains("RadioButton", true) == true) &&
+                    it.text.contains("locked mode", true)
+            } ?: nodes.firstOrNull {
                 it.text.contains("Start in locked mode", true) ||
-                    it.text.contains("Start security rules in locked mode", true) }
+                    it.text.contains("Start security rules in locked mode", true)
+            }
+            val now = System.currentTimeMillis()
             if (locked != null && !locked.info.isChecked &&
-                locked.info.isCheckable) {
-                autoClick("fb-locked-mode", locked,
-                    gestureFirst = true, durationMs = 250L); return
+                now - fbLockedTappedAt > 15_000L &&
+                (locked.info.isCheckable ||
+                    locked.className.contains("RadioButton", true) ||
+                    locked.info.className?.toString()
+                        ?.contains("RadioButton", true) == true)) {
+                if (autoClick("fb-locked-mode", locked,
+                        gestureFirst = true, durationMs = 250L)) {
+                    fbLockedTappedAt = now
+                }
+                return
             }
             exact("Enable")?.let {
                 autoClick("fb-database-enable", it,
@@ -1127,7 +1160,7 @@ internal fun UiTreeService.runSetupSteps(
     if (!st.done(SetupState.STEP_FB_URL) && fbUrl == null &&
         Regex("""firebaseio\.com|firebasedatabase\.app""")
             .containsMatchIn(screen)) {
-        exact("Copy")?.let {
+        (exact("Copy") ?: contains("Copy reference url"))?.let {
             autoClick("fb-copy-url", it); return }
     }
     // 6.5 rules: NEVER match Chrome's address bar (cy < 350,
