@@ -13,6 +13,8 @@ import kotlin.concurrent.thread
 object HomeJourneyCard {
 
     data class Views(
+        val root: LinearLayout,
+        val card: LinearLayout,
         val steps: List<TextView>,
         val hint: TextView,
         val diagBtn: Button,
@@ -78,7 +80,7 @@ object HomeJourneyCard {
                 }
             }
         }
-        return Views(pills, hint, diagBtn, diagStatus)
+        return Views(root, card, pills, hint, diagBtn, diagStatus)
     }
 
     fun refresh(
@@ -113,6 +115,13 @@ object HomeJourneyCard {
             else -> "All 3 steps ready ✓"
         }
         views.hint.setTextColor(if (cur < 0) p.success else p.textDim)
+        val root = views.root
+        val card = views.card
+        val wantIndex = if (cur < 0) root.childCount - 1 else 0
+        if (root.indexOfChild(card) != wantIndex) {
+            root.removeView(card)
+            root.addView(card, if (cur < 0) root.childCount else 0)
+        }
     }
 
     private fun runDiagnostic(
