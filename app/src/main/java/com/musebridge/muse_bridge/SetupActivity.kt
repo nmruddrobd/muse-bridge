@@ -844,7 +844,7 @@ class SetupActivity : Activity() {
         for (i in 0..5) {
             val tv = stepBadges[i] ?: continue
             if (prev != null && prev[i] == done[i]) continue
-            tv.text = if (done[i] && i != currentStep) "✓" else "${i + 1}"
+            tv.text = if (done[i] && (done.all { it } || i != currentStep)) "✓" else "${i + 1}"
             tv.background = Ui.rounded(this, when {
                 i == currentStep -> p.accent; done[i] -> p.success; else -> p.surface
             }, 21, if (i == currentStep || done[i]) null else p.surfaceStroke)
@@ -858,7 +858,7 @@ class SetupActivity : Activity() {
         for (i in 0..5) {
             val tv = subStepBadges[i] ?: continue
             if (prevSub != null && prevSub[i] == subDone[i]) continue
-            tv.text = if (subDone[i] && i != subCur) "✓" else "6.${i + 1}"
+            tv.text = if (subDone[i] && (subDone.all { it } || i != subCur)) "✓" else "6.${i + 1}"
             tv.background = Ui.rounded(this, when {
                 i == subCur && !allSub -> p.accent; subDone[i] -> p.success; else -> p.surface
             }, 18, if (i == subCur || subDone[i]) null else p.surfaceStroke)
@@ -880,16 +880,10 @@ class SetupActivity : Activity() {
         if (resumed) refreshAutoToggle?.invoke()
 
         val intro = Ui.card(body)
-        Ui.text(intro, "Build your bridge in your own Google account. " +
-            "The app asks for no Google permission — you do 6 small " +
-            "steps in the browser — with UI control on, the " +
-            "app does the safe taps itself and only stops where " +
-            "your own consent is needed. Nothing is " +
-            "created on anyone else's server, and re-running setup " +
-            "never creates duplicates. Order: script first (steps " +
-            "1-5), then Firebase (step 6). Your pair for Muse " +
-            "appears only at the very end, when Firebase is ready " +
-            "— before that it would be incomplete.", 14.5f)
+        Ui.text(intro, "Build your bridge in your own Google account — " +
+            "6 small steps in the browser (steps 1–5 script, step 6 " +
+            "Firebase). With UI control on, the app handles the safe taps.",
+            14.5f)
         // Accessibility off = automation off, said plainly
         // here in setup (fix 2026-12-13), never silent.
         if (UiTreeService.instance == null) {
@@ -1210,7 +1204,7 @@ class SetupActivity : Activity() {
         }
         for (i in 0 until total) {
             val tv = TextView(this).apply {
-                text = if (done[i] && i != currentStep) "✓" else "${i + 1}"
+                text = if (done[i] && (done.all { it } || i != currentStep)) "✓" else "${i + 1}"
                 textSize = 16f
                 gravity = Gravity.CENTER
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -1315,7 +1309,9 @@ class SetupActivity : Activity() {
         }
         nav.addView(back); nav.addView(spacer); nav.addView(next)
         body.addView(nav)
-        Ui.ghostButton(body, "Back to home") { finish() }
+        if (currentStep < total - 1 || !complete) {
+            Ui.ghostButton(body, "Back to home") { finish() }
+        }
     }
 
 }

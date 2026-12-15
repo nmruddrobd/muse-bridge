@@ -106,6 +106,21 @@ class GuideActivity : Activity() {
         )
         steps.forEachIndexed { i, step ->
             val card = stepCard(root, i + 1, step)
+            if (i == 0) {
+                val termuxIntent = packageManager
+                    .getLaunchIntentForPackage("com.termux")
+                if (termuxIntent != null) {
+                    Ui.ghostButton(card, "Open Termux") {
+                        startActivity(termuxIntent)
+                    }
+                } else {
+                    Ui.ghostButton(card, "Download Termux") {
+                        startActivity(Intent(Intent.ACTION_VIEW,
+                            android.net.Uri.parse(
+                                "https://github.com/termux/termux-app/releases")))
+                    }
+                }
+            }
             if (i == 1) {
                 Ui.ghostButton(card, "Copy message to ask Muse for its key") {
                     copyText("Ask Muse for its public key",

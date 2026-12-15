@@ -320,34 +320,14 @@ internal fun SetupActivity.bridgeLiveCard(card: LinearLayout) {
  *  (bridge live + Firebase ready): end of step 6. */
 internal fun SetupActivity.pairCard(card: LinearLayout) {
     val p = Ui.palette(this)
-    val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
-    val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
     Ui.text(card, "Setup complete ✓", 17f, p.success, bold = true)
         .apply { gravity = Gravity.CENTER }
-    Ui.text(card, "Bridge live and Firebase ready. Now hand " +
-        "this pair to Muse — it is the only key to your " +
-        "bridge. It also stays in Connect Muse, always.", 14f)
+    Ui.text(card, "Bridge live and Firebase ready. Hand your " +
+        "setup zip and pair to Muse from Connect Muse.", 14f)
         .apply { gravity = Gravity.CENTER }
-    Ui.label(card, "Bridge URL")
-    Ui.text(card, url, 13f, p.text)
-    Ui.ghostButton(card, "Copy URL") { copy("Bridge URL", url) }
-    Ui.label(card, "Muse token")
-    Ui.text(card, token, 13f, p.text)
-    Ui.ghostButton(card, "Copy token") { copy("Muse token", token) }
-    Ui.text(card, "Give Muse BOTH of these — one alone is " +
-        "not enough, setup stays incomplete without the " +
-        "other:", 15f, p.text, bold = true)
-    Ui.text(card, "1 · Download the setup package (zip) and " +
-        "send the file to Muse — it carries the rules, " +
-        "skill and helpers Muse needs to set itself up.",
-        14.5f, p.text)
-    Ui.ghostButton(card, "Download setup package for Muse") {
-        SetupPackage.download(this)
-    }
-    Ui.text(card, "2 · Copy the message below and paste it " +
-        "to Muse with the zip.", 14.5f, p.text)
-    Ui.primaryButton(card, "Copy message for Muse") {
-        copy("Muse Bridge pair", BridgeClient.pairMessage(this))
+    Ui.primaryButton(card, "Continue to Connect Muse →") {
+        startActivity(Intent(this, TokensActivity::class.java))
+        finish()
     }
 }
 
@@ -413,7 +393,7 @@ internal fun SetupActivity.firebaseCard() {
     }
     for (i in 0..5) {
         val tv = TextView(this).apply {
-            text = if (subDone[i] && i != current) "✓" else "6.${i + 1}"
+            text = if (subDone[i] && (allDone || i != current)) "✓" else "6.${i + 1}"
             textSize = 13f
             gravity = Gravity.CENTER
             typeface = android.graphics.Typeface.DEFAULT_BOLD
