@@ -71,23 +71,15 @@ class GuideActivity : Activity() {
                 "card and start from step 1.", 13.5f, p.textDim)
         }
         val story = Ui.card(root)
-        Ui.label(story, "The story in 10 seconds")
-        Ui.text(story, "📱 Your phone  →  ☁️ your Google bridge  →  🤖 Muse", 16f, p.text, bold = true)
-        Ui.text(story, "Termux is a small computer inside your phone. " +
-            "Muse works there — so we wake it up once, give Muse " +
-            "its key, and after that everything is automatic.")
-        Ui.text(story, "Green tick = done. The app checks by itself.", 13.5f, p.success)
+        Ui.text(story, "Your phone  →  Google bridge  →  Muse", 15.5f, p.text, bold = true)
         val power = PowerMode.shizukuGranted() ||
             Store.get(this, Store.K_ADB_STATE) == "connected"
         if (power) {
-            Ui.text(story, "⚡ Shizuku/ADB connected — the app " +
-                "can run the setup command by itself below.",
-                14.5f, p.success)
+            Ui.text(story, "Shizuku/ADB connected — setup runs automatically below.",
+                13.5f, p.success)
         } else {
-            Ui.text(story, "💡 Tip: connect Shizuku or ADB first " +
-                "(Permissions → Power) and your work becomes easy — " +
-                "the app can then set up Termux by itself.",
-                14f, p.accent)
+            Ui.text(story, "Tip: connect Shizuku or ADB (Permissions → Power) to automate Termux setup.",
+                13.5f, p.accent)
         }
 
         val steps = listOf(
