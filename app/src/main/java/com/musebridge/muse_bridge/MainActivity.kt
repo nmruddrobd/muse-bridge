@@ -127,6 +127,11 @@ class MainActivity : Activity() {
     private fun maybeShowTermuxPopup() {
         if (termuxPopupShown) return
         if (Store.get(this, "termux_prompt_done") == "1") return
+        if (sshAwake == true || Store.get(this, Store.K_CALLER_KEY) != null) return
+        val termuxInstalled = try {
+            packageManager.getPackageInfo("com.termux", 0); true
+        } catch (_: Exception) { false }
+        if (termuxInstalled) return
         if (termuxPopup?.isShowing == true) return
         termuxPopupShown = true
         val p = Ui.palette(this)
