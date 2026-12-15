@@ -348,12 +348,15 @@ class TokensActivity : Activity() {
         Ui.text(card, "Carries your pair (bridge URL + token) " +
             "and the guide link. Send Muse BOTH the zip file " +
             "and this message.", 13.5f)
-        Ui.primaryButton(card, "Copy message for Muse") {
+        lateinit var msgBtn: android.widget.Button
+        msgBtn = Ui.primaryButton(card, "Copy message for Muse") {
             copyText("Muse Bridge pair",
                 "Connect to my Muse Bridge. Guide: " +
                 "https://gist.github.com/nmruddrobd/" +
                 "475e1c95d347bf0c5c25f55670e39aaf\n" +
                 SetupPackage.MESSAGE_LINE + "\n$url\n$token")
+            msgBtn.text = "✓ Copied!"
+            msgBtn.postDelayed({ msgBtn.text = "Copy message for Muse" }, 1800)
         }
         val cells = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -362,7 +365,7 @@ class TokensActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         fun cell(colors: IntArray, stroke: Int, title: String,
-                 desc: String, btn: String, go: () -> Unit) {
+                 desc: String, btn: String, go: (android.widget.Button) -> Unit) {
             val c = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = android.graphics.drawable
@@ -388,22 +391,25 @@ class TokensActivity : Activity() {
                 setPadding(0, Ui.dp(this@TokensActivity, 4), 0,
                     Ui.dp(this@TokensActivity, 10))
             }
-            Ui.ghostButton(c, btn) { go() }
+            lateinit var cBtn: android.widget.Button
+            cBtn = Ui.ghostButton(c, btn) { go(cBtn) }
             cells.addView(c)
         }
         cell(intArrayOf(p.surfaceAlt, p.surface), p.surfaceStroke,
             "Pair only",
             "Advanced: copy just the bridge URL + token, " +
                 "without the message.",
-            "Copy pair") {
+            "Copy pair") { b ->
             copyText("Muse Bridge pair", "$url\n$token")
+            b.text = "✓ Copied!"
+            b.postDelayed({ b.text = "Copy pair" }, 1800)
         }
         cell(intArrayOf(0xFF3A1B1E.toInt(), 0xFF281214.toInt()),
             0xFF7F1D1D.toInt(),
             "Rotate token",
             "Only if the pair may have leaked, or to cut " +
                 "off an old Muse.",
-            "Rotate") { confirmRotate() }
+            "Rotate") { _ -> confirmRotate() }
         card.addView(cells)
         // Token expiry (30 days, sliding): shown plainly. The
         // "New token" recover button appears ONLY when the token

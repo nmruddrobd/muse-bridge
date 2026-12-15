@@ -122,7 +122,8 @@ class GuideActivity : Activity() {
                 }
             }
             if (i == 1) {
-                Ui.ghostButton(card, "Copy message to ask Muse for its key") {
+                lateinit var askBtn: android.widget.Button
+                askBtn = Ui.ghostButton(card, "Copy message to ask Muse for its key") {
                     copyText("Ask Muse for its public key",
                         "Give me your SSH public key. If you do " +
                         "not have one yet, generate it first " +
@@ -132,6 +133,10 @@ class GuideActivity : Activity() {
                         "~/.ssh/id_ed25519.pub inside a code " +
                         "block, so I can copy it with one tap. " +
                         "The line starts with ssh-ed25519.")
+                    askBtn.text = "✓ Copied!"
+                    askBtn.postDelayed({
+                        askBtn.text = "Copy message to ask Muse for its key"
+                    }, 1800)
                 }
                 val keyBox = android.widget.EditText(this).apply {
                     hint = "Paste Muse's key here (ssh-ed25519 ...)"
