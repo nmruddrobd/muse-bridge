@@ -12,6 +12,8 @@ import android.widget.Toast
  *  permissions shortcut, and setup reset. */
 class SettingsActivity : Activity() {
 
+    private var emailView: android.widget.TextView? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val p = Ui.palette(this)
@@ -19,6 +21,19 @@ class SettingsActivity : Activity() {
             drawer = { side, layout ->
                 AppDrawer.build(this, side, layout, "Settings")
             })
+
+        val acctCard = Ui.card(root)
+        Ui.label(acctCard, "Account")
+        Ui.text(acctCard, "Gmail (identity only)", 15.5f, p.text, bold = true)
+        Ui.text(acctCard, "Links open under this account. No password, " +
+            "no Google permission. Each Gmail keeps its own bridge.",
+            13.5f, p.textDim)
+        emailView = Ui.text(acctCard,
+            Store.get(this, Store.K_EMAIL) ?: "Not picked yet",
+            14.5f, p.accent, bold = true)
+        Ui.ghostButton(acctCard, "Change Gmail") {
+            EmailPicker.pick(this)
+        }
 
         val updCard = Ui.card(root)
         Ui.label(updCard, "App updates")
@@ -85,5 +100,10 @@ class SettingsActivity : Activity() {
                         Toast.LENGTH_SHORT).show()
                 }, "Cancel", {})
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        emailView?.text = Store.get(this, Store.K_EMAIL) ?: "Not picked yet"
     }
 }

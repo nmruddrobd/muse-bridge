@@ -44,15 +44,6 @@ class WizardActivity : Activity() {
         }
         section = newSection()
 
-        row("Gmail (identity only)",
-            "Links open under this account. No password, no Google " +
-                "permission. Tap to change; each Gmail keeps its own " +
-                "bridge, nothing is recreated.",
-            { Store.hasEmail(this) },
-            { HealthCheck.item(this, HealthCheck.GMAIL).reason }) {
-            EmailPicker.pick(this)
-        }
-
         row("1 · Notifications",
             "The bridge's face and remote control: ON/OFF and live state.",
             { notificationsOn() }) {
