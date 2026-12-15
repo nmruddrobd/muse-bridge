@@ -1320,7 +1320,14 @@ class SetupActivity : Activity() {
             setOnClickListener {
                 if (currentStep == total - 1) {
                     isEnabled = false
-                    CelebrationView.launch(this@SetupActivity) { finish() }
+                    CelebrationView.launch(this@SetupActivity) {
+                        val museDone = Store.get(this@SetupActivity, "celebrated") == "1" ||
+                            Store.get(this@SetupActivity, "muse_pair_copied") == "1"
+                        if (!museDone) {
+                            startActivity(Intent(this@SetupActivity, TokensActivity::class.java))
+                        }
+                        finish()
+                    }
                 } else { currentStep++; show() }
             }
         }
