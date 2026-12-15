@@ -1190,6 +1190,58 @@ class UiTreeService : AccessibilityService() {
             openCopyLink("empty-list")
             return
         }
+        // Explicit "Check again" with non-empty My Projects (e.g. user's
+        // unrelated projects like Mtuse Bridtge): wait 4s + 1s stable for
+        // the list to finish loading; if neither Muse Bridge nor Copy of
+        // Muse Bridge is present, reset stale steps 3-6 and open copy link.
+        if (copyCheck &&
+            screen.contains("My Projects", true) &&
+            !screen.contains("doPost") &&
+            !Step3Logic.isNoProjects(screen)) {
+            val hasOwnProject = nodes.any {
+                val t = norm(it.text)
+                t.equals(Config.SCRIPT_PROJECT_NAME, true) ||
+                    t.startsWith("${Config.SCRIPT_PROJECT_NAME} -", true) ||
+                    t.equals("Copy of ${Config.SCRIPT_PROJECT_NAME}", true) ||
+                    t.startsWith("Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
+            }
+            if (hasOwnProject) {
+                resetCopyListWait()
+                if (live) {
+                    Store.remove(this, Store.K_COPY_CHECK)
+                    AutoOverlay.setRunning(this, false)
+                    return
+                }
+            } else {
+                val now = System.currentTimeMillis()
+                val hash = nodes.joinToString("|") { it.text }.hashCode()
+                if (copyListFirstSeenAt == 0L) {
+                    copyListFirstSeenAt = now
+                    copyListStableSince = now
+                    copyListHash = hash
+                } else if (hash != copyListHash) {
+                    copyListHash = hash
+                    copyListStableSince = now
+                }
+                if (Step3Logic.listWaitReady(
+                        copyListFirstSeenAt, copyListStableSince, now, false)) {
+                    if (live || st.done(SetupState.STEP_SCRIPT) ||
+                        st.done(SetupState.STEP_DEPLOYED) ||
+                        st.done(SetupState.STEP_PING) ||
+                        st.scriptId != null ||
+                        st.scriptUrl != null ||
+                        st.museToken != null) {
+                        SetupState.resetFromScript(this, st)
+                        BridgeLog.add(this,
+                            "Setup auto-action: Check again — no Muse Bridge " +
+                                "in My Projects — reset steps 3-6")
+                    }
+                    Store.remove(this, Store.K_COPY_CHECK)
+                    openCopyLink("check-again-missing")
+                }
+                return
+            }
+        }
         if (Store.get(this, Store.K_COPY_CHECK) != null &&
             System.currentTimeMillis() - lastCopyGateLogAt > 15_000) {
             lastCopyGateLogAt = System.currentTimeMillis()
