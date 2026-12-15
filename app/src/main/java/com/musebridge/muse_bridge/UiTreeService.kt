@@ -269,7 +269,7 @@ class UiTreeService : AccessibilityService() {
 
     /** Bring SetupActivity to front from the service (Shizuku or ADB
      *  bypasses background-launch restrictions). */
-    private fun bringSetupToFront(gotoStep: Int) {
+    internal fun bringSetupToFront(gotoStep: Int) {
         val cmd = "am start -n $packageName/.SetupActivity " +
             "--ei goto_step $gotoStep -f 0x34000000"
         val fallback = {
@@ -795,6 +795,7 @@ class UiTreeService : AccessibilityService() {
     internal var makeCopyTappedAt = 0L
     internal var signedInOkAt = 0L
     internal var lastHomeForRenameAt = 0L
+    internal var fbPublishReturnAt = 0L
     private var lastZoomAt = 0L
     private var dialogWaitKey: String? = null
     private var dialogWaitAt = 0L

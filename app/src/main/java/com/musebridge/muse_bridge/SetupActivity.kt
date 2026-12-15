@@ -52,6 +52,7 @@ class SetupActivity : Activity() {
     private var lastBadgeSubDone: BooleanArray? = null
     @Volatile internal var netBusy = false
     internal var lastNetAt = 0L
+    private var lastLiveVerifyAt = 0L
     // Step 5 (owner's design): a copied deployment link is captured
     // automatically only when it is exactly the /exec shape; any
     // claim/ping error is told to the user plainly — never silent.
@@ -630,6 +631,88 @@ class SetupActivity : Activity() {
         if (intent.hasExtra("goto_step"))
             currentStep = intent.getIntExtra("goto_step", currentStep)
         show()
+        liveVerifySetup()
+    }
+
+    /** Probe saved script URL & Firebase RTDB on resume (throttled 30s)
+     *  so deleted cloud projects automatically clear stale local ticks.
+     *  Network errors/offline never clear ticks. */
+    private fun liveVerifySetup() {
+        val now = System.currentTimeMillis()
+        if (now - lastLiveVerifyAt < 30_000L) return
+        val st = SetupState.load(this)
+        val scriptUrl = st.scriptUrl
+        val fbUrl = st.fbUrl
+        val checkScript = scriptUrl != null && st.done(SetupState.STEP_PING)
+        val checkFb = fbUrl != null && st.done(SetupState.STEP_FIREBASE)
+        if (!checkScript && !checkFb) return
+        lastLiveVerifyAt = now
+        kotlin.concurrent.thread {
+            var changed = false
+            if (checkScript && scriptUrl != null) {
+                try {
+                    val c = java.net.URL(scriptUrl).openConnection()
+                        as java.net.HttpURLConnection
+                    c.instanceFollowRedirects = true
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    val code = c.responseCode
+                    val body = try {
+                        (if (code in 200..399) c.inputStream else c.errorStream)
+                            ?.bufferedReader()?.readText() ?: ""
+                    } catch (_: Exception) { "" }
+                    val gone = code == 404 || code == 410 ||
+                        (!body.contains("muse-bridge", true) &&
+                            (body.contains("unable to open", true) ||
+                                body.contains("page not found", true) ||
+                                body.contains("ServiceLogin", true) ||
+                                body.contains("accounts.google.com", true)))
+                    if (gone) {
+                        SetupState.resetFromScript(this, SetupState.load(this))
+                        BridgeLog.add(this,
+                            "Live verify: script gone (HTTP $code) — reset steps 3-5")
+                        changed = true
+                    }
+                } catch (_: Exception) { /* offline/timeout: keep ticks */ }
+            }
+            if (checkFb && fbUrl != null) {
+                try {
+                    val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+                    val space = BridgeClient.sha256Hex(token)
+                    val u = java.net.URL("$fbUrl/s/$space/selftest.json")
+                    val c = u.openConnection() as java.net.HttpURLConnection
+                    c.requestMethod = "PUT"; c.doOutput = true
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    c.outputStream.use { it.write("\"ok\"".toByteArray()) }
+                    val code = c.responseCode
+                    if (code in 200..299) {
+                        try {
+                            val d = u.openConnection() as java.net.HttpURLConnection
+                            d.requestMethod = "DELETE"; d.responseCode
+                        } catch (_: Exception) { }
+                    } else if (code == 404) {
+                        SetupState.resetFirebase(this, SetupState.load(this))
+                        BridgeLog.add(this,
+                            "Live verify: Firebase gone (HTTP 404) — reset 6.1-6.6")
+                        changed = true
+                    } else if (code == 401 || code == 403) {
+                        val s2 = SetupState.load(this)
+                        s2.unmark(SetupState.STEP_FB_RULES, SetupState.STEP_FIREBASE)
+                        SetupState.save(this, s2)
+                        BridgeLog.add(this,
+                            "Live verify: Firebase refused (HTTP $code) — reset 6.5-6.6")
+                        changed = true
+                    }
+                } catch (_: Exception) { /* offline/timeout: keep ticks */ }
+            }
+            if (changed) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        currentStep = -1
+                        show()
+                    }
+                }
+            }
+        }
     }
 
     override fun onResume() {
@@ -645,6 +728,88 @@ class SetupActivity : Activity() {
             return
         }
         show()
+        liveVerifySetup()
+    }
+
+    /** Probe saved script URL & Firebase RTDB on resume (throttled 30s)
+     *  so deleted cloud projects automatically clear stale local ticks.
+     *  Network errors/offline never clear ticks. */
+    private fun liveVerifySetup() {
+        val now = System.currentTimeMillis()
+        if (now - lastLiveVerifyAt < 30_000L) return
+        val st = SetupState.load(this)
+        val scriptUrl = st.scriptUrl
+        val fbUrl = st.fbUrl
+        val checkScript = scriptUrl != null && st.done(SetupState.STEP_PING)
+        val checkFb = fbUrl != null && st.done(SetupState.STEP_FIREBASE)
+        if (!checkScript && !checkFb) return
+        lastLiveVerifyAt = now
+        kotlin.concurrent.thread {
+            var changed = false
+            if (checkScript && scriptUrl != null) {
+                try {
+                    val c = java.net.URL(scriptUrl).openConnection()
+                        as java.net.HttpURLConnection
+                    c.instanceFollowRedirects = true
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    val code = c.responseCode
+                    val body = try {
+                        (if (code in 200..399) c.inputStream else c.errorStream)
+                            ?.bufferedReader()?.readText() ?: ""
+                    } catch (_: Exception) { "" }
+                    val gone = code == 404 || code == 410 ||
+                        (!body.contains("muse-bridge", true) &&
+                            (body.contains("unable to open", true) ||
+                                body.contains("page not found", true) ||
+                                body.contains("ServiceLogin", true) ||
+                                body.contains("accounts.google.com", true)))
+                    if (gone) {
+                        SetupState.resetFromScript(this, SetupState.load(this))
+                        BridgeLog.add(this,
+                            "Live verify: script gone (HTTP $code) — reset steps 3-5")
+                        changed = true
+                    }
+                } catch (_: Exception) { /* offline/timeout: keep ticks */ }
+            }
+            if (checkFb && fbUrl != null) {
+                try {
+                    val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
+                    val space = BridgeClient.sha256Hex(token)
+                    val u = java.net.URL("$fbUrl/s/$space/selftest.json")
+                    val c = u.openConnection() as java.net.HttpURLConnection
+                    c.requestMethod = "PUT"; c.doOutput = true
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    c.outputStream.use { it.write("\"ok\"".toByteArray()) }
+                    val code = c.responseCode
+                    if (code in 200..299) {
+                        try {
+                            val d = u.openConnection() as java.net.HttpURLConnection
+                            d.requestMethod = "DELETE"; d.responseCode
+                        } catch (_: Exception) { }
+                    } else if (code == 404) {
+                        SetupState.resetFirebase(this, SetupState.load(this))
+                        BridgeLog.add(this,
+                            "Live verify: Firebase gone (HTTP 404) — reset 6.1-6.6")
+                        changed = true
+                    } else if (code == 401 || code == 403) {
+                        val s2 = SetupState.load(this)
+                        s2.unmark(SetupState.STEP_FB_RULES, SetupState.STEP_FIREBASE)
+                        SetupState.save(this, s2)
+                        BridgeLog.add(this,
+                            "Live verify: Firebase refused (HTTP $code) — reset 6.5-6.6")
+                        changed = true
+                    }
+                } catch (_: Exception) { /* offline/timeout: keep ticks */ }
+            }
+            if (changed) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        currentStep = -1
+                        show()
+                    }
+                }
+            }
+        }
     }
 
     /** Blocking gate: setup automation needs Accessibility. */

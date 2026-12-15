@@ -144,6 +144,18 @@ object SetupState {
         save(ctx, st)
     }
 
+    /** Reset only Firebase (6.1-6.6) so the user can restart from 6.1
+     *  without losing Steps 1-5. */
+    fun resetFirebase(ctx: Context, st: State) {
+        st.unmark(
+            STEP_FB_CONSOLE, STEP_FB_PROJECT, STEP_FB_DATABASE,
+            STEP_FB_URL, STEP_FB_RULES, STEP_FIREBASE
+        )
+        st.fbProject = null
+        st.fbUrl = null
+        save(ctx, st)
+    }
+
     /** Persist [st] under its email and mirror it into the legacy keys. */
     fun save(ctx: Context, st: State) {
         val now = System.currentTimeMillis()

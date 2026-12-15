@@ -1152,8 +1152,16 @@ internal fun UiTreeService.runSetupSteps(
                     gestureFirst = true, durationMs = 250L); return }
         }
         if (publish != null && editorHasOurRules) {
-            autoClick("fb-rules-publish", publish,
-                gestureFirst = true, durationMs = 250L); return
+            if (autoClick("fb-rules-publish", publish,
+                    gestureFirst = true, durationMs = 250L)) {
+                val now = System.currentTimeMillis()
+                if (now - fbPublishReturnAt > 10_000L) {
+                    fbPublishReturnAt = now
+                    // 350ms pre-click + 250ms press + 1000ms wait after Publish
+                    apiHandler.postDelayed({ bringSetupToFront(5) }, 1600L)
+                }
+            }
+            return
         }
     }
 }

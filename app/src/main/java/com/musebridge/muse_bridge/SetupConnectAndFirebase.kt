@@ -367,7 +367,37 @@ internal fun SetupActivity.firebaseCard() {
         SetupState.STEP_FIREBASE)
     val subDone = subKeys.map { st.done(it) }
     val allDone = subDone[5]
-    stepHead(card, allDone, "6 · Firebase")
+    val headRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    val headLeft = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+    }
+    stepHead(headLeft, allDone, "6 · Firebase")
+    headRow.addView(headLeft)
+    val fbResetBtn = TextView(this).apply {
+        text = "Check again"
+        textSize = 12.5f
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        setTextColor(p.accent)
+        setPadding(Ui.dp(this@firebaseCard, 12), Ui.dp(this@firebaseCard, 6),
+            Ui.dp(this@firebaseCard, 12), Ui.dp(this@firebaseCard, 6))
+        background = Ui.rounded(this@firebaseCard, p.surface, 14, p.surfaceStroke)
+        setOnClickListener {
+            val s2 = SetupState.load(this@firebaseCard)
+            SetupState.resetFirebase(this@firebaseCard, s2)
+            lastFbError = null
+            lastFbTestUrl = null
+            fbFailCount = 0
+            currentStep = 5
+            show()
+        }
+    }
+    headRow.addView(fbResetBtn)
+    card.addView(headRow)
     dupWarning?.let { Ui.text(card, "⚠ $it", 14.5f, p.error) }
 
     // Sub-step progress: 6.1 6.2 ... 6.6, current highlighted,
@@ -765,10 +795,16 @@ internal fun SetupActivity.testFirebase(fb: String, status: TextView?,
                     }
                     show()
                 } else {
-                    // Definitive refusal (401/403) un-ticks
-                    // 6.5/6.6 (plan step 6); a network failure
-                    // does not — offline is not broken.
-                    if (httpCode == 401 || httpCode == 403) {
+                    // Definitive refusal (401/403) un-ticks 6.5/6.6;
+                    // 404 (deleted project/RTDB) resets 6.1-6.6.
+                    // A network failure does not — offline is not broken.
+                    if (httpCode == 404) {
+                        val s2 = SetupState.load(this)
+                        SetupState.resetFirebase(this, s2)
+                        HealthCheck.recordProbe(this,
+                            HealthCheck.FIREBASE, false,
+                            "database not found (HTTP 404)")
+                    } else if (httpCode == 401 || httpCode == 403) {
                         val s2 = SetupState.load(this)
                         s2.unmark(SetupState.STEP_FB_RULES,
                             SetupState.STEP_FIREBASE)
