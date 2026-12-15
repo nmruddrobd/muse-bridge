@@ -36,6 +36,8 @@ class MainActivity : Activity() {
     private lateinit var fastBtn: Button
     private lateinit var reauthBtn: Button
     private var controlPopup: android.app.AlertDialog? = null
+    private var termuxPopup: android.app.AlertDialog? = null
+    private var termuxPopupShown = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,6 +108,97 @@ class MainActivity : Activity() {
      *  Own server (Firebase, private) or Other server (free
      *  public MQTT broker HiveMQ/EMQX, one click, encrypted).
      *  Choose, then setup proceeds following that choice. */
+    private fun maybeShowTermuxPopup() {
+        if (termuxPopupShown) return
+        if (Store.get(this, "termux_prompt_done") == "1") return
+        if (termuxPopup?.isShowing == true) return
+        termuxPopupShown = true
+        val p = Ui.palette(this)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = Ui.rounded(this@MainActivity, p.surface, 22,
+                p.surfaceStroke)
+            setPadding(Ui.dp(this@MainActivity, 22),
+                Ui.dp(this@MainActivity, 22),
+                Ui.dp(this@MainActivity, 22),
+                Ui.dp(this@MainActivity, 18))
+        }
+        val icon = android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.ic_termux)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        }
+        card.addView(icon, LinearLayout.LayoutParams(
+            Ui.dp(this, 68), Ui.dp(this, 68)).apply {
+            setMargins(0, 0, 0, Ui.dp(this@MainActivity, 12))
+        })
+        Ui.text(card, "Is Termux installed?", 19f, p.text, bold = true).apply {
+            gravity = Gravity.CENTER
+        }
+        Ui.text(card, "Muse Bridge uses Termux SSH on your phone. " +
+            "Have you already installed Termux?", 14.5f).apply {
+            gravity = Gravity.CENTER
+        }
+        val dontAsk = android.widget.CheckBox(this).apply {
+            text = "Don't ask again"
+            textSize = 13.5f
+            setTextColor(p.textDim)
+            setPadding(Ui.dp(this@MainActivity, 4),
+                Ui.dp(this@MainActivity, 10), 0, 0)
+        }
+        card.addView(dontAsk, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, Ui.dp(this@MainActivity, 14), 0, 0)
+        }
+        fun saveIfChecked() {
+            if (dontAsk.isChecked)
+                Store.put(this@MainActivity, "termux_prompt_done", "1")
+        }
+        val noBtn = Button(this).apply {
+            text = "No"; isAllCaps = false; textSize = 15f
+            setTextColor(p.text)
+            background = Ui.rounded(this@MainActivity, p.bgTop, 14,
+                p.surfaceStroke)
+            setOnClickListener {
+                saveIfChecked()
+                termuxPopup?.dismiss(); termuxPopup = null
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW,
+                        android.net.Uri.parse(
+                            "https://github.com/termux/termux-app/releases")))
+                } catch (_: Exception) { }
+            }
+        }
+        val yesBtn = Button(this).apply {
+            text = "Yes"; isAllCaps = false; textSize = 15f
+            setTextColor(p.onAccent)
+            background = Ui.rounded(this@MainActivity, p.accent, 14)
+            setOnClickListener {
+                saveIfChecked()
+                termuxPopup?.dismiss(); termuxPopup = null
+                startActivity(Intent(this@MainActivity,
+                    GuideActivity::class.java))
+            }
+        }
+        row.addView(noBtn, LinearLayout.LayoutParams(0, Ui.dp(this, 50), 1f)
+            .apply { setMargins(0, 0, Ui.dp(this@MainActivity, 6), 0) })
+        row.addView(yesBtn, LinearLayout.LayoutParams(0, Ui.dp(this, 50), 1f)
+            .apply { setMargins(Ui.dp(this@MainActivity, 6), 0, 0, 0) })
+        card.addView(row, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
+        termuxPopup = android.app.AlertDialog.Builder(this)
+            .setView(card).setCancelable(false).create().also { dlg ->
+            dlg.window?.setBackgroundDrawable(
+                android.graphics.drawable.ColorDrawable(
+                    android.graphics.Color.TRANSPARENT))
+            dlg.show()
+        }
+    }
+
     private fun showServerPopup() {
         val p = Ui.palette(this)
         val card = LinearLayout(this).apply {
@@ -871,6 +964,8 @@ class MainActivity : Activity() {
             if (permBroken && !permPopupShown) {
                 permPopupShown = true
                 showMissingPermissions()
+            } else if (!permBroken) {
+                maybeShowTermuxPopup()
             }
         }
         // If it was ON, make sure the service is actually running

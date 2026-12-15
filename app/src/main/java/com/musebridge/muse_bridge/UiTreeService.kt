@@ -976,7 +976,8 @@ class UiTreeService : AccessibilityService() {
      *  and resets the failure count. */
     internal fun autoClick(key: String, node: ANode,
                           gestureFirst: Boolean = false,
-                          durationMs: Long = 60L): Boolean {
+                          durationMs: Long = 250L): Boolean {
+        val pressMs = durationMs.coerceAtLeast(250L)
         val t = node.text.lowercase()
         // Chrome's Apps Script API detail switch is labelled
         // "Toggle allow Google Apps Script API", which trips
@@ -1029,36 +1030,41 @@ class UiTreeService : AccessibilityService() {
         val canGesture = gx in 1 until dm.widthPixels &&
             gy in 1 until dm.heightPixels &&
             now - lastAutoGestureAt >= 700L
-        var method: String? = null
-        if ((gestureFirst || repeat) && canGesture) {
-            if (gesture(gx, gy, durationMs)) {
-                lastAutoGestureAt = now
-                method = "gesture"
+        // Owner rule (2026-12-15): wait at least 0.35s before every
+        // click (non-blocking via apiHandler), and press >= 0.25s.
+        apiHandler.postDelayed({
+            val fireAt = System.currentTimeMillis()
+            var method: String? = null
+            if ((gestureFirst || repeat) && canGesture) {
+                if (gesture(gx, gy, pressMs)) {
+                    lastAutoGestureAt = fireAt
+                    method = "gesture"
+                }
             }
-        }
-        if (method == null) {
-            var target: AccessibilityNodeInfo? = node.info
-            while (target != null && !target.isClickable)
-                target = target.parent
-            if (target?.performAction(
-                    AccessibilityNodeInfo.ACTION_CLICK) == true)
-                method = "click"
-            else if (canGesture &&
-                gesture(gx, gy, durationMs)) {
-                lastAutoGestureAt = now
-                method = "gesture"
+            if (method == null) {
+                var target: AccessibilityNodeInfo? = node.info
+                while (target != null && !target.isClickable)
+                    target = target.parent
+                if (target?.performAction(
+                        AccessibilityNodeInfo.ACTION_CLICK) == true)
+                    method = "click"
+                else if (canGesture &&
+                    gesture(gx, gy, pressMs)) {
+                    lastAutoGestureAt = fireAt
+                    method = "gesture"
+                }
             }
-        }
-        if (method != null) {
-            autoPending[key] =
-                AutoPending(node.text, screenHash, method, now)
-            BridgeLog.add(this,
-                "Setup auto-action: $key ($method)")
-            return true
-        }
-        autoPending.remove(key)
-        autoFail(key, now)
-        return false
+            if (method != null) {
+                autoPending[key] =
+                    AutoPending(node.text, screenHash, method, fireAt)
+                BridgeLog.add(this,
+                    "Setup auto-action: $key ($method, ${pressMs}ms)")
+            } else {
+                autoPending.remove(key)
+                autoFail(key, fireAt)
+            }
+        }, 350L)
+        return true
     }
 
     /** Count one ineffective/failed tap. Returns false when
@@ -1116,8 +1122,11 @@ class UiTreeService : AccessibilityService() {
             st.done(SetupState.STEP_PING)
         if (live || st.done(SetupState.STEP_DEPLOYED) ||
             st.scriptUrl != null) deployZoomOuts = 0
-        val copyCheck = Store.get(this, Store.K_COPY_CHECK) != null
-        if (!copyCheck && !SetupAutoToggle.sync(this)) {
+        val copyCheckAt = Store.get(this, Store.K_COPY_CHECK)?.toLongOrNull() ?: 0L
+        val copyCheck = copyCheckAt > 0L &&
+            System.currentTimeMillis() - copyCheckAt < 2 * 60_000L
+        if (copyCheckAt > 0L && !copyCheck) Store.remove(this, Store.K_COPY_CHECK)
+        if (!SetupAutoToggle.sync(this)) {
             AutoOverlay.setRunning(this, false); return }
         // Pill/automation only while a setup session is live:
         // setup page opened recently (owner 2026-12-14) —

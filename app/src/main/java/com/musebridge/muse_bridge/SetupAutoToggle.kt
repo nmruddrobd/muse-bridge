@@ -25,8 +25,21 @@ object SetupAutoToggle {
             SetupState.firebaseReady(ctx)
     }
 
+    private fun isFreshCopyCheck(ctx: Context): Boolean {
+        val at = Store.get(ctx, Store.K_COPY_CHECK)?.toLongOrNull() ?: return false
+        val fresh = System.currentTimeMillis() - at < 2 * 60_000L
+        if (!fresh) Store.remove(ctx, Store.K_COPY_CHECK)
+        return fresh
+    }
+
     /** Sync transition rules and return whether automation may run now. */
     fun sync(ctx: Context): Boolean {
+        if (isFreshCopyCheck(ctx)) {
+            if (Store.get(ctx, Store.K_AUTO_ENABLED) != "1") {
+                Store.put(ctx, Store.K_AUTO_ENABLED, "1")
+            }
+            return true
+        }
         val complete = isAllComplete(ctx)
         val wasComplete = Store.get(ctx, Store.K_AUTO_WAS_COMPLETE) == "1"
         if (complete) {
@@ -45,6 +58,7 @@ object SetupAutoToggle {
     }
 
     fun setManual(ctx: Context, on: Boolean): Boolean {
+        if (!on) Store.remove(ctx, Store.K_COPY_CHECK)
         if (isAllComplete(ctx)) {
             Store.put(ctx, Store.K_AUTO_ENABLED, "0")
             return false
