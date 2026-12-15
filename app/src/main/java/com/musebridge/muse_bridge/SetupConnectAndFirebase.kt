@@ -167,6 +167,10 @@ internal fun SetupActivity.connectUrl(raw: String, status: TextView?,
                     SetupState.save(this, s2)
                     BridgeClient.touchToken(this)
                     BridgeLog.add(this, "Bridge live via guided setup")
+                    if (s2.fbUrl != null && !s2.done(SetupState.STEP_FIREBASE)) {
+                        currentStep = 5
+                        focusFbSaveBtn = true
+                    }
                     show()
                 }
                 BridgeClient.PingState.ALREADY_CLAIMED -> {
@@ -237,6 +241,10 @@ internal fun SetupActivity.recoverExisting() {
                     "Your existing bridge is live again with a " +
                         "fresh token. Finish Firebase (step 6), then hand Muse the new pair.",
                     SetupActivity::class.java, autoCancel = true)
+                if (s2.fbUrl != null && !s2.done(SetupState.STEP_FIREBASE)) {
+                    currentStep = 5
+                    focusFbSaveBtn = true
+                }
                 show()
             } else reportConnectError(url, result.detail)
         }
@@ -592,6 +600,21 @@ internal fun SetupActivity.firebaseCard() {
             }
             bindLinkButton(input, saveBtn) {
                 BridgeClient.cleanFbUrl(it) != null
+            }
+            if (focusFbSaveBtn) {
+                focusFbSaveBtn = false
+                saveBtn.text = "Tap to save this link →"
+                saveBtn.background = Ui.rounded(this, p.accent, 14, p.text)
+                saveBtn.isFocusableInTouchMode = true
+                saveBtn.post {
+                    (body.parent as? android.widget.ScrollView)?.let { sv ->
+                        val r = android.graphics.Rect()
+                        saveBtn.getDrawingRect(r)
+                        sv.offsetDescendantRectToMyCoords(saveBtn, r)
+                        sv.smoothScrollTo(0, (r.top - Ui.dp(this, 80)).coerceAtLeast(0))
+                    }
+                    saveBtn.requestFocus()
+                }
             }
             waitingRow(card, "watching for your database link")
         }

@@ -37,6 +37,7 @@ class SetupActivity : Activity() {
     internal lateinit var body: LinearLayout
     private var refreshAutoToggle: (() -> Unit)? = null
     internal var currentStep = -1 // -1 = first unfinished step
+    internal var focusFbSaveBtn = false
     @Volatile private var resumed = false
 
     // 3-second auto-check (owner's design): while the wizard is
@@ -575,6 +576,10 @@ class SetupActivity : Activity() {
                 if (firstOpen >= 0 && currentStep <= firstOpen)
                     currentStep = firstOpen
                 else if (firstOpen < 0) currentStep = 5
+                if (prevStep == 4 && currentStep == 5 &&
+                    st.fbUrl != null && !st.done(SetupState.STEP_FIREBASE)) {
+                    focusFbSaveBtn = true
+                }
                 if (currentStep != prevStep) show()
                 // The user is in the browser doing the step —
                 // a notification alone left them sitting there

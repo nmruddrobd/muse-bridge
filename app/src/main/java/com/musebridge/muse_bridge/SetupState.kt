@@ -134,7 +134,6 @@ object SetupState {
         st.unmark(
             STEP_SCRIPT, STEP_UPLOADED, STEP_DEPLOYED, STEP_PING,
             STEP_SHEET, STEP_SEEDED,
-            STEP_FB_CONSOLE, STEP_FB_PROJECT, STEP_FB_DATABASE,
             STEP_FB_URL, STEP_FB_RULES, STEP_FIREBASE
         )
         st.sheetId = null
@@ -142,8 +141,6 @@ object SetupState {
         st.scriptUrl = null
         st.museToken = null
         st.scriptHash = null
-        st.fbProject = null
-        st.fbUrl = null
         save(ctx, st)
     }
 
