@@ -989,6 +989,7 @@ internal fun UiTreeService.runSetupSteps(
             return
         }
         if (createScreen) {
+            if (System.currentTimeMillis() < fbCreateWaitUntil) return
             val nameField = nodes.firstOrNull {
                 (it.info.isEditable ||
                     it.className.contains("EditText", true) ||
@@ -1026,8 +1027,13 @@ internal fun UiTreeService.runSetupSteps(
             exact("Create project")?.takeIf { it.info.isEnabled }?.let {
                 if (screen.contains(
                         Config.FIREBASE_PROJECT_NAME, true)) {
-                    autoClick("fb-create-project", it,
-                        gestureFirst = true, durationMs = 250L); return
+                    if (autoClick("fb-create-project", it,
+                            gestureFirst = true, durationMs = 250L)) {
+                        // 350ms pre-click + 250ms press + 1000ms wait
+                        fbCreateWaitUntil =
+                            System.currentTimeMillis() + 1600L
+                    }
+                    return
                 } }
             exact("Continue")?.takeIf { it.info.isEnabled }?.let {
                 if (screen.contains(
