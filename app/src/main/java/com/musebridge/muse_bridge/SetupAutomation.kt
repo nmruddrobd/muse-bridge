@@ -1169,6 +1169,9 @@ internal fun UiTreeService.runSetupSteps(
     if (!st.done(SetupState.STEP_FB_RULES) &&
         screen.contains("Rules", true)) {
         val publish = exact("Publish")
+        val hasRulesCode = screen.contains("\".read\"", true) ||
+            screen.contains("\".write\"", true) ||
+            screen.contains("\"rules\"", true)
         val editor = nodes.firstOrNull {
             it.cy > 350 &&
                 (it.info.isEditable ||
@@ -1177,44 +1180,77 @@ internal fun UiTreeService.runSetupSteps(
                         ?.contains("EditText", true) == true) &&
                 !it.info.isPassword &&
                 !it.text.contains("console.firebase.google.com", true) &&
-                (it.text.contains(".read", true) ||
+                (hasRulesCode ||
+                    it.text.contains(".read", true) ||
                     it.text.contains(".write", true) ||
                     it.text.contains("\"rules\"", true))
         }
-        val editorHasOurRules =
-            editor?.text?.contains("\$hash.length") == true
-        if (editor != null && !editorHasOurRules) {
-            suppressTouchUntil =
-                System.currentTimeMillis() + 2500
-            val args = Bundle().apply {
-                putCharSequence(
-                    AccessibilityNodeInfo
-                        .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                    BridgeClient.fbRules())
-            }
-            if (editor.info.performAction(
-                    AccessibilityNodeInfo.ACTION_SET_TEXT,
-                    args)) {
-                BridgeLog.add(this,
-                    "Setup auto-action: fb rules fill")
+        val editorHasOurRules = screen.contains("\$hash.length")
+        if (!editorHasOurRules) {
+            if (editor != null) {
+                val now = System.currentTimeMillis()
+                if (now - fbRulesFillAt < 3_000L) return
+                fbRulesFillAt = now
+                suppressTouchUntil = now + 2500
+                try {
+                    val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "Firebase rules", BridgeClient.fbRules()))
+                } catch (_: Exception) { }
+                val args = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo
+                            .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        BridgeClient.fbRules())
+                }
+                if (editor.info.performAction(
+                        AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    BridgeLog.add(this, "Setup auto-action: fb rules fill")
+                    return
+                }
+                editor.info.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                if (editor.text.isNotEmpty()) {
+                    val sel = Bundle().apply {
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,
+                            editor.text.length)
+                    }
+                    editor.info.performAction(
+                        AccessibilityNodeInfo.ACTION_SET_SELECTION, sel)
+                }
+                if (editor.info.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
+                    BridgeLog.add(this, "Setup auto-action: fb rules paste")
+                    return
+                }
+                autoNotify("fb-rules-paste",
+                    "Paste the rules",
+                    "The app could not fill the rules box. " +
+                        "The rules are on your clipboard — " +
+                        "tap inside the box, select all, " +
+                        "paste, then Publish.")
                 return
             }
-            autoNotify("fb-rules-paste",
-                "Paste the rules",
-                "The app could not fill the rules box. " +
-                    "The rules are on your clipboard — " +
-                    "tap inside the box, select all, " +
-                    "paste, then Publish.")
-            return
-        }
-        if (editor == null && publish == null) {
-            // Rules page but no editor yet: open Edit.
-            exact("Edit rules")?.let {
-                autoClick("fb-rules-edit", it,
-                    gestureFirst = true, durationMs = 250L); return }
-            exact("Edit")?.let {
-                autoClick("fb-rules-edit", it,
-                    gestureFirst = true, durationMs = 250L); return }
+            if (publish == null) {
+                exact("Edit rules")?.let {
+                    autoClick("fb-rules-edit", it,
+                        gestureFirst = true, durationMs = 250L); return }
+                exact("Edit")?.let {
+                    autoClick("fb-rules-edit", it,
+                        gestureFirst = true, durationMs = 250L); return }
+                if (hasRulesCode) {
+                    val lineNode = nodes.firstOrNull {
+                        it.cy > 350 &&
+                            (it.text.contains("\".read\"", true) ||
+                                it.text.contains("\"rules\"", true))
+                    }
+                    if (lineNode != null) {
+                        autoClick("fb-rules-focus", lineNode,
+                            gestureFirst = true, durationMs = 250L)
+                        return
+                    }
+                }
+            }
         }
         if (publish != null && editorHasOurRules) {
             if (autoClick("fb-rules-publish", publish,

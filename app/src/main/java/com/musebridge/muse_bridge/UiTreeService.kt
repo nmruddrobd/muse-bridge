@@ -799,6 +799,7 @@ class UiTreeService : AccessibilityService() {
     internal var fbCreateWaitUntil = 0L
     internal var fbDbNavAt = 0L
     internal var fbLockedTappedAt = 0L
+    internal var fbRulesFillAt = 0L
     private var lastZoomAt = 0L
     private var dialogWaitKey: String? = null
     private var dialogWaitAt = 0L
