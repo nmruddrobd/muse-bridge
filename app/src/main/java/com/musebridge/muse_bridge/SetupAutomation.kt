@@ -363,7 +363,19 @@ internal fun UiTreeService.runSetupSteps(
         if ((screen.contains("New project", true) ||
                 screen.contains("My Projects", true)) &&
             !screen.contains("doPost")) {
-            val execMenu = if (nameField == null && !hasCancelBtn)
+            val copyRow = nodes.firstOrNull {
+                it.cx > 0 && norm(it.text).equals(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
+            } ?: nodes.firstOrNull {
+                it.cx > 0 && it.text.startsWith(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
+            } ?: nodes.firstOrNull {
+                norm(it.text).equals(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
+            } ?: nodes.firstOrNull {
+                it.text.startsWith(
+                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true) }
+            val execMenu = if (nameField == null && !hasCancelBtn && copyRow == null)
                 nodes.firstOrNull {
                     norm(it.text).equals("Executions", true) &&
                         it.cy !in minHeaderY..maxHeaderY
@@ -387,7 +399,7 @@ internal fun UiTreeService.runSetupSteps(
                     "${Config.SCRIPT_PROJECT_NAME} -", true) }
             if (realRow != null) {
                 autoClick("list-real-longpress", realRow,
-                    gestureFirst = true, durationMs = 1500L); return
+                    gestureFirst = true, durationMs = 1000L); return
             }
             val renameMenu = if (nameField == null && !hasCancelBtn)
                 nodes.firstOrNull {
@@ -400,23 +412,11 @@ internal fun UiTreeService.runSetupSteps(
                 autoClick("list-rename-menu", renameMenu,
                     gestureFirst = true); return
             }
-            val copyRow = nodes.firstOrNull {
-                it.cx > 0 && norm(it.text).equals(
-                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
-            } ?: nodes.firstOrNull {
-                it.cx > 0 && it.text.startsWith(
-                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
-            } ?: nodes.firstOrNull {
-                norm(it.text).equals(
-                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true)
-            } ?: nodes.firstOrNull {
-                it.text.startsWith(
-                    "Copy of ${Config.SCRIPT_PROJECT_NAME}", true) }
             if (copyRow != null) {
                 copyHomeCheck = false; resetCopyListWait()
                 Store.remove(this, Store.K_COPY_CHECK)
                 autoClick("list-copy-longpress", copyRow,
-                    gestureFirst = true, durationMs = 1500L); return
+                    gestureFirst = true, durationMs = 1000L); return
             }
             if (copyHomeCheck || copyCheckArmed ||
                 st.done(SetupState.STEP_SCRIPT_API)) {
@@ -539,7 +539,7 @@ internal fun UiTreeService.runSetupSteps(
                     "${Config.SCRIPT_PROJECT_NAME} -", true) }
             if (row != null) {
                 autoClick("deploy-real-longpress", row,
-                    gestureFirst = true, durationMs = 1500L); return
+                    gestureFirst = true, durationMs = 1000L); return
             }
             // Script home without our project: wrong
             // account, or the copy is not here. Stop and

@@ -974,6 +974,8 @@ class UiTreeService : AccessibilityService() {
      *  60s cooldown + notice, then it retries. A different
      *  node, or the same ask after 15s, is a fresh attempt
      *  and resets the failure count. */
+    @Volatile private var gestureBusyUntil = 0L
+
     internal fun autoClick(key: String, node: ANode,
                           gestureFirst: Boolean = false,
                           durationMs: Long = 250L): Boolean {
@@ -987,6 +989,7 @@ class UiTreeService : AccessibilityService() {
         if (!isApiToggle && consentWords.any { t.contains(it) })
             return false
         val now = System.currentTimeMillis()
+        if (now < gestureBusyUntil) return false
         if (now < (autoCooldownUntil[key] ?: 0L)) return false
         // Screen fingerprint: same ask on a changed screen
         // is progress (e.g. Continue on the next page), same
@@ -1038,6 +1041,7 @@ class UiTreeService : AccessibilityService() {
             if ((gestureFirst || repeat) && canGesture) {
                 if (gesture(gx, gy, pressMs)) {
                     lastAutoGestureAt = fireAt
+                    gestureBusyUntil = fireAt + pressMs + 150L
                     method = "gesture"
                 }
             }
@@ -1051,6 +1055,7 @@ class UiTreeService : AccessibilityService() {
                 else if (canGesture &&
                     gesture(gx, gy, pressMs)) {
                     lastAutoGestureAt = fireAt
+                    gestureBusyUntil = fireAt + pressMs + 150L
                     method = "gesture"
                 }
             }
