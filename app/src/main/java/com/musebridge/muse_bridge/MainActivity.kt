@@ -135,9 +135,10 @@ class MainActivity : Activity() {
         Ui.text(card, "Is Termux installed?", 19f, p.text, bold = true).apply {
             gravity = Gravity.CENTER
         }
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
         Ui.text(card, "Muse Bridge uses Termux SSH on your phone. " +
             "Have you already installed Termux?\n" +
-            "(If No: download the arm64-v8a APK from GitHub Releases.)", 14.5f).apply {
+            "(If No: download the $abi or universal APK from GitHub Releases.)", 14.5f).apply {
             gravity = Gravity.CENTER
         }
         val dontAsk = android.widget.CheckBox(this).apply {
