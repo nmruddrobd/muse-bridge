@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
     steps:
       - name: Check out the repo
         uses: actions/checkout@v5
@@ -37,7 +39,7 @@ jobs:
             "platforms;android-36" "build-tools;36.0.0" >/dev/null 2>&1 || true
 
       - name: Decode the project keystore
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: env.HAS_KEYSTORE == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
@@ -62,7 +64,7 @@ jobs:
       # Certificate identity only (owner's request 2026-12-12):
       # DN, alias, validity, SHA-256 — never any password/secret.
       - name: Print signing certificate identity
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: env.HAS_KEYSTORE == 'true'
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -74,7 +76,7 @@ jobs:
             --print-certs app/build/outputs/apk/release/*.apk || true
 
       - name: 16 KB page-size check (native libraries)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: env.HAS_KEYSTORE == 'true'
         run: |
           for apk in app/build/outputs/apk/release/*.apk; do
             python3 tools/check_16kb.py "$apk"
