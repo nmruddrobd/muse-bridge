@@ -392,6 +392,7 @@ internal fun SetupActivity.firebaseCard() {
             lastFbError = null
             lastFbTestUrl = null
             fbFailCount = 0
+            fbConsoleAutoOpened = false
             currentStep = 5
             show()
         }
@@ -480,6 +481,10 @@ internal fun SetupActivity.firebaseCard() {
                 "open, the app notices by itself and moves on.")
             Ui.primaryButton(card, "Open Firebase console") {
                 openConsole()
+            }
+            if (SetupAutoToggle.sync(this) && !fbConsoleAutoOpened) {
+                fbConsoleAutoOpened = true
+                body.post { openConsole() }
             }
             waitingRow(card, "watching for the Firebase console")
             Ui.ghostButton(card, "Check — console is open ✓") {

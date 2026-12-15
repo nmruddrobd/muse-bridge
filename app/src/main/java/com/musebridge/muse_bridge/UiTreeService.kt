@@ -43,7 +43,7 @@ class UiTreeService : AccessibilityService() {
     // it still loads, then no further event fires (live,
     // 2026-12-13). Poll every 3s, but only while step 2 is
     // actually pending — Gmail picked and API not yet ON.
-    private val apiHandler =
+    internal val apiHandler =
         android.os.Handler(android.os.Looper.getMainLooper())
     private val apiPoll = object : Runnable {
         override fun run() {
