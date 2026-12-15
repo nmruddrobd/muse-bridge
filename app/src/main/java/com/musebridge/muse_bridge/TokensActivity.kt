@@ -350,6 +350,7 @@ class TokensActivity : Activity() {
             "and this message.", 13.5f)
         lateinit var msgBtn: android.widget.Button
         msgBtn = Ui.primaryButton(card, "Copy message for Muse") {
+            Store.put(this, "muse_pair_copied", "1")
             copyText("Muse Bridge pair",
                 "Connect to my Muse Bridge. Guide: " +
                 "https://gist.github.com/nmruddrobd/" +
@@ -400,6 +401,7 @@ class TokensActivity : Activity() {
             "Advanced: copy just the bridge URL + token, " +
                 "without the message.",
             "Copy pair") { b ->
+            Store.put(this, "muse_pair_copied", "1")
             copyText("Muse Bridge pair", "$url\n$token")
             b.text = "✓ Copied!"
             b.postDelayed({ b.text = "Copy pair" }, 1800)

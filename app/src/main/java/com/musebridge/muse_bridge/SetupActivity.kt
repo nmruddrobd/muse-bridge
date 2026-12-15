@@ -638,7 +638,11 @@ class SetupActivity : Activity() {
     private fun ensureCoachGuide() {
         if (coachGuide == null) {
             coachGuide = CoachGuide(this, body, delayMs = 12_000L) {
-                if (SetupState.firebaseReady(this)) return@CoachGuide null
+                val museDone = Store.get(this, "celebrated") == "1" ||
+                    Store.get(this, "muse_pair_copied") == "1"
+                if (SetupState.firebaseReady(this) && museDone) {
+                    return@CoachGuide null
+                }
                 val btns = mutableListOf<android.widget.Button>()
                 fun collect(v: android.view.View) {
                     if (v.visibility != android.view.View.VISIBLE) return
@@ -1314,8 +1318,10 @@ class SetupActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0,
                 Ui.dp(this@SetupActivity, 54), 1f)
             setOnClickListener {
-                if (currentStep == total - 1) finish()
-                else { currentStep++; show() }
+                if (currentStep == total - 1) {
+                    isEnabled = false
+                    CelebrationView.launch(this@SetupActivity) { finish() }
+                } else { currentStep++; show() }
             }
         }
         nav.addView(back); nav.addView(spacer); nav.addView(next)
