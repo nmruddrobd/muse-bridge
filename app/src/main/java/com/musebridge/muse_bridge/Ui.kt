@@ -161,6 +161,17 @@ object Ui {
             header.addView(burger, 0)
             activity.setContentView(drawerLayout)
         } else {
+            if (!activity.isTaskRoot) {
+                val back = TextView(activity).apply {
+                    text = "←"
+                    textSize = 24f
+                    contentDescription = "Back"
+                    setTextColor(p.accent)
+                    setPadding(0, 0, dp(activity, 16), 0)
+                    setOnClickListener { activity.finish() }
+                }
+                header.addView(back, 0)
+            }
             activity.setContentView(page)
         }
         return root
