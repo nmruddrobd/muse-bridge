@@ -395,7 +395,7 @@ class TokensActivity : Activity() {
             cBtn = Ui.ghostButton(c, btn) { go(cBtn) }
             cells.addView(c)
         }
-        cell(intArrayOf(p.surfaceAlt, p.surface), p.surfaceStroke,
+        cell(intArrayOf(p.surface, p.bgTop), p.surfaceStroke,
             "Pair only",
             "Advanced: copy just the bridge URL + token, " +
                 "without the message.",

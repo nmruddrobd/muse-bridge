@@ -115,7 +115,8 @@ class GuideActivity : Activity() {
                     }
                 } else {
                     Ui.ghostButton(card, "Download Termux") {
-                        startActivity(Intent(Intent.ACTION_VIEW,
+                        startActivity(android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
                             android.net.Uri.parse(
                                 "https://github.com/termux/termux-app/releases")))
                     }
