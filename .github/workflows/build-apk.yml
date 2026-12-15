@@ -5,6 +5,23 @@ name: Build APK
 # the same signature every time, so updates install over old builds.
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub Release?"
+        type: choice
+        default: "none"
+        options:
+          - "none"
+          - "release"
+          - "beta"
+  workflow_call:
+    inputs:
+      publish:
+        type: string
+        default: "none"
+      tag_name:
+        type: string
+        default: ""
   pull_request:
     branches: [main]
     paths:
@@ -99,13 +116,15 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: >
+          (github.event_name == 'workflow_dispatch' && inputs.publish != 'none') ||
+          (github.event_name == 'workflow_call' && inputs.publish != 'none')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.ver.outputs.version }}
-          name: Muse Bridge v${{ steps.ver.outputs.version }}
+          tag_name: ${{ inputs.tag_name != '' && inputs.tag_name || format('v{0}{1}', steps.ver.outputs.version, inputs.publish == 'beta' && '-beta' || '') }}
+          name: Muse Bridge ${{ inputs.tag_name != '' && inputs.tag_name || format('v{0}{1}', steps.ver.outputs.version, inputs.publish == 'beta' && '-beta' || '') }}
           generate_release_notes: true
-          prerelease: ${{ contains(github.event.head_commit.message, 'beta') }}
+          prerelease: ${{ inputs.publish == 'beta' }}
           files: app/build/outputs/apk/release/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
