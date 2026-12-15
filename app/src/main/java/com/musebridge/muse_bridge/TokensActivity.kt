@@ -158,7 +158,7 @@ class TokensActivity : Activity() {
                 Store.put(this, Store.K_CALLER_KEY, key)
                 Ui.dialog(this, "One-time setup needed",
                     "Auto change needs ADB or Shizuku. Set one " +
-                        "up in Settings → Power, and run the " +
+                        "up in Permissions → Power, and run the " +
                         "watcher command once in Termux (Guide " +
                         "step 3). After that, account changes " +
                         "happen in the background.\n\nFor now " +

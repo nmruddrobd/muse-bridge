@@ -26,9 +26,9 @@ class WizardActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        body = Ui.screen(this, "Settings", "Bridge settings",
+        body = Ui.screen(this, "Permissions", "Bridge permissions",
             drawer = { side, layout ->
-                AppDrawer.build(this, side, layout, "Settings") })
+                AppDrawer.build(this, side, layout, "Permissions") })
         // Category tabs: Always-on / Control / Power
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL

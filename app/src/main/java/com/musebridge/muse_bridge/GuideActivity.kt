@@ -85,7 +85,7 @@ class GuideActivity : Activity() {
                 14.5f, p.success)
         } else {
             Ui.text(story, "💡 Tip: connect Shizuku or ADB first " +
-                "(Settings → Power) and your work becomes easy — " +
+                "(Permissions → Power) and your work becomes easy — " +
                 "the app can then set up Termux by itself.",
                 14f, p.accent)
         }
