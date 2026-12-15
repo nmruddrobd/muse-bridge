@@ -136,7 +136,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         Ui.text(card, "Muse Bridge uses Termux SSH on your phone. " +
-            "Have you already installed Termux?", 14.5f).apply {
+            "Have you already installed Termux?\n" +
+            "(If No: download the arm64-v8a APK from GitHub Releases.)", 14.5f).apply {
             gravity = Gravity.CENTER
         }
         val dontAsk = android.widget.CheckBox(this).apply {
@@ -971,6 +972,12 @@ class MainActivity : Activity() {
         // If it was ON, make sure the service is actually running
         // (e.g. after force-stop, opening the app restores it).
         if (setUp && BridgeService.isOn(this)) BridgeService.start(this)
+        if (intent.getBooleanExtra("open_update", false)) {
+            intent.removeExtra("open_update")
+            UpdateChecker.check(this, manual = true)
+        } else {
+            UpdateChecker.checkOnLaunch(this)
+        }
         if (signedIn) {
             signOutBtn.text = "Forget Gmail" +
                 (if (email != null) " ($email)" else "")

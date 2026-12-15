@@ -47,6 +47,10 @@ object Store {
     const val K_SELECTED_CALLER = "selected_caller" // account picked in Connect header dropdown
     const val K_CALLER_NAMES = "caller_names" // JSON label -> display name the owner saved
     const val K_CALLER_KEYS = "caller_keys" // JSON label -> public key, app keeps every account key
+    const val K_BETA_UPDATES = "beta_updates" // "1" = include prerelease builds
+    const val K_DISMISSED_UPDATE = "dismissed_update_tag" // tag dismissed with checkbox
+    const val K_UPDATE_LAST_CHECK = "update_last_check_at"
+    const val K_UPDATE_NOTIFIED_TAG = "update_notified_tag"
 
     // Speed (owner, 2026-12-13: settings tabs were slow):
     // every get() used to reload the KeyStore and decrypt

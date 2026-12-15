@@ -24,7 +24,9 @@ object SetupPackage {
         "(muse-bridge-setup.zip, downloaded from the app's " +
         "Connect Muse page): unzip it, read README-SETUP.md " +
         "first, install the skill, and set yourself up " +
-        "automatically before touching the phone."
+        "automatically before touching the phone. " +
+        "If muse-bridge-setup.zip is not attached yet, STOP and " +
+        "ask me to send muse-bridge-setup.zip before proceeding."
 
     /** Clear notification: download done, tap opens the
      *  Downloads folder in the file manager (owner 2026-12-14:

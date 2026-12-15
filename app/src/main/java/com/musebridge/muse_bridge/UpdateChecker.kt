@@ -1,0 +1,354 @@
+package com.musebridge.muse_bridge
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.view.Gravity
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
+
+/** Checks GitHub Releases for Muse Bridge updates, notifies on new releases,
+ *  and downloads + installs MuseBridge-release.apk via PackageInstaller. */
+object UpdateChecker {
+    private const val RELEASES_URL =
+        "https://api.github.com/repos/nmruddrobd/muse-bridge/releases?per_page=10"
+    private const val CHANNEL_ID = "updates"
+    private const val NOTIF_ID = 4201
+    private const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
+
+    data class ReleaseInfo(
+        val tag: String,
+        val name: String,
+        val notes: String,
+        val prerelease: Boolean,
+        val apkUrl: String,
+        val htmlUrl: String
+    )
+
+    @Volatile private var checking = false
+    @Volatile private var dialogShowing = false
+
+    fun currentVersion(ctx: Context): String = try {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0.0.0"
+    } catch (_: Exception) { "0.0.0" }
+
+    fun checkOnLaunch(activity: Activity) {
+        val last = Store.get(activity, Store.K_UPDATE_LAST_CHECK)?.toLongOrNull() ?: 0L
+        if (System.currentTimeMillis() - last < CHECK_INTERVAL_MS) return
+        check(activity, manual = false)
+    }
+
+    fun check(activity: Activity, manual: Boolean) {
+        if (checking) return
+        checking = true
+        thread {
+            val found = fetchLatest(activity)
+            checking = false
+            Store.put(activity, Store.K_UPDATE_LAST_CHECK,
+                System.currentTimeMillis().toString())
+            if (found != null) {
+                notifyIfNew(activity, found)
+            }
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (found == null) {
+                    if (manual) {
+                        Toast.makeText(activity,
+                            "You are on the latest version (v${currentVersion(activity)}).",
+                            Toast.LENGTH_SHORT).show()
+                    }
+                    return@runOnUiThread
+                }
+                val dismissed = Store.get(activity, Store.K_DISMISSED_UPDATE)
+                if (!manual && dismissed == found.tag) return@runOnUiThread
+                showDialog(activity, found)
+            }
+        }
+    }
+
+    private fun fetchLatest(ctx: Context): ReleaseInfo? {
+        val betaOn = Store.get(ctx, Store.K_BETA_UPDATES) == "1"
+        val cur = currentVersion(ctx)
+        val json = try {
+            val c = URL(RELEASES_URL).openConnection() as HttpURLConnection
+            c.setRequestProperty("Accept", "application/vnd.github+json")
+            c.setRequestProperty("User-Agent", "MuseBridge/$cur")
+            c.connectTimeout = 8000; c.readTimeout = 8000
+            if (c.responseCode !in 200..299) return null
+            c.inputStream.bufferedReader().readText()
+        } catch (_: Exception) { return null }
+
+        val arr = try { JSONArray(json) } catch (_: Exception) { return null }
+        var best: ReleaseInfo? = null
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optBoolean("draft", false)) continue
+            val pre = o.optBoolean("prerelease", false)
+            if (pre && !betaOn) continue
+            val tag = o.optString("tag_name", "").trim()
+            if (tag.isEmpty() || compareVersions(tag, cur) <= 0) continue
+            val assets = o.optJSONArray("assets")
+            var apkUrl = ""
+            if (assets != null) {
+                for (j in 0 until assets.length()) {
+                    val a = assets.optJSONObject(j) ?: continue
+                    val n = a.optString("name", "")
+                    if (n.endsWith(".apk", true)) {
+                        apkUrl = a.optString("browser_download_url", "")
+                        if (n.contains("release", true)) break
+                    }
+                }
+            }
+            if (apkUrl.isEmpty()) continue
+            val cand = ReleaseInfo(
+                tag = tag,
+                name = o.optString("name", tag).ifBlank { tag },
+                notes = o.optString("body", "").trim(),
+                prerelease = pre,
+                apkUrl = apkUrl,
+                htmlUrl = o.optString("html_url",
+                    "https://github.com/nmruddrobd/muse-bridge/releases")
+            )
+            if (best == null || compareVersions(cand.tag, best.tag) > 0) {
+                best = cand
+            }
+        }
+        return best
+    }
+
+    internal fun compareVersions(a: String, b: String): Int {
+        val pa = a.removePrefix("v").removePrefix("V")
+            .split(Regex("[^0-9]+")).filter { it.isNotEmpty() }
+            .map { it.toIntOrNull() ?: 0 }
+        val pb = b.removePrefix("v").removePrefix("V")
+            .split(Regex("[^0-9]+")).filter { it.isNotEmpty() }
+            .map { it.toIntOrNull() ?: 0 }
+        val max = maxOf(pa.size, pb.size)
+        for (i in 0 until max) {
+            val va = pa.getOrElse(i) { 0 }
+            val vb = pb.getOrElse(i) { 0 }
+            if (va != vb) return va.compareTo(vb)
+        }
+        return 0
+    }
+
+    private fun notifyIfNew(ctx: Context, rel: ReleaseInfo) {
+        if (Store.get(ctx, Store.K_UPDATE_NOTIFIED_TAG) == rel.tag) return
+        Store.put(ctx, Store.K_UPDATE_NOTIFIED_TAG, rel.tag)
+        try {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= 26) {
+                val ch = NotificationChannel(CHANNEL_ID, "App Updates",
+                    NotificationManager.IMPORTANCE_DEFAULT)
+                nm.createNotificationChannel(ch)
+            }
+            val intent = Intent(ctx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("open_update", true)
+            }
+            val pi = PendingIntent.getActivity(ctx, NOTIF_ID, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val label = if (rel.prerelease) "${rel.tag} (Beta)" else rel.tag
+            val b = if (Build.VERSION.SDK_INT >= 26)
+                android.app.Notification.Builder(ctx, CHANNEL_ID)
+            else @Suppress("DEPRECATION") android.app.Notification.Builder(ctx)
+            val n = b.setSmallIcon(R.drawable.ic_bridge_notif)
+                .setContentTitle("Muse Bridge $label available")
+                .setContentText("Tap to download and install the update.")
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(NOTIF_ID, n)
+        } catch (_: Exception) { }
+    }
+
+    private fun showDialog(activity: Activity, rel: ReleaseInfo) {
+        if (dialogShowing) return
+        dialogShowing = true
+        val p = Ui.palette(activity)
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.rounded(activity, p.surface, 22, p.surfaceStroke)
+            setPadding(Ui.dp(activity, 22), Ui.dp(activity, 20),
+                Ui.dp(activity, 22), Ui.dp(activity, 18))
+        }
+        val titleText = if (rel.prerelease)
+            "Beta update: ${rel.tag}" else "Update available: ${rel.tag}"
+        Ui.text(card, titleText, 19f, p.text, bold = true)
+        Ui.text(card, "Installed: v${currentVersion(activity)}", 13f, p.textDim)
+        val noteSummary = rel.notes.lineSequence().take(8).joinToString("\n").take(360)
+        if (noteSummary.isNotBlank()) {
+            Ui.text(card, noteSummary, 14f, p.text).apply {
+                setPadding(0, Ui.dp(activity, 10), 0, 0)
+            }
+        }
+        val statusTv = Ui.text(card, "", 13.5f, p.accent).apply {
+            setPadding(0, Ui.dp(activity, 8), 0, 0)
+        }
+        val dontRemind = CheckBox(activity).apply {
+            text = "Don't remind me for ${rel.tag}"
+            textSize = 13.5f
+            setTextColor(p.textDim)
+        }
+        card.addView(dontRemind)
+
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, Ui.dp(activity, 12), 0, 0)
+        }
+        val dlg = AlertDialog.Builder(activity)
+            .setView(card).setCancelable(true).create().apply {
+                window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setOnDismissListener { dialogShowing = false }
+            }
+        val laterBtn = Button(activity).apply {
+            text = "Later"; isAllCaps = false; textSize = 15f
+            setTextColor(p.text)
+            background = Ui.rounded(activity, p.bgTop, 14, p.surfaceStroke)
+            setOnClickListener {
+                if (dontRemind.isChecked) {
+                    Store.put(activity, Store.K_DISMISSED_UPDATE, rel.tag)
+                }
+                dlg.dismiss()
+            }
+        }
+        val updateBtn = Button(activity).apply {
+            text = "Update now"; isAllCaps = false; textSize = 15f
+            setTextColor(p.onAccent)
+            background = Ui.rounded(activity, p.accent, 14)
+        }
+        updateBtn.setOnClickListener {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !activity.packageManager.canRequestPackageInstalls()) {
+                statusTv.text = "Allow 'Install unknown apps' first, then tap Update now."
+                try {
+                    activity.startActivity(Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${activity.packageName}")))
+                } catch (_: Exception) { }
+                return@setOnClickListener
+            }
+            updateBtn.isEnabled = false
+            laterBtn.isEnabled = false
+            statusTv.text = "Downloading ${rel.tag}…"
+            downloadAndInstall(activity, rel, statusTv) { ok ->
+                activity.runOnUiThread {
+                    if (ok) {
+                        dlg.dismiss()
+                    } else {
+                        updateBtn.isEnabled = true
+                        laterBtn.isEnabled = true
+                    }
+                }
+            }
+        }
+        row.addView(laterBtn, LinearLayout.LayoutParams(0, Ui.dp(activity, 50), 1f)
+            .apply { setMargins(0, 0, Ui.dp(activity, 6), 0) })
+        row.addView(updateBtn, LinearLayout.LayoutParams(0, Ui.dp(activity, 50), 1f)
+            .apply { setMargins(Ui.dp(activity, 6), 0, 0, 0) })
+        card.addView(row, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
+        dlg.show()
+    }
+
+    private fun downloadAndInstall(
+        ctx: Context,
+        rel: ReleaseInfo,
+        statusTv: TextView,
+        done: (Boolean) -> Unit
+    ) {
+        thread {
+            try {
+                val c = URL(rel.apkUrl).openConnection() as HttpURLConnection
+                c.instanceFollowRedirects = true
+                c.connectTimeout = 15000; c.readTimeout = 30000
+                if (c.responseCode !in 200..299) {
+                    (ctx as? Activity)?.runOnUiThread {
+                        statusTv.text = "Download failed (HTTP ${c.responseCode})"
+                    }
+                    done(false); return@thread
+                }
+                val pi = ctx.packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(
+                    PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                val sid = pi.createSession(params)
+                val session = pi.openSession(sid)
+                val total = c.contentLength
+                var readTotal = 0L
+                session.openWrite("base.apk", 0, -1).use { out ->
+                    c.inputStream.use { inp ->
+                        val buf = ByteArray(16384)
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            readTotal += n
+                            if (total > 0) {
+                                val pct = ((readTotal * 100) / total).toInt()
+                                (ctx as? Activity)?.runOnUiThread {
+                                    statusTv.text = "Downloading… $pct%"
+                                }
+                            }
+                        }
+                    }
+                    session.fsync(out)
+                }
+                val cb = Intent(ctx, InstallReceiver::class.java)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                val pending = PendingIntent.getBroadcast(ctx, sid, cb, flags)
+                session.commit(pending.intentSender)
+                done(true)
+            } catch (e: Exception) {
+                (ctx as? Activity)?.runOnUiThread {
+                    statusTv.text = "Update failed: ${e.message ?: "network error"}"
+                }
+                done(false)
+            }
+        }
+    }
+
+    class InstallReceiver : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val status = intent.getIntExtra(
+                PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                val confirm = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                }
+                if (confirm != null) {
+                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try { context.startActivity(confirm) } catch (_: Exception) { }
+                }
+            } else if (status != PackageInstaller.STATUS_SUCCESS) {
+                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                Toast.makeText(context,
+                    "Install failed: ${msg ?: "error $status"}",
+                    Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}

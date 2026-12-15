@@ -88,7 +88,8 @@ object AppDrawer {
         item("Connect Muse", R.drawable.ic_key, TokensActivity::class.java)
         item("Usage", R.drawable.ic_chart, UsageActivity::class.java)
         item("Server", R.drawable.ic_terminal, ServerActivity::class.java)
-        item("Settings", R.drawable.ic_settings, WizardActivity::class.java)
+        item("Settings", R.drawable.ic_settings, SettingsActivity::class.java)
+        item("Permissions", R.drawable.ic_key, WizardActivity::class.java)
         item("Termux SSH guide", R.drawable.ic_terminal,
             GuideActivity::class.java)
 

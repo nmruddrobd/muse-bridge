@@ -1,0 +1,86 @@
+package com.musebridge.muse_bridge
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.Switch
+import android.widget.Toast
+
+/** App Settings: auto-update preferences, beta channel toggle,
+ *  permissions shortcut, and setup reset. */
+class SettingsActivity : Activity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val p = Ui.palette(this)
+        val root = Ui.screen(this, "Settings", "Updates & preferences",
+            drawer = { side, layout ->
+                AppDrawer.build(this, side, layout, "Settings")
+            })
+
+        val updCard = Ui.card(root)
+        Ui.label(updCard, "App updates")
+        Ui.text(updCard, "Installed version: v${UpdateChecker.currentVersion(this)}",
+            15f, p.text, bold = true)
+        Ui.text(updCard, "Stable releases always notify you when a new version " +
+            "is published. Turn on Beta updates below if you also want early test builds.",
+            13.5f, p.textDim)
+
+        val betaRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, Ui.dp(this@SettingsActivity, 12),
+                0, Ui.dp(this@SettingsActivity, 12))
+        }
+        val betaLabel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        Ui.text(betaLabel, "Receive beta updates", 15.5f, p.text, bold = true)
+        Ui.text(betaLabel, "Include pre-release builds when checking",
+            13f, p.textDim)
+        val betaSwitch = Switch(this).apply {
+            isChecked = Store.get(this@SettingsActivity, Store.K_BETA_UPDATES) == "1"
+            setOnCheckedChangeListener { _, isChecked ->
+                Store.put(this@SettingsActivity, Store.K_BETA_UPDATES,
+                    if (isChecked) "1" else "0")
+                Store.remove(this@SettingsActivity, Store.K_UPDATE_LAST_CHECK)
+            }
+        }
+        betaRow.addView(betaLabel)
+        betaRow.addView(betaSwitch)
+        updCard.addView(betaRow)
+
+        Ui.primaryButton(updCard, "Check for updates now") {
+            UpdateChecker.check(this, manual = true)
+        }
+
+        val permCard = Ui.card(root)
+        Ui.label(permCard, "Device & permissions")
+        Ui.text(permCard, "Autostart, battery optimization, Shizuku, and ADB.",
+            14f, p.textDim)
+        Ui.ghostButton(permCard, "Open Power & Permissions") {
+            startActivity(Intent(this, WizardActivity::class.java))
+        }
+
+        val resetCard = Ui.card(root)
+        Ui.label(resetCard, "Bridge setup")
+        Ui.text(resetCard, "Re-run setup steps from the beginning without " +
+            "deleting your Google or Firebase projects.", 14f, p.textDim)
+        Ui.ghostButton(resetCard, "Reset setup progress") {
+            Ui.dialog(this, "Reset setup progress?",
+                "This clears local setup ticks on this phone so you can " +
+                    "re-verify or rebuild from step 1.",
+                "Reset", {
+                    val st = SetupState.load(this)
+                    SetupState.resetFromScript(this, st)
+                    SetupState.resetFirebase(this, SetupState.load(this))
+                    Toast.makeText(this, "Setup progress reset",
+                        Toast.LENGTH_SHORT).show()
+                }, "Cancel", {})
+        }
+    }
+}

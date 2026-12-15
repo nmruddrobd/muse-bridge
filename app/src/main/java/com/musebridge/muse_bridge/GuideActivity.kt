@@ -154,14 +154,28 @@ class GuideActivity : Activity() {
                     }
                 }
                 val next = Ui.card(root)
-                Ui.label(next, "Next: connect Muse")
-                Ui.text(next, "Your pair (bridge URL + token) " +
-                    "lives on the Connect Muse page — give it " +
-                    "to Muse from there, with the setup zip.")
-                Ui.primaryButton(next, "Open Connect Muse") {
-                    startActivity(android.content.Intent(
-                        this@GuideActivity,
-                        TokensActivity::class.java))
+                val bridgeReady = Store.isSetUp(this@GuideActivity) &&
+                    SetupState.firebaseReady(this@GuideActivity)
+                if (!bridgeReady) {
+                    Ui.label(next, "Next: set up Bridge")
+                    Ui.text(next, "Now that Termux is ready, build your " +
+                        "Google bridge (steps 1–6). At the end you will " +
+                        "get the pair and setup zip for Muse.")
+                    Ui.primaryButton(next, "Open Bridge Setup →") {
+                        startActivity(android.content.Intent(
+                            this@GuideActivity,
+                            SetupActivity::class.java))
+                    }
+                } else {
+                    Ui.label(next, "Next: connect Muse")
+                    Ui.text(next, "Your pair (bridge URL + token) " +
+                        "lives on the Connect Muse page — give it " +
+                        "to Muse from there, with the setup zip.")
+                    Ui.primaryButton(next, "Open Connect Muse") {
+                        startActivity(android.content.Intent(
+                            this@GuideActivity,
+                            TokensActivity::class.java))
+                    }
                 }
             }
         }

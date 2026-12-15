@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
@@ -35,6 +36,7 @@
         <activity android:name=".GuideActivity" android:exported="false" />
         <activity android:name=".SetupActivity" android:exported="false" />
         <activity android:name=".WizardActivity" android:exported="false" />
+        <activity android:name=".SettingsActivity" android:exported="false" />
         <activity android:name=".ServerActivity" android:exported="false" />
         <service
             android:name=".BridgeService"
@@ -69,10 +71,11 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/ui_tree_service" />
         </service>
-    <receiver android:name=".AdbPairing$Receiver" android:exported="false">
+        <receiver android:name=".AdbPairing$Receiver" android:exported="false">
             <intent-filter>
                 <action android:name="com.musebridge.muse_bridge.ADB_CODE" />
             </intent-filter>
         </receiver>
+        <receiver android:name=".UpdateChecker$InstallReceiver" android:exported="false" />
     </application>
 </manifest>
