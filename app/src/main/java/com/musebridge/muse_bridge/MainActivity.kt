@@ -21,6 +21,7 @@ class MainActivity : Activity() {
     private lateinit var legendBox: LinearLayout
     private var sshAwake: Boolean? = null
     private lateinit var journeyViews: HomeJourneyCard.Views
+    private var coachGuide: CoachGuide? = null
     private var callerAlive: Boolean? = null
     private var firebaseOk: Boolean? = null
     private var sheetOk: Boolean? = null
@@ -67,6 +68,17 @@ class MainActivity : Activity() {
 
         // — 3-step journey bar + 1-tap diagnostic —
         journeyViews = HomeJourneyCard.build(this, root) { refreshMap() }
+        coachGuide = CoachGuide(this, root, delayMs = 12_000L) {
+            when {
+                !Store.hasEmail(this) ->
+                    primaryBtn to "Pick your Gmail first to start setup."
+                !Store.isSetUp(this) || !SetupState.firebaseReady(this) ->
+                    primaryBtn to "Continue setting up your Google + Firebase bridge."
+                sshAwake != true ->
+                    journeyViews.steps[0] to "Wake up Termux SSH so Muse can reach this phone."
+                else -> null
+            }
+        }
 
         // — Hero —
         val hero = Ui.card(root)
@@ -894,6 +906,11 @@ class MainActivity : Activity() {
         next(0)
     }
 
+    override fun onPause() {
+        coachGuide?.stop()
+        super.onPause()
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == EmailPicker.REQ_PICK_EMAIL) {
@@ -992,6 +1009,7 @@ class MainActivity : Activity() {
             signOutBtn.text = "Forget Gmail" +
                 (if (email != null) " ($email)" else "")
         }
+        coachGuide?.start()
 
         refreshMap()
         autoEnableUiControl()

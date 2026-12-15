@@ -39,6 +39,7 @@ class SetupActivity : Activity() {
     internal var currentStep = -1 // -1 = first unfinished step
     internal var focusFbSaveBtn = false
     internal var fbConsoleAutoOpened = false
+    private var coachGuide: CoachGuide? = null
     @Volatile private var resumed = false
 
     // 3-second auto-check (owner's design): while the wizard is
@@ -639,6 +640,25 @@ class SetupActivity : Activity() {
         if (intent.hasExtra("goto_step"))
             currentStep = intent.getIntExtra("goto_step", currentStep)
         show()
+        if (coachGuide == null) {
+            coachGuide = CoachGuide(this, body, delayMs = 12_000L) {
+                if (SetupState.firebaseReady(this)) return@CoachGuide null
+                var firstBtn: android.widget.Button? = null
+                fun findBtn(v: android.view.View) {
+                    if (firstBtn != null || v.visibility != android.view.View.VISIBLE) return
+                    if (v is android.widget.Button && v.isEnabled && v.text != "← Back") {
+                        firstBtn = v; return
+                    }
+                    if (v is android.view.ViewGroup) {
+                        for (i in 0 until v.childCount) findBtn(v.getChildAt(i))
+                    }
+                }
+                findBtn(body)
+                val b = firstBtn ?: return@CoachGuide null
+                b to "Tap \"${b.text}\" to continue this step."
+            }
+        }
+        coachGuide?.start()
     }
 
     override fun onResume() {
@@ -770,6 +790,7 @@ class SetupActivity : Activity() {
     }
 
     override fun onPause() {
+        coachGuide?.stop()
         resumed = false
         super.onPause()
     }
@@ -1162,6 +1183,7 @@ class SetupActivity : Activity() {
         finishShow(listOf(c1, cApi, cScript, c3, c4, cFast),
             listOf(true, apiOn, scriptDone, deployDone, live,
                 st.done(SetupState.STEP_FIREBASE)))
+        coachGuide?.reset()
     }
 
     /** Wizard frame (owner's design): all step numbers on top, the
