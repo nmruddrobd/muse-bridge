@@ -131,13 +131,20 @@ internal fun UiTreeService.runSetupSteps(
         }
     }
 
+    // Strict phase lock: only ONE phase runs per cycle so a change in
+    // one step cannot accidentally trigger another step's actions.
+    val step3Active = !live &&
+        (st.done(SetupState.STEP_SCRIPT_API) || copyCheckArmed) &&
+        !st.done(SetupState.STEP_SCRIPT) &&
+        st.scriptUrl == null
+    val step4Active = !live &&
+        st.done(SetupState.STEP_SCRIPT) &&
+        !st.done(SetupState.STEP_DEPLOYED) &&
+        st.scriptUrl == null
+
     // Step 3 — owner sequence (plan 2026-12-13): home
     // check first; neither project there -> Make-a-copy
-    if (!live &&
-        (st.done(SetupState.STEP_SCRIPT_API) ||
-            copyCheckArmed) &&
-        !st.done(SetupState.STEP_SCRIPT) &&
-        st.scriptUrl == null) {
+    if (step3Active) {
         // Zoom-out rule (owner 2026-12-13):
         // - after signed-in OK / template overview: max 3
         // - copy editor (no dialog): zoom out until BOTH
@@ -442,32 +449,15 @@ internal fun UiTreeService.runSetupSteps(
                 return
             }
         }
-        // Hold the cycle only on step-3 screens; other
-        // screens fall through to later steps. A
-        // "Make a copy" button on screen is ignored.
-        if (onTemplate ||
-            screen.contains("My Projects", true) ||
-            screen.contains("New project", true) ||
-            screen.contains(
-                "Copy of ${Config.SCRIPT_PROJECT_NAME}"))
-            return
+        return
     }
 
-    // Owner rule (2026-12-15): on .../executions page before Deploy,
-    // zoom out 2x at the top side using zoomOutBelowBar() (even if
-    // STEP_SCRIPT hasn't finished ticking yet).
-    if (!live && !st.done(SetupState.STEP_DEPLOYED) &&
-        st.scriptUrl == null) {
+    // Step 4: deploy selections. Consent stops above.
+    if (step4Active) {
         val onExecutions = screen.contains("/executions", true) ||
             (screen.contains("Executions", true) &&
                 !screen.contains("My Projects", true))
         if (onExecutions && zoomGateMax("executions-page", 2)) return
-    }
-
-    // Step 4: deploy selections. Consent stops above.
-    if (!live && st.done(SetupState.STEP_SCRIPT) &&
-        !st.done(SetupState.STEP_DEPLOYED) &&
-        st.scriptUrl == null) {
         // Zoom out x3 first (owner): code markers must
         // not gate Deploy; name+Deploy still show.
         val inEditor = inAppsScriptEditor &&
