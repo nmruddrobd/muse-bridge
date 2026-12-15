@@ -304,20 +304,49 @@ class TokensActivity : Activity() {
         val url = Store.get(this, Store.K_SCRIPT_URL) ?: return
         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return
         val p = Ui.palette(this)
-        val card = Ui.card(body)
-        Ui.label(card, "Connect your Muse — 2 steps")
+        val outer = Ui.card(body)
+        val museConnected = Store.get(this, "celebrated") == "1" &&
+            SetupState.firebaseReady(this) && !BridgeClient.tokenExpired(this)
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val headLbl = android.widget.TextView(this).apply {
+            text = if (museConnected) "SETUP & PAIR (MUSE CONNECTED ✓)"
+                   else "CONNECT YOUR MUSE — 2 STEPS"
+            textSize = 11.5f
+            letterSpacing = 0.16f
+            setTextColor(p.accent)
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium", android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val toggleBtn = android.widget.TextView(this).apply {
+            text = if (museConnected) "Show ▾" else "Hide ▴"
+            textSize = 12.5f
+            setTextColor(p.accent)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(Ui.dp(this@TokensActivity, 10), Ui.dp(this@TokensActivity, 4),
+                Ui.dp(this@TokensActivity, 10), Ui.dp(this@TokensActivity, 4))
+            background = Ui.rounded(this@TokensActivity, p.surface, 12, p.surfaceStroke)
+        }
+        headRow.addView(headLbl)
+        headRow.addView(toggleBtn)
+        outer.addView(headRow)
+
         if (!SetupState.firebaseReady(this)) {
-            Ui.text(card, "⚠ Pair incomplete — Firebase is not " +
+            Ui.text(outer, "⚠ Pair incomplete — Firebase is not " +
                 "ready yet, so this pair cannot be used. Finish " +
                 "setup step 6 (Firebase) first; then copy opens " +
                 "here.", 15f, p.error, bold = true)
-            Ui.primaryButton(card, "Finish setup (step 6 · Firebase)") {
+            Ui.primaryButton(outer, "Finish setup (step 6 · Firebase)") {
                 startActivity(android.content.Intent(this,
                     SetupActivity::class.java))
             }
         }
         if (fbLive != true) {
-            Ui.text(card, when (fbLive) {
+            Ui.text(outer, when (fbLive) {
                 false -> "⚠ Pair hidden — Firebase refused the " +
                     "live test just now. Fix step 6.5 (rules), " +
                     "then come back; copy opens when the test " +
@@ -326,12 +355,25 @@ class TokensActivity : Activity() {
                     "visible; copy works once the test passes."
             }, 15f, p.error, bold = true)
             if (fbLive == false)
-                Ui.primaryButton(card,
+                Ui.primaryButton(outer,
                     "Fix Firebase (setup step 6)") {
                     startActivity(android.content.Intent(this,
                         SetupActivity::class.java)
                         .putExtra("goto_step", 5))
                 }
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (museConnected) android.view.View.GONE
+                         else android.view.View.VISIBLE
+        }
+        outer.addView(card)
+        headRow.setOnClickListener {
+            val show = card.visibility != android.view.View.VISIBLE
+            card.visibility = if (show) android.view.View.VISIBLE
+                              else android.view.View.GONE
+            toggleBtn.text = if (show) "Hide ▴" else "Show ▾"
         }
         Ui.text(card, "✓ Setup complete — bridge live, " +
             "Firebase ready. Hand Muse over in " +
