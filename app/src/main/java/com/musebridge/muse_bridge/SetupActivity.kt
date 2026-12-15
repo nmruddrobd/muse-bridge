@@ -251,13 +251,20 @@ class SetupActivity : Activity() {
             screen.contains("console.firebase.google.com") ||
             (screen.contains("Firebase") &&
                 screen.contains(Config.FIREBASE_PROJECT_NAME))
-        val fbProjectSeen = screen.contains("Project overview") ||
+        val creatingProject = screen.contains("Create a project", true) ||
+            screen.contains("Firebase terms", true) ||
+            screen.contains("Preparing your project", true) ||
+            screen.contains("Finishing up", true)
+        val fbProjectSeen = !creatingProject && (
+            screen.contains("Project overview") ||
             screen.contains("Your project is ready") ||
+            screen.contains("Your Firebase project is ready") ||
             (screen.contains(Config.FIREBASE_PROJECT_NAME) &&
                 (screen.contains("Realtime Database") ||
                     screen.contains("Build") ||
                     screen.contains("Project shortcuts") ||
-                    screen.contains("console.firebase.google.com")))
+                    Regex("""console\.firebase\.google\.com/(?:u/\d+/)?project/[a-z0-9-]+""",
+                        RegexOption.IGNORE_CASE).containsMatchIn(screen))))
         val fbDatabaseSeen = anyFbUrl != null ||
             (screen.contains("Realtime Database") &&
                 screen.contains("Rules") && screen.contains("Data"))
