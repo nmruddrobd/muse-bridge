@@ -121,19 +121,37 @@ class WizardActivity : Activity() {
         }
 
         // Per-tool toggles: shell is OFF until the user turns it on.
-        fun toolRow(title: String, key: String, defaultOn: Boolean) {
-            row(title, "Tap to turn " +
-                if ((Store.get(this, key) ?: if (defaultOn) "1" else "0") == "1")
-                    "OFF" else "ON",
-                { (Store.get(this, key) ?: if (defaultOn) "1" else "0") == "1" }) {
-                val cur = Store.get(this, key) ?: if (defaultOn) "1" else "0"
-                Store.put(this, key, if (cur == "1") "0" else "1")
-                refreshStates()
+        fun toolRow(title: String, desc: String, key: String, defaultOn: Boolean) {
+            val p = Ui.palette(this)
+            val card = Ui.card(section, marginBottom = 14)
+            val h = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
             }
+            val left = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            Ui.text(left, title, 16f, p.text, bold = true)
+            Ui.text(left, desc, 13f, p.textDim)
+            val sw = android.widget.Switch(this).apply {
+                isChecked = (Store.get(this@WizardActivity, key)
+                    ?: if (defaultOn) "1" else "0") == "1"
+                setOnCheckedChangeListener { _, checked ->
+                    Store.put(this@WizardActivity, key,
+                        if (checked) "1" else "0")
+                    refreshStates()
+                }
+            }
+            h.addView(left)
+            h.addView(sw)
+            card.addView(h)
+            card.setOnClickListener { sw.toggle() }
         }
-        toolRow("Tool · Tap & swipe", "tool_tap", true)
-        toolRow("Tool · Type text", "tool_type", true)
-        toolRow("Tool · Shell commands (power)", "tool_shell", false)
+        toolRow("Tool · Tap & swipe", "Allow tapping and scrolling on screen.", "tool_tap", true)
+        toolRow("Tool · Type text", "Allow typing text into fields.", "tool_type", true)
+        toolRow("Tool · Shell commands (power)", "Allow shell access via Shizuku or ADB.", "tool_shell", false)
 
         section = newSection()
         // Power tabs (owner's design): Shizuku | ADB side by
