@@ -797,6 +797,7 @@ class UiTreeService : AccessibilityService() {
     internal var lastHomeForRenameAt = 0L
     internal var fbPublishReturnAt = 0L
     internal var fbCreateWaitUntil = 0L
+    internal var fbDbNavAt = 0L
     private var lastZoomAt = 0L
     private var dialogWaitKey: String? = null
     private var dialogWaitAt = 0L

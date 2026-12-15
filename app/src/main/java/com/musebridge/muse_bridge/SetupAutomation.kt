@@ -867,6 +867,16 @@ internal fun UiTreeService.runSetupSteps(
         st.mark(SetupState.STEP_FB_PROJECT)
         SetupState.save(this, st)
     }
+    // Even if STEP_FB_PROJECT was ticked early, still tap Continue on
+    // "Your Firebase project is ready" so we reach Project overview.
+    if (!st.done(SetupState.STEP_FB_DATABASE) &&
+        (screen.contains("Your Firebase project is ready", true) ||
+            screen.contains("Your project is ready", true))) {
+        exact("Continue")?.takeIf { it.info.isEnabled }?.let {
+            autoClick("fb-ready-continue", it,
+                gestureFirst = true, durationMs = 250L); return
+        }
+    }
     if (!st.done(SetupState.STEP_FB_PROJECT) &&
         screen.contains("Firebase", true) &&
         !screen.contains("Project overview", true) &&
@@ -1048,6 +1058,22 @@ internal fun UiTreeService.runSetupSteps(
         st.mark(SetupState.STEP_FB_CONSOLE)
         st.mark(SetupState.STEP_FB_PROJECT)
         SetupState.save(this, st)
+    }
+    // 6.2 -> 6.3 auto-navigate: once on Project overview, open
+    // Realtime Database directly instead of sitting idle.
+    if (st.done(SetupState.STEP_FB_PROJECT) &&
+        !st.done(SetupState.STEP_FB_DATABASE) &&
+        screen.contains("Project overview", true) &&
+        !screen.contains("Realtime Database", true) &&
+        !screen.contains("Set up database", true)) {
+        val pid = st.fbProject ?: BridgeClient.fbProjectId(st.fbUrl)
+        val now = System.currentTimeMillis()
+        if (pid != null && now - fbDbNavAt >= 15_000L) {
+            fbDbNavAt = now
+            BridgeLog.add(this, "Setup auto-action: open Realtime Database ($pid)")
+            openUrlFromService(BridgeClient.fbDatabaseLink(pid))
+            return
+        }
     }
     // 6.3 database creation sequence; Data+Rules tabs
     // on the database page are proof it exists.

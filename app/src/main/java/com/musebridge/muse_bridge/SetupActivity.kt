@@ -255,11 +255,11 @@ class SetupActivity : Activity() {
         val creatingProject = screen.contains("Create a project", true) ||
             screen.contains("Firebase terms", true) ||
             screen.contains("Preparing your project", true) ||
-            screen.contains("Finishing up", true)
+            screen.contains("Finishing up", true) ||
+            screen.contains("Your project is ready", true) ||
+            screen.contains("Your Firebase project is ready", true)
         val fbProjectSeen = !creatingProject && (
             screen.contains("Project overview") ||
-            screen.contains("Your project is ready") ||
-            screen.contains("Your Firebase project is ready") ||
             (screen.contains(Config.FIREBASE_PROJECT_NAME) &&
                 (screen.contains("Realtime Database") ||
                     screen.contains("Build") ||
