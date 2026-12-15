@@ -122,6 +122,7 @@ class SetupActivity : Activity() {
             return
         }
         show()
+        ensureCoachGuide()
         Ui.animateIn(root)
         handler.post(autoCheck)
         // Step 1 (fix 2026-12-13): no Gmail picked yet —
@@ -634,31 +635,40 @@ class SetupActivity : Activity() {
         }
     }
 
+    private fun ensureCoachGuide() {
+        if (coachGuide == null) {
+            coachGuide = CoachGuide(this, body, delayMs = 12_000L) {
+                if (SetupState.firebaseReady(this)) return@CoachGuide null
+                val btns = mutableListOf<android.widget.Button>()
+                fun collect(v: android.view.View) {
+                    if (v.visibility != android.view.View.VISIBLE) return
+                    if (v is android.widget.Button && v.isEnabled) btns.add(v)
+                    if (v is android.view.ViewGroup) {
+                        for (i in 0 until v.childCount) collect(v.getChildAt(i))
+                    }
+                }
+                collect(body)
+                val skip = setOf("← Back", "Back to home", "Use a different Gmail")
+                val avail = btns.filter { it.text?.toString() !in skip }
+                val b = avail.firstOrNull {
+                    it.text?.toString()?.contains("Recover my existing setup", true) == true
+                } ?: avail.firstOrNull {
+                    val t = it.text?.toString() ?: ""
+                    t == "Next →" || t == "Finish ✓" || t.startsWith("Continue to Connect Muse")
+                } ?: avail.firstOrNull() ?: return@CoachGuide null
+                b to "Tap \"${b.text}\" to continue this step."
+            }
+        }
+        coachGuide?.start()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.hasExtra("goto_step"))
             currentStep = intent.getIntExtra("goto_step", currentStep)
         show()
-        if (coachGuide == null) {
-            coachGuide = CoachGuide(this, body, delayMs = 12_000L) {
-                if (SetupState.firebaseReady(this)) return@CoachGuide null
-                var firstBtn: android.widget.Button? = null
-                fun findBtn(v: android.view.View) {
-                    if (firstBtn != null || v.visibility != android.view.View.VISIBLE) return
-                    if (v is android.widget.Button && v.isEnabled && v.text != "← Back") {
-                        firstBtn = v; return
-                    }
-                    if (v is android.view.ViewGroup) {
-                        for (i in 0 until v.childCount) findBtn(v.getChildAt(i))
-                    }
-                }
-                findBtn(body)
-                val b = firstBtn ?: return@CoachGuide null
-                b to "Tap \"${b.text}\" to continue this step."
-            }
-        }
-        coachGuide?.start()
+        ensureCoachGuide()
     }
 
     override fun onResume() {
@@ -674,6 +684,7 @@ class SetupActivity : Activity() {
             return
         }
         show()
+        ensureCoachGuide()
         liveVerifySetup()
     }
 
