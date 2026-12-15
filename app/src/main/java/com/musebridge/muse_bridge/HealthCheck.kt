@@ -212,18 +212,23 @@ object HealthCheck {
             !BridgeService.isRunning() &&
             SystemClock.elapsedRealtime() < 15 * 60 * 1000 &&
             lastBootReturn < bootAt
+        val isMiui = android.os.Build.MANUFACTURER.equals("Xiaomi", true) ||
+            android.os.Build.BRAND.equals("Redmi", true) ||
+            android.os.Build.BRAND.equals("POCO", true)
         out += Item(AUTOSTART, "Autostart (MIUI)", when {
+            !isMiui -> Status.UNKNOWN
             bootSuspect -> Status.BROKEN
             autoSeen == "off" -> Status.BROKEN
             autoSeen == "on" && now - autoAt > STALE_MS -> Status.STALE
             autoSeen == "on" -> Status.OK
             else -> Status.UNKNOWN
         }, when {
+            !isMiui -> "non-MIUI device — check background autostart in phone settings"
             bootSuspect -> "bridge did not come back after reboot" +
                 " — Autostart suspected, tap to check"
-            autoSeen == "off" -> "OFF — tap to fix"
-            autoSeen == "on" -> "ON — " + ageText(autoAt) +
-                if (now - autoAt > STALE_MS) ", tap to re-check" else ""
+            autoSeen == "off" -> "last seen OFF — tap to fix"
+            autoSeen == "on" -> "last seen ON (" + ageText(autoAt) +
+                ") — tap to re-check"
             else -> "not verified yet — tap to open MIUI screen"
         }, autoAt, Fix.AUTOSTART)
 

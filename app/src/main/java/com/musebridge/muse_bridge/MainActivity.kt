@@ -740,6 +740,8 @@ class MainActivity : Activity() {
         item("Server", R.drawable.ic_terminal) {
             startActivity(Intent(this, ServerActivity::class.java)) }
         item("Settings", R.drawable.ic_settings) {
+            startActivity(Intent(this, SettingsActivity::class.java)) }
+        item("Permissions", R.drawable.ic_key) {
             startActivity(Intent(this, WizardActivity::class.java)) }
         item("Termux SSH guide", R.drawable.ic_terminal) {
             startActivity(Intent(this, GuideActivity::class.java)) }

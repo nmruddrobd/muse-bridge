@@ -1008,30 +1008,14 @@ class SetupActivity : Activity() {
                 "existing project instead (fallback below). Only " +
                 "make a copy if there is none at all.",
                 15f, p.error, bold = true)
-            Ui.text(cScript, "One tap makes your own copy of the " +
-                "bridge script in your account — the code comes " +
-                "with it, nothing to paste:")
+            Ui.text(cScript, "Tap “Make a copy in my account” below — " +
+                "the app checks your list under $email, makes one copy, " +
+                "and renames it to “${Config.SCRIPT_PROJECT_NAME}”.",
+                14.5f, p.text)
             val scriptSteps = listOf(
-                "Tap “Make a copy in my account” below — " +
-                "the app first checks your file list " +
-                "under $email: if \"Muse Bridge\" is " +
-                "already there it opens that instead of " +
-                "copying again. If Google asks you to " +
-                "sign in, sign in as $email.",
-                "Google makes your copy. If a name box " +
-                "appears, name it exactly " +
-                "“${Config.SCRIPT_PROJECT_NAME}”. If " +
-                "“unable to open the file” appears, do " +
-                "nothing — your copy was still made, and " +
-                "the app finds it by itself. Never tap " +
-                "copy again; that would make a duplicate.",
-                "Your own copy opens with the bridge code " +
-                "already inside. Nothing to paste, nothing to save.",
-                "Stay on your copy's editor a moment — once " +
-                "its name is exactly \"Muse Bridge\", the " +
-                "app ticks step 3 by " +
-                "itself. The check button below only ticks " +
-                "after the app has seen your copy."
+                "Sign in as $email if Google asks.",
+                "If “unable to open” appears, wait — the app recovers it.",
+                "Once renamed to “Muse Bridge”, step 3 ticks automatically."
             )
             scriptSteps.forEachIndexed { i, t ->
                 Ui.text(cScript, "${i + 1}.  $t", 14.5f, p.text)

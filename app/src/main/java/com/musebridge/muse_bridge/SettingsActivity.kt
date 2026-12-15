@@ -24,6 +24,9 @@ class SettingsActivity : Activity() {
         Ui.label(updCard, "App updates")
         Ui.text(updCard, "Installed version: v${UpdateChecker.currentVersion(this)}",
             15f, p.text, bold = true)
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "universal"
+        Ui.text(updCard, "Device architecture: $abi (Universal APK)",
+            13f, p.textDim)
         Ui.text(updCard, "Stable releases always notify you when a new version " +
             "is published. Turn on Beta updates below if you also want early test builds.",
             13.5f, p.textDim)
