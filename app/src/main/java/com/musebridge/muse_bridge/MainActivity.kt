@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     private lateinit var mapView: BridgeMapView
     private lateinit var legendBox: LinearLayout
     private var sshAwake: Boolean? = null
+    private lateinit var journeyViews: HomeJourneyCard.Views
     private var callerAlive: Boolean? = null
     private var firebaseOk: Boolean? = null
     private var sheetOk: Boolean? = null
@@ -63,6 +64,9 @@ class MainActivity : Activity() {
             bridgeToggle.setOnClickListener(tap)
             bridgeToggleLabel.setOnClickListener(tap)
         }, drawer = { side, drawerLayout -> buildDrawer(side, drawerLayout) })
+
+        // — 3-step journey bar + 1-tap diagnostic —
+        journeyViews = HomeJourneyCard.build(this, root) { refreshMap() }
 
         // — Hero —
         val hero = Ui.card(root)
@@ -365,6 +369,9 @@ class MainActivity : Activity() {
      *  1/6): every broken/stale item is listed, each line taps
      *  straight to its fix. No surface invents its own truth. */
     private fun refreshMap() {
+        if (::journeyViews.isInitialized) {
+            HomeJourneyCard.refresh(this, journeyViews, sshAwake, callerAlive)
+        }
         val items = HealthCheck.evaluate(this)
         fun h(id: String) = items.first { it.id == id }
         fun stateOf(item: HealthCheck.Item) = when (item.status) {
