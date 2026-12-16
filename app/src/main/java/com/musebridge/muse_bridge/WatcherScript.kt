@@ -91,13 +91,11 @@ object WatcherScript {
         "'" + s.replace("'", "'\"'\"'") + "'"
 
     /** POSIX sh Watcher v2 script:
-     *  - Watches ~/.ssh/authorized_keys + legacy /data/local/tmp/muse-bridge-active-key
-     *  - Legacy drop file appends safely instead of wiping other keys
+     *  - Watches ~/.ssh/authorized_keys
      *  - Syncs inventory to http://127.0.0.1:8766/watcher/sync on change or 30s
      *  - Applies OP ADD / OP REMOVE / OP DEDUPE atomically inside ~/.ssh/ */
     internal fun watcherBody(sec: String): String = """#!/bin/sh
 AK="${'$'}HOME/.ssh/authorized_keys"
-DROP="/data/local/tmp/muse-bridge-active-key"
 URL="http://127.0.0.1:8766/watcher/sync"
 SEC="$sec"
 
@@ -237,21 +235,6 @@ EOF
 last_sum=""
 ticks=0
 while true; do
-  if grep -q '^ssh-' "${'$'}DROP" 2>/dev/null; then
-    mkdir -p "${'$'}HOME/.ssh" && chmod 700 "${'$'}HOME/.ssh"
-    touch "${'$'}AK" && chmod 600 "${'$'}AK"
-    while IFS= read -r dk || [ -n "${'$'}dk" ]; do
-      case "${'$'}dk" in
-        ssh-*|ecdsa-*|sk-*)
-          grep -qxF "${'$'}dk" "${'$'}AK" 2>/dev/null || printf '%s\n' "${'$'}dk" >> "${'$'}AK"
-          ;;
-      esac
-    done < "${'$'}DROP"
-    chmod 600 "${'$'}AK"
-    : > "${'$'}DROP" 2>/dev/null || true
-    last_sum=""
-  fi
-
   cur_sum=""
   [ -f "${'$'}AK" ] && cur_sum=${'$'}(cksum "${'$'}AK" 2>/dev/null || echo "0")
   ticks=${'$'}((ticks + 1))

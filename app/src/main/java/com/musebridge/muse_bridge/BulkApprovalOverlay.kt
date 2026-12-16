@@ -29,6 +29,7 @@ object BulkApprovalOverlay {
         transferId: String,
         fileName: String,
         sizeLabel: String,
+        shaShort: String,
         metered: Boolean
     ) {
         main.post {
@@ -63,7 +64,7 @@ object BulkApprovalOverlay {
             }
             val sub = TextView(service).apply {
                 val net = if (metered) " · Mobile data" else ""
-                text = "Allow encrypted upload via your Drive?$net"
+                text = "Allow encrypted Drive upload? SHA: $shaShort…$net"
                 setTextColor(p.textDim)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setPadding(0, 0, 0, dp(12))

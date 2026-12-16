@@ -17,11 +17,13 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 ENC2_MAGIC = b"enc2"
 ENC2_FRAME_SIZE = 1024 * 1024
+ALLOWED_DRIVE_HOSTS = ("drive.google.com", "drive.usercontent.google.com")
 
 
 def derive_key(token: str) -> bytes:
@@ -35,11 +37,19 @@ def enc1_encrypt(token: str, plain: bytes) -> str:
 
 
 def enc1_decrypt(token: str, value: str) -> bytes:
-    if not value.startswith("enc1:"):
-        return base64.b64decode(value)
+    if not isinstance(value, str) or not value.startswith("enc1:"):
+        raise ValueError("Expected enc1: encrypted payload")
     raw = base64.b64decode(value[5:])
     iv, ct = raw[:12], raw[12:]
     return AESGCM(derive_key(token)).decrypt(iv, ct, None)
+
+
+def validate_drive_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or host not in ALLOWED_DRIVE_HOSTS:
+        raise ValueError(f"Disallowed download host: {host or url}")
+    return url
 
 
 def enc2_encrypt_stream(token: str, transfer_id: str, chunk_idx: int, src, dst, frame_size: int = ENC2_FRAME_SIZE) -> int:
@@ -201,9 +211,9 @@ def pull_transfer(fb_url: str, token: str, transfer_id: str, out_dir: pathlib.Pa
 
             enc_file = tmp_dir / f"chunk_{idx}.enc2"
             dec_file = tmp_dir / f"chunk_{idx}.dec"
-            dl_url = chunk.get("url") or (
+            dl_url = validate_drive_url(chunk.get("url") or (
                 f"https://drive.usercontent.google.com/download?id={chunk['fileId']}&export=download&confirm=t"
-            )
+            ))
             download_with_backoff(dl_url, enc_file)
             with open(enc_file, "rb") as src, open(dec_file, "wb") as dst:
                 enc2_decrypt_stream(token, transfer_id, idx, src, dst)
@@ -217,7 +227,8 @@ def pull_transfer(fb_url: str, token: str, transfer_id: str, out_dir: pathlib.Pa
             part_paths.append(dec_file)
             print(f"chunk {idx + 1}/{total_chunks} ok", flush=True)
 
-        with open(final_path, "wb") as out:
+        assembled = tmp_dir / "assembled.bin"
+        with open(assembled, "wb") as out:
             for p in part_paths:
                 with open(p, "rb") as inp:
                     while True:
@@ -226,9 +237,11 @@ def pull_transfer(fb_url: str, token: str, transfer_id: str, out_dir: pathlib.Pa
                             break
                         out.write(b)
 
-    whole_sha = sha256_file(final_path)
-    if whole_sha != expected_sha:
-        raise RuntimeError(f"Final SHA-256 mismatch: {whole_sha} != {expected_sha}")
+        whole_sha = sha256_file(assembled)
+        if whole_sha != expected_sha:
+            raise RuntimeError(f"Final SHA-256 mismatch: {whole_sha} != {expected_sha}")
+        import shutil
+        shutil.move(str(assembled), str(final_path))
     print(f"DONE {final_path} ({whole_sha})")
     return final_path
 

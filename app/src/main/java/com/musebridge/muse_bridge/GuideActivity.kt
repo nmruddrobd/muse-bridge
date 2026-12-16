@@ -247,23 +247,9 @@ class GuideActivity : Activity() {
     private fun keyProblem(key: String): String? {
         if (key.isEmpty())
             return "No key yet — copy Muse's key first."
-        val parts = key.split(Regex("\\s+"))
-        if (parts.size < 2 || !parts[0].startsWith("ssh-"))
-            return "This does not look like a key. It must " +
-                "start with ssh-ed25519 — copy the whole line."
-        val blob = parts[1]
-        if (blob.length < 60 ||
-            !blob.all { it.isLetterOrDigit() || it in "+/=" })
-            return "The key looks cut off or damaged — " +
-                "copy the full line again."
-        return try {
-            android.util.Base64.decode(blob,
-                android.util.Base64.DEFAULT)
-            null
-        } catch (e: Exception) {
-            "The key is damaged (not valid base64) — " +
-                "copy it again from Muse's reply."
-        }
+        if (KeyInventory.parseStrictCallerKey(key) == null)
+            return "Paste a valid SSH public key (e.g. ssh-ed25519 ...), without options or special characters."
+        return null
     }
 
     private fun oneCommand(key: String): String =

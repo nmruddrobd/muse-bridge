@@ -180,27 +180,9 @@ class TokensActivity : Activity() {
      *  Guide) picks it up and installs it as authorized_keys.
      *  Without Shizuku/ADB the caller shows the setup path. */
     private fun autoRunInTermux(cmd: String, done: String): Boolean {
-        if (!PowerMode.shizukuGranted()) return false
-        val key = Store.get(this, Store.K_CALLER_KEY) ?: return false
-        thread {
-            val r = PowerMode.shizukuShell(this,
-                "printf '%s\n' '" + key +
-                    "' > /data/local/tmp/muse-bridge-active-key" +
-                    " && chmod 644 /data/local/tmp/muse-bridge-active-key" +
-                    " && echo DROPPED")
-            runOnUiThread {
-                Toast.makeText(this,
-                    if (r.contains("DROPPED")) done
-                    else "Auto change failed: $r",
-                    Toast.LENGTH_LONG).show()
-                thread {
-            sshAwake = SshCheck.banner() != null
-            runOnUiThread { load() }
-        }
-        load()
-            }
-        }
-        return true
+        // Legacy /data/local/tmp drop file removed for security;
+        // key changes go through Watcher v2 (X-Watcher-Secret) or paste.
+        return false
     }
 
     private fun selectedCaller(): String =

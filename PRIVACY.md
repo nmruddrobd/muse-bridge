@@ -8,7 +8,8 @@ phone and your Muse runs through your own Google account.
 
 | Data | Destination | Notes |
 |---|---|---|
-| Screen content, UI-tree, screenshots, command results | Your Muse, through your own Firebase Realtime Database | Encrypted with AES-256-GCM keyed by your token before transport; the database holds ciphertext |
+| Screen content, UI-tree, command results | Your Muse, through your own Firebase Realtime Database | Encrypted with AES-256-GCM (`enc1`) keyed by your token before transport; the database holds ciphertext |
+| Large files (> 500 KB) | Your Muse, via encrypted chunks in **your own** Google Drive (`drive.file` scope) | Encrypted in 1 MB `enc2` AEAD frames; chunks are permanently deleted from Drive after your Muse acknowledges each chunk |
 | Commands from your Muse | Your phone, same road back | Only from a caller holding a pair you issued |
 | Token (pair) | Only the caller you hand it to | Stored encrypted on the phone (Android KeyStore); your bridge script stores a hash, not the token |
 | Setup state, token list, activity log | A Sheet and Apps Script in your own Google account | Created during guided setup, owned by you; old log rows are trimmed automatically (last 200 kept) |

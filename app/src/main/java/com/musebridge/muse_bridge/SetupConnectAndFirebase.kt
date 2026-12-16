@@ -244,9 +244,10 @@ internal fun SetupActivity.recoverExisting() {
                         "This Google account already has an old \"Muse Bridge\" " +
                             "Sheet with a previous token, so this new script cannot " +
                             "recover it automatically.\n\n" +
-                            "Tap \"Auto-fix: open old Sheet in Drive\" below, delete the " +
-                            "old \"Muse Bridge\" Sheet (or Row 2 in its Tokens tab), " +
-                            "then come back — the app will reconnect automatically."
+                            "Tap \"Auto-fix: open old Sheet in Drive\" below, open " +
+                            "the old \"Muse Bridge\" Sheet and delete Row 2 in its " +
+                            "\"Tokens\" tab (keeps your logs), then come back — the app " +
+                            "will reconnect automatically."
                     } else {
                         recoverRefused = false
                         "Recover refused: $err. If the script code " +

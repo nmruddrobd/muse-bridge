@@ -41,7 +41,10 @@ object BulkTransfer {
 
     private val approvals = ConcurrentHashMap<String, PendingApproval>()
     private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
+    private val activeTransferLock = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var approvedUntilMs: Long = 0L
+
+    fun hasPendingApproval(transferId: String): Boolean = approvals.containsKey(transferId)
 
     fun allowSession(minutes: Int = 15) {
         approvedUntilMs = System.currentTimeMillis() + minutes * 60_000L
@@ -79,11 +82,15 @@ object BulkTransfer {
         try {
             val obj = JSONObject(raw)
             val ids = obj.optJSONArray("fileIds") ?: return
+            val remaining = mutableListOf<String>()
             for (i in 0 until ids.length()) {
                 val fid = ids.optString(i)
-                if (fid.isNotEmpty()) DriveClient.deletePermanent(scriptUrl, token, fid)
+                if (fid.isNotEmpty() && !DriveClient.deletePermanent(scriptUrl, token, fid)) {
+                    remaining.add(fid)
+                }
             }
-            Store.remove(ctx, Store.K_BULK_STATE)
+            if (remaining.isEmpty()) Store.remove(ctx, Store.K_BULK_STATE)
+            else persistInFlight(ctx, remaining)
         } catch (_: Exception) {
         }
     }
@@ -106,6 +113,10 @@ object BulkTransfer {
         val token = Store.get(ctx, Store.K_MUSE_TOKEN)
             ?: return "ERROR Muse token missing"
         if (totalSize <= 0L) return "ERROR empty transfer"
+        if (Store.get(ctx, Store.K_BRIDGE_ON) != "1") return "ERROR bridge is off"
+        if (!activeTransferLock.compareAndSet(false, true)) {
+            return "ERROR another bulk transfer is already running"
+        }
 
         val space = sha256Hex(token.toByteArray(Charsets.UTF_8))
         val base = "$fbUrl/s/$space/bulk/$transferId"
@@ -114,8 +125,14 @@ object BulkTransfer {
         val totalChunks = ((totalSize + chunkSize - 1L) / chunkSize).toInt()
 
         fbPut("$base/state.json", "\"pending\"")
-        val approved = awaitUserApproval(ctx, transferId, fileName, totalSize, metered)
+        val approved = try {
+            awaitUserApproval(ctx, transferId, fileName, totalSize, totalSha256.take(12), metered)
+        } catch (e: Exception) {
+            activeTransferLock.set(false)
+            throw e
+        }
         if (!approved) {
+            activeTransferLock.set(false)
             fbPut("$base/state.json", "\"cancelled\"")
             return "ERROR transfer denied or timed out"
         }
@@ -139,12 +156,12 @@ object BulkTransfer {
 
         try {
             for (idx in 0 until totalChunks) {
-                if (isCancelled(base, transferId)) {
+                if (isCancelled(ctx, base, transferId)) {
                     throw InterruptedException("Cancelled")
                 }
                 while (inFlight.size >= MAX_IN_FLIGHT) {
                     val oldest = inFlight.entries.first()
-                    waitAndDeleteAck(base, scriptUrl, token, oldest.key, oldest.value, transferId)
+                    waitAndDeleteAck(ctx, base, scriptUrl, token, oldest.key, oldest.value, transferId)
                     inFlight.remove(oldest.key)
                     persistInFlight(ctx, inFlight.values)
                 }
@@ -179,7 +196,7 @@ object BulkTransfer {
                         activeProgress = msg
                         onStatus?.invoke(msg)
                     },
-                    isCancelled = { isCancelled(base, transferId) }
+                    isCancelled = { isCancelled(ctx, base, transferId) }
                 )
                 tmpEnc.delete()
 
@@ -203,7 +220,7 @@ object BulkTransfer {
 
             // Drain remaining ACKs and permanently delete from Drive
             for ((idx, fid) in inFlight.entries.toList()) {
-                waitAndDeleteAck(base, scriptUrl, token, idx, fid, transferId)
+                waitAndDeleteAck(ctx, base, scriptUrl, token, idx, fid, transferId)
                 inFlight.remove(idx)
                 persistInFlight(ctx, inFlight.values)
             }
@@ -213,10 +230,14 @@ object BulkTransfer {
             BridgeLog.add(ctx, "Bulk transfer done: $fileName ($totalChunks chunks)")
             return "OK transfer=$transferId chunks=$totalChunks"
         } catch (e: Exception) {
+            val remaining = mutableListOf<String>()
             for (fid in inFlight.values) {
-                DriveClient.deletePermanent(scriptUrl, token, fid)
+                if (!DriveClient.deletePermanent(scriptUrl, token, fid)) {
+                    remaining.add(fid)
+                }
             }
-            Store.remove(ctx, Store.K_BULK_STATE)
+            if (remaining.isEmpty()) Store.remove(ctx, Store.K_BULK_STATE)
+            else persistInFlight(ctx, remaining)
             val endState = if (cancelledIds.remove(transferId)) "cancelled" else "failed"
             fbPut("$base/state.json", "\"$endState\"")
             BridgeLog.add(ctx, "Bulk transfer $endState: ${e.message}")
@@ -224,6 +245,7 @@ object BulkTransfer {
         } finally {
             tmpEnc.delete()
             activeProgress = null
+            activeTransferLock.set(false)
             onStatus?.invoke("Waiting for callers")
         }
     }
@@ -233,6 +255,7 @@ object BulkTransfer {
         transferId: String,
         fileName: String,
         totalSize: Long,
+        shaShort: String,
         metered: Boolean
     ): Boolean {
         if (Store.get(ctx, "bulk_auto_approve") == "1" ||
@@ -248,7 +271,7 @@ object BulkTransfer {
         try {
             if (acc != null) {
                 // Accessibility ON: show in-app/overlay card, keep phone notification OFF.
-                BulkApprovalOverlay.show(acc, transferId, fileName, sizeLabel, metered)
+                BulkApprovalOverlay.show(acc, transferId, fileName, sizeLabel, shaShort, metered)
             } else {
                 // Accessibility OFF: fall back to high-priority phone notification.
                 if (nm.getNotificationChannel(APPROVAL_CHANNEL) == null) {
@@ -302,7 +325,7 @@ object BulkTransfer {
                     .setSmallIcon(R.drawable.ic_bridge_notif)
                     .setColor(Color.rgb(45, 212, 191))
                     .setContentTitle("Muse wants $fileName ($sizeLabel)")
-                    .setContentText("Allow encrypted upload via your Drive?$note")
+                    .setContentText("Allow encrypted upload via Drive? SHA: $shaShort…$note")
                     .setCategory(Notification.CATEGORY_MESSAGE)
                     .setDefaults(Notification.DEFAULT_ALL)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -326,6 +349,7 @@ object BulkTransfer {
     }
 
     private fun waitAndDeleteAck(
+        ctx: Context,
         base: String,
         scriptUrl: String,
         token: String,
@@ -335,7 +359,7 @@ object BulkTransfer {
     ) {
         val deadline = System.currentTimeMillis() + 10 * 60_000L
         while (System.currentTimeMillis() < deadline) {
-            if (isCancelled(base, transferId)) throw InterruptedException("Cancelled")
+            if (isCancelled(ctx, base, transferId)) throw InterruptedException("Cancelled")
             val raw = fbGet("$base/ack/$idx.json")
             if (!raw.isNullOrBlank() && raw != "null") {
                 val decoded = try {
@@ -354,7 +378,8 @@ object BulkTransfer {
         throw IllegalStateException("Timed out waiting for Muse ack/$idx")
     }
 
-    private fun isCancelled(base: String, transferId: String): Boolean {
+    private fun isCancelled(ctx: Context, base: String, transferId: String): Boolean {
+        if (Store.get(ctx, Store.K_BRIDGE_ON) != "1") return true
         if (transferId in cancelledIds) return true
         val c = fbGet("$base/cancel.json")
         if (c == "\"1\"" || c == "1" || c == "true") {

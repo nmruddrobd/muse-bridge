@@ -99,6 +99,19 @@ object KeyInventory {
 
     fun fingerprint(pubkey: String): String? = parseLine(pubkey)?.fingerprint
 
+    private val SAFE_COMMENT = Regex("^[A-Za-z0-9 ._@+-]{0,64}$")
+
+    /** Strict parser for caller keys pasted into the app: disallows
+     *  authorized_keys options (e.g. command="...") and any shell
+     *  metacharacters in the comment. */
+    fun parseStrictCallerKey(rawLine: String): ParsedKey? {
+        if (rawLine.contains('\n') || rawLine.contains('\r')) return null
+        val parsed = parseLine(rawLine) ?: return null
+        if (parsed.hasOptions) return null
+        if (!SAFE_COMMENT.matches(parsed.comment)) return null
+        return parsed
+    }
+
     fun fingerprintFromBlob(blob: String): String? {
         if (blob.length < 16) return null
         return try {

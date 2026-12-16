@@ -22,8 +22,8 @@ object WatcherSync {
     fun removeListener(l: () -> Unit) { listeners.remove(l) }
 
     fun enqueueAdd(pubkey: String) {
-        val clean = pubkey.trim().replace("\n", " ").replace("\r", "")
-        if (clean.isNotEmpty()) pendingOps.add("OP ADD $clean")
+        val parsed = KeyInventory.parseStrictCallerKey(pubkey) ?: return
+        pendingOps.add("OP ADD ${parsed.canonicalPubkey}")
     }
 
     fun enqueueRemove(blob: String) {

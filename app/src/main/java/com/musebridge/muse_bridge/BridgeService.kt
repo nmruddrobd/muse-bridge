@@ -103,8 +103,10 @@ class BridgeService : Service() {
             }
             ACTION_BULK_ALLOW_SESSION -> {
                 intent.getStringExtra("transfer_id")?.let {
-                    BulkTransfer.allowSession(15)
-                    BulkTransfer.resolveApproval(this, it, true)
+                    if (BulkTransfer.hasPendingApproval(it)) {
+                        BulkTransfer.allowSession(15)
+                        BulkTransfer.resolveApproval(this, it, true)
+                    }
                 }
                 return START_STICKY
             }

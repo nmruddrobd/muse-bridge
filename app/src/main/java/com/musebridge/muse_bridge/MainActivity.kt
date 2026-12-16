@@ -1319,11 +1319,11 @@ class MainActivity : Activity() {
             {
                 pendingKeyInput = null
                 val raw = input.text?.toString()?.trim() ?: ""
-                val parsed = KeyInventory.parseLine(raw)
+                val parsed = KeyInventory.parseStrictCallerKey(raw)
                 if (parsed == null) {
                     android.widget.Toast.makeText(
                         this,
-                        "Paste a valid SSH public key (e.g. ssh-ed25519 ...)",
+                        "Paste a valid SSH public key (no options or special characters)",
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                     awaitMuseKeyDialog(raw)

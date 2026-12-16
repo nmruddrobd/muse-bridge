@@ -49,6 +49,16 @@ Only the current release is supported with fixes.
 - The local UI-tree endpoint binds to `127.0.0.1` only and requires
   the token. Termux SSH is key-authenticated and also reached
   locally through the bridge.
+- Large files (> 500 KB) travel through **your own** Google Drive
+  (`drive.file` scope inside your Apps Script; no OAuth client in the
+  phone app) in `enc2` 1 MB AES-256-GCM frames, requiring your
+  approval (`BulkApprovalOverlay` or notification) unless you opt into
+  a 15-minute session pass or turn off the prompt in Settings. Each
+  Drive chunk is permanently deleted after `ack`.
+- Known limit (pending Phase 1 server hardening): `Code.gs`
+  `OWNER_ONLY` checks `auth.label === 'Muse'` rather than a separate
+  `recovery_secret` proof, so treat the initial `Muse` pair as full
+  owner-level trust.
 
 ## Approval guard — what it does and does not do
 
