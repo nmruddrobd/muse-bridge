@@ -52,6 +52,20 @@ object Ui {
 
     fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density + 0.5f).toInt()
 
+    /** Gentle compact scale for phones narrower than 410dp (clamped at 0.86x).
+     *  Leaves 410dp+ phones (e.g. 446dp) at exact 1.0x, while making small
+     *  320–380dp phones look proportional instead of oversized. */
+    fun compactScale(ctx: Context): Float {
+        val dm = ctx.resources.displayMetrics
+        val widthDp = dm.widthPixels / dm.density
+        return (widthDp / 410f).coerceIn(0.86f, 1.0f)
+    }
+
+    fun sp(ctx: Context, size: Float): Float =
+        (size * compactScale(ctx)).coerceAtLeast(10.5f)
+
+    fun cdp(ctx: Context, v: Int): Int = dp(ctx, (v * compactScale(ctx) + 0.5f).toInt())
+
     fun isNarrow(ctx: Context): Boolean {
         val dm = ctx.resources.displayMetrics
         return dm.widthPixels / dm.density < 360f
@@ -109,14 +123,14 @@ object Ui {
         header.addView(headerText)
         headerText.addView(TextView(activity).apply {
             text = eyebrow.uppercase()
-            textSize = 12f
+            textSize = sp(activity, 12f)
             letterSpacing = 0.22f
             setTextColor(p.accent)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         })
         headerText.addView(TextView(activity).apply {
             text = title
-            textSize = if (narrow) 23f else 27f
+            textSize = sp(activity, 27f)
             setTextColor(p.text)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setPadding(0, dp(activity, 3), 0, 0)
@@ -276,13 +290,13 @@ object Ui {
         val c = LinearLayout(parent.context).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(parent.context, p.surface, 18, p.surfaceStroke)
-            setPadding(dp(parent.context, 18), dp(parent.context, 16),
-                dp(parent.context, 18), dp(parent.context, 16))
+            setPadding(cdp(parent.context, 18), cdp(parent.context, 16),
+                cdp(parent.context, 18), cdp(parent.context, 16))
             elevation = dp(parent.context, 5).toFloat()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 0, 0, dp(parent.context, marginBottom)) }
+            ).apply { setMargins(0, 0, 0, cdp(parent.context, marginBottom)) }
         }
         parent.addView(c)
         return c
@@ -292,11 +306,11 @@ object Ui {
         val p = palette(parent.context)
         val tv = TextView(parent.context).apply {
             text = value.uppercase()
-            textSize = 12.5f
+            textSize = sp(parent.context, 12.5f)
             letterSpacing = 0.14f
             setTextColor(p.accent)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(0, 0, 0, dp(parent.context, 6))
+            setPadding(0, 0, 0, cdp(parent.context, 6))
         }
         parent.addView(tv)
         return tv
@@ -307,7 +321,7 @@ object Ui {
         val p = palette(parent.context)
         val tv = TextView(parent.context).apply {
             text = value
-            textSize = size
+            textSize = sp(parent.context, size)
             setTextColor(color ?: p.textDim)
             if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setLineSpacing(0f, 1.35f)
@@ -325,15 +339,15 @@ object Ui {
         ).apply { cornerRadius = dp(ctx, 14).toFloat() }
         val b = Button(ctx).apply {
             text = labelText
-            textSize = 15f
+            textSize = sp(ctx, 15f)
             isAllCaps = false
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(p.onAccent)
             background = bg
             elevation = dp(ctx, 4).toFloat()
-            minHeight = dp(ctx, 52)
-            minimumHeight = dp(ctx, 52)
-            setPadding(dp(ctx, 14), dp(ctx, 4), dp(ctx, 14), dp(ctx, 4))
+            minHeight = cdp(ctx, 52)
+            minimumHeight = cdp(ctx, 52)
+            setPadding(cdp(ctx, 14), dp(ctx, 4), cdp(ctx, 14), dp(ctx, 4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -349,14 +363,14 @@ object Ui {
         val p = palette(ctx)
         val b = Button(ctx).apply {
             text = labelText
-            textSize = 14f
+            textSize = sp(ctx, 14f)
             isAllCaps = false
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(p.accent)
             background = rounded(ctx, Color.TRANSPARENT, 14, p.accent)
-            minHeight = dp(ctx, 46)
-            minimumHeight = dp(ctx, 46)
-            setPadding(dp(ctx, 12), dp(ctx, 4), dp(ctx, 12), dp(ctx, 4))
+            minHeight = cdp(ctx, 46)
+            minimumHeight = cdp(ctx, 46)
+            setPadding(cdp(ctx, 12), dp(ctx, 4), cdp(ctx, 12), dp(ctx, 4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
