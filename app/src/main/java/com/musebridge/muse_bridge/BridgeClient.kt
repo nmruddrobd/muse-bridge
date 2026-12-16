@@ -176,6 +176,13 @@ object BridgeClient {
 
     /* ---------------- calls ---------------- */
 
+    fun call(ctx: Context, scriptUrl: String, token: String, action: String,
+             extra: JSONObject = JSONObject()): JSONObject {
+        val body = JSONObject(extra.toString())
+        recoverySecret(ctx)?.let { body.put("recovery_secret", it) }
+        return call(scriptUrl, token, action, body)
+    }
+
     fun call(scriptUrl: String, token: String, action: String,
              extra: JSONObject = JSONObject()): JSONObject {
         val body = JSONObject(extra.toString())

@@ -85,7 +85,7 @@ object BulkTransfer {
             val remaining = mutableListOf<String>()
             for (i in 0 until ids.length()) {
                 val fid = ids.optString(i)
-                if (fid.isNotEmpty() && !DriveClient.deletePermanent(scriptUrl, token, fid)) {
+                if (fid.isNotEmpty() && !DriveClient.deletePermanent(ctx, scriptUrl, token, fid)) {
                     remaining.add(fid)
                 }
             }
@@ -178,7 +178,7 @@ object BulkTransfer {
                 val chunkSha = toHex(chunkDigest.digest())
 
                 val uploadUrl = DriveClient.initResumable(
-                    scriptUrl, token, "${transferId.take(16)}_$idx.bin"
+                    ctx, scriptUrl, token, "${transferId.take(16)}_$idx.bin"
                 )
                 val baseDone = bytesDone
                 val fileId = DriveClient.uploadFileResumable(
@@ -203,7 +203,7 @@ object BulkTransfer {
                 inFlight[idx] = fileId
                 persistInFlight(ctx, inFlight.values)
 
-                val dlUrl = DriveClient.shareAnyone(scriptUrl, token, fileId)
+                val dlUrl = DriveClient.shareAnyone(ctx, scriptUrl, token, fileId)
                 val chunkMeta = JSONObject()
                     .put("fileId", fileId)
                     .put("url", dlUrl)
@@ -232,7 +232,7 @@ object BulkTransfer {
         } catch (e: Exception) {
             val remaining = mutableListOf<String>()
             for (fid in inFlight.values) {
-                if (!DriveClient.deletePermanent(scriptUrl, token, fid)) {
+                if (!DriveClient.deletePermanent(ctx, scriptUrl, token, fid)) {
                     remaining.add(fid)
                 }
             }
@@ -369,7 +369,7 @@ object BulkTransfer {
                     null
                 }
                 if (decoded?.optBoolean("ok") == true) {
-                    DriveClient.deletePermanent(scriptUrl, token, fileId)
+                    DriveClient.deletePermanent(ctx, scriptUrl, token, fileId)
                     return
                 }
             }

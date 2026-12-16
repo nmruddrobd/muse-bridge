@@ -1,5 +1,6 @@
 package com.musebridge.muse_bridge
 
+import android.content.Context
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
@@ -17,9 +18,9 @@ object DriveClient {
     private const val SLICE_BYTES = 8 * 1024 * 1024 // 8 MB (multiple of 256 KiB)
     private const val MAX_SLICE_RETRIES = 5
 
-    fun initResumable(scriptUrl: String, token: String, opaqueName: String): String {
+    fun initResumable(ctx: Context, scriptUrl: String, token: String, opaqueName: String): String {
         val res = BridgeClient.call(
-            scriptUrl, token, "drive_init",
+            ctx, scriptUrl, token, "drive_init",
             JSONObject().put("name", opaqueName)
         )
         if (!res.optBoolean("ok")) {
@@ -78,9 +79,9 @@ object DriveClient {
         throw IllegalStateException("Upload loop ended without Drive fileId")
     }
 
-    fun shareAnyone(scriptUrl: String, token: String, fileId: String): String {
+    fun shareAnyone(ctx: Context, scriptUrl: String, token: String, fileId: String): String {
         val res = BridgeClient.call(
-            scriptUrl, token, "drive_share",
+            ctx, scriptUrl, token, "drive_share",
             JSONObject().put("file_id", fileId)
         )
         if (!res.optBoolean("ok")) {
@@ -91,10 +92,10 @@ object DriveClient {
         }
     }
 
-    fun deletePermanent(scriptUrl: String, token: String, fileId: String): Boolean {
+    fun deletePermanent(ctx: Context, scriptUrl: String, token: String, fileId: String): Boolean {
         return try {
             val res = BridgeClient.call(
-                scriptUrl, token, "drive_delete",
+                ctx, scriptUrl, token, "drive_delete",
                 JSONObject().put("file_id", fileId)
             )
             res.optBoolean("ok")

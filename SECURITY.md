@@ -55,10 +55,12 @@ Only the current release is supported with fixes.
   approval (`BulkApprovalOverlay` or notification) unless you opt into
   a 15-minute session pass or turn off the prompt in Settings. Each
   Drive chunk is permanently deleted after `ack`.
-- Known limit (pending Phase 1 server hardening): `Code.gs`
-  `OWNER_ONLY` checks `auth.label === 'Muse'` rather than a separate
-  `recovery_secret` proof, so treat the initial `Muse` pair as full
-  owner-level trust.
+- Owner-only Apps Script actions (`set_recovery`, `rotate_token`,
+  `token_add`, `token_revoke`, `token_remove`, `set_info`,
+  `tokens_list`, `usage_log`, `phone_status`, `drive_init`,
+  `drive_share`, `drive_delete`) require the phone-only
+  `recovery_secret` (once `RECOVERY_HASH` is set), so a caller holding
+  the `Muse` pair cannot invoke them.
 
 ## Approval guard — what it does and does not do
 

@@ -223,7 +223,7 @@ internal fun SetupActivity.recoverExisting() {
                 try {
                     BridgeClient.recoverySecret(this)?.let { sec ->
                         BridgeClient.call(
-                            url, existingToken, "set_recovery",
+                            this, url, existingToken, "set_recovery",
                             org.json.JSONObject().put(
                                 "recovery_hash",
                                 BridgeClient.sha256Hex(sec)
@@ -817,6 +817,7 @@ internal fun SetupActivity.testFirebase(fb: String, status: TextView?,
                     thread {
                         try {
                             BridgeClient.call(
+                                this,
                                 Store.get(this, Store.K_SCRIPT_URL) ?: "",
                                 token, "set_info",
                                 org.json.JSONObject()

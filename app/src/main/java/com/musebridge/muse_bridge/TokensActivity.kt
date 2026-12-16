@@ -486,7 +486,7 @@ class TokensActivity : Activity() {
                 val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
                 val old = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
                 val fresh = BridgeClient.newToken()
-                val res = BridgeClient.call(url, old, "rotate_token",
+                val res = BridgeClient.call(this, url, old, "rotate_token",
                     org.json.JSONObject().put("token_hash",
                         BridgeClient.sha256Hex(fresh)))
                 if (!res.optBoolean("ok")) throw IllegalStateException(
@@ -589,7 +589,7 @@ class TokensActivity : Activity() {
             try {
                 val url = Store.get(this, Store.K_SCRIPT_URL)!!
                 val token = Store.get(this, Store.K_MUSE_TOKEN)!!
-                val res = BridgeClient.call(url, token, "tokens_list")
+                val res = BridgeClient.call(this, url, token, "tokens_list")
                 val arr = res.optJSONArray("tokens")
                 val rows = mutableListOf<List<String>>()
                 if (arr != null) for (i in 0 until arr.length()) {
@@ -796,7 +796,7 @@ class TokensActivity : Activity() {
                     try {
                         val url = Store.get(this, Store.K_SCRIPT_URL) ?: return@thread
                         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return@thread
-                        BridgeClient.call(url, token, "token_revoke",
+                        BridgeClient.call(this, url, token, "token_revoke",
                             org.json.JSONObject().put("label", label))
                         runOnUiThread { load() }
                     } catch (e: Exception) {
@@ -821,7 +821,7 @@ class TokensActivity : Activity() {
                             ?: return@thread
                         val token = Store.get(this, Store.K_MUSE_TOKEN)
                             ?: return@thread
-                        val res = BridgeClient.call(url, token,
+                        val res = BridgeClient.call(this, url, token,
                             "token_remove",
                             org.json.JSONObject().put("label", label)
                                 .put("created", created))
@@ -1003,7 +1003,7 @@ class TokensActivity : Activity() {
                     "yyyy-MM-dd HH:mm", java.util.Locale.US)
                     .format(java.util.Date())
                 val token = BridgeClient.newToken()
-                val res = BridgeClient.call(url, mine, "token_add",
+                val res = BridgeClient.call(this, url, mine, "token_add",
                     org.json.JSONObject().put("label", label)
                         .put("token_hash", BridgeClient.sha256Hex(token)))
                 if (!res.optBoolean("ok")) throw IllegalStateException(
@@ -1017,7 +1017,7 @@ class TokensActivity : Activity() {
                     if (!revoked && oldLabel.isNotEmpty() &&
                         oldLabel != label) {
                         try {
-                            BridgeClient.call(url, token,
+                            BridgeClient.call(this, url, token,
                                 "token_revoke",
                                 org.json.JSONObject()
                                     .put("label", oldLabel))
@@ -1086,7 +1086,7 @@ class TokensActivity : Activity() {
                 val url = Store.get(this, Store.K_SCRIPT_URL)!!
                 val mine = Store.get(this, Store.K_MUSE_TOKEN)!!
                 val token = BridgeClient.newToken()
-                val res = BridgeClient.call(url, mine, "token_add",
+                val res = BridgeClient.call(this, url, mine, "token_add",
                     org.json.JSONObject().put("label", label)
                         .put("token_hash", BridgeClient.sha256Hex(token)))
                 if (!res.optBoolean("ok")) throw IllegalStateException(

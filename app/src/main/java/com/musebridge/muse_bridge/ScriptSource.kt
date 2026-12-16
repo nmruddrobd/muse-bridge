@@ -170,15 +170,28 @@ function doPost(e) {
     }
 
     // Owner-only actions: a caller token must never mint or
-    // revoke tokens, move the Firebase pointer, or read the
-    // token list / usage log. Only the app's own Muse token can.
+    // revoke tokens, move the Firebase pointer, use Drive, or read
+    // the token list / usage log. Requires both the Muse token AND
+    // the phone-only recovery_secret (once RECOVERY_HASH is set).
     var OWNER_ONLY = ['set_info', 'phone_status', 'tokens_list',
       'token_add', 'token_revoke', 'token_remove', 'usage_log',
-      'set_recovery', 'drive_init', 'drive_share', 'drive_delete'];
-    if (OWNER_ONLY.indexOf(body.action) >= 0 &&
-        auth.label !== 'Muse') {
-      log_(auth.label, body.action, 'rejected: owner_only');
-      return json_({ ok: false, error: 'owner_only' });
+      'set_recovery', 'rotate_token', 'drive_init', 'drive_share',
+      'drive_delete'];
+    if (OWNER_ONLY.indexOf(body.action) >= 0) {
+      if (auth.label !== 'Muse') {
+        log_(auth.label, body.action, 'rejected: owner_only');
+        return json_({ ok: false, error: 'owner_only' });
+      }
+      var savedRecOwner = PropertiesService.getScriptProperties()
+        .getProperty('RECOVERY_HASH') || '';
+      if (savedRecOwner) {
+        var recOwner = String(body.recovery_secret || '');
+        if (!recOwner || sha256Hex_(recOwner) !== savedRecOwner) {
+          rlFail_();
+          log_(auth.label, body.action, 'rejected: owner_secret_required');
+          return json_({ ok: false, error: 'owner_secret_required' });
+        }
+      }
     }
 
     switch (body.action) {

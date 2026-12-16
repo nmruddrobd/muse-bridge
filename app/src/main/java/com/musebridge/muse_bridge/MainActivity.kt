@@ -923,6 +923,7 @@ class MainActivity : Activity() {
         if (fbLocal != null && Store.isSetUp(this)) thread {
             try {
                 BridgeClient.call(
+                    this,
                     Store.get(this, Store.K_SCRIPT_URL) ?: "",
                     Store.get(this, Store.K_MUSE_TOKEN) ?: "",
                     "set_info", org.json.JSONObject()

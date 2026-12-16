@@ -46,7 +46,7 @@ class UsageActivity : Activity() {
             try {
                 val url = Store.get(this, Store.K_SCRIPT_URL)!!
                 val token = Store.get(this, Store.K_MUSE_TOKEN)!!
-                val res = BridgeClient.call(url, token, "usage_log")
+                val res = BridgeClient.call(this, url, token, "usage_log")
                 val arr = res.optJSONArray("entries")
                 val rows = mutableListOf<List<String>>()
                 if (arr != null) for (i in 0 until arr.length()) {

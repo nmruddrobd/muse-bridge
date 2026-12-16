@@ -170,7 +170,7 @@ class BridgeService : Service() {
                 val url = Store.get(this, Store.K_SCRIPT_URL)
                 val token = Store.get(this, Store.K_MUSE_TOKEN)
                 if (url != null && token != null) {
-                    BridgeClient.call(url, token, "phone_status",
+                    BridgeClient.call(this, url, token, "phone_status",
                         JSONObject().put("status", "offline"))
                 }
             } catch (e: Exception) { /* best effort */ }
