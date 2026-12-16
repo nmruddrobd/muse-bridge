@@ -869,12 +869,14 @@ class TokensActivity : Activity() {
             "Paste the public key the caller gave you. " +
                 "It is safe to share — the private key never leaves the caller.",
             "Prepare command", {
-                val key = input.text.toString().trim()
-                if (!key.startsWith("ssh-") || key.length < 60) {
-                    Toast.makeText(this, "That does not look like a public key.",
+                val parsed = KeyInventory.parseStrictCallerKey(input.text.toString().trim())
+                if (parsed == null) {
+                    Toast.makeText(this, "Paste a valid SSH public key (no options or special characters).",
                         Toast.LENGTH_LONG).show()
                 } else {
-                    val cmd = "mkdir -p ~/.ssh && echo '" + key +
+                    val key = parsed.canonicalPubkey
+                    val cmd = "mkdir -p ~/.ssh && grep -qxF '" + key +
+                        "' ~/.ssh/authorized_keys 2>/dev/null || printf '%s\\n' '" + key +
                         "' >> ~/.ssh/authorized_keys && chmod 700 ~/.ssh && " +
                         "chmod 600 ~/.ssh/authorized_keys && echo KEY-ADDED"
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -903,12 +905,12 @@ class TokensActivity : Activity() {
                 "Also revoke their token above — both together " +
                 "cut the old caller off completely.",
             "Prepare command", {
-                val key = input.text.toString().trim()
-                if (!key.startsWith("ssh-") || key.length < 60) {
-                    Toast.makeText(this, "That does not look like a public key.",
+                val parsed = KeyInventory.parseStrictCallerKey(input.text.toString().trim())
+                if (parsed == null) {
+                    Toast.makeText(this, "Paste a valid SSH public key (no options or special characters).",
                         Toast.LENGTH_LONG).show()
                 } else {
-                    val blob = key.split(" ").getOrNull(1) ?: key
+                    val blob = parsed.blob
                     val cmd = "grep -vF '" + blob +
                         "' ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.tmp" +
                         " && mv ~/.ssh/authorized_keys.tmp ~/.ssh/authorized_keys" +
@@ -958,17 +960,19 @@ class TokensActivity : Activity() {
             "Paste the NEW Muse's public key. One Termux " +
                 "command will add it and remove the old key.",
             "Prepare command", {
-                val key = input.text.toString().trim()
-                if (!key.startsWith("ssh-") || key.length < 60) {
+                val parsed = KeyInventory.parseStrictCallerKey(input.text.toString().trim())
+                if (parsed == null) {
                     Toast.makeText(this,
-                        "That does not look like a public key.",
+                        "Paste a valid SSH public key (no options or special characters).",
                         Toast.LENGTH_LONG).show()
                 } else {
+                    val key = parsed.canonicalPubkey
                     val old = Store.get(this, Store.K_CALLER_KEY)
-                    val oldBlob = old?.split(" ")?.getOrNull(1)
-                    val newBlob = key.split(" ").getOrNull(1)
-                    var cmd = "mkdir -p ~/.ssh && echo '" + key +
-                        "' >> ~/.ssh/authorized_keys"
+                    val oldBlob = old?.let { KeyInventory.parseLine(it)?.blob }
+                    val newBlob = parsed.blob
+                    var cmd = "mkdir -p ~/.ssh && (grep -qxF '" + key +
+                        "' ~/.ssh/authorized_keys 2>/dev/null || printf '%s\\n' '" + key +
+                        "' >> ~/.ssh/authorized_keys)"
                     if (oldBlob != null && oldBlob != newBlob) {
                         cmd += " && grep -vF '" + oldBlob +
                             "' ~/.ssh/authorized_keys > ~/.ssh/ak.tmp" +

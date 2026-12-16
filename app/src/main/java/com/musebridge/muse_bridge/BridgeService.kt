@@ -163,6 +163,7 @@ class BridgeService : Service() {
 
     private fun stopBridge() {
         running = false
+        BulkTransfer.clearSession()
         stopRequestStream()
         closeSession()
         thread {

@@ -222,7 +222,11 @@ def pull_transfer(fb_url: str, token: str, transfer_id: str, out_dir: pathlib.Pa
             if got_sha != chunk["sha256"]:
                 raise RuntimeError(f"Chunk {idx} SHA-256 mismatch: {got_sha} != {chunk['sha256']}")
 
-            ack_payload = enc1_encrypt(token, json.dumps({"ok": True}).encode("utf-8"))
+            ack_payload = enc1_encrypt(token, json.dumps({
+                "ok": True,
+                "transferId": transfer_id,
+                "chunk": idx,
+            }).encode("utf-8"))
             fb_request("PUT", f"{base}/ack/{idx}.json", ack_payload)
             part_paths.append(dec_file)
             print(f"chunk {idx + 1}/{total_chunks} ok", flush=True)

@@ -113,6 +113,7 @@ object BulkTransfer {
         val token = Store.get(ctx, Store.K_MUSE_TOKEN)
             ?: return "ERROR Muse token missing"
         if (totalSize <= 0L) return "ERROR empty transfer"
+        if (!Regex("^[A-Za-z0-9_-]{8,64}$").matches(transferId)) return "ERROR invalid transferId"
         if (Store.get(ctx, Store.K_BRIDGE_ON) != "1") return "ERROR bridge is off"
         if (!activeTransferLock.compareAndSet(false, true)) {
             return "ERROR another bulk transfer is already running"
@@ -368,7 +369,10 @@ object BulkTransfer {
                 } catch (_: Exception) {
                     null
                 }
-                if (decoded?.optBoolean("ok") == true) {
+                if (decoded?.optBoolean("ok") == true &&
+                    (decoded.optString("transferId").isEmpty() || decoded.optString("transferId") == transferId) &&
+                    (!decoded.has("chunk") || decoded.optInt("chunk", -1) == idx)
+                ) {
                     DriveClient.deletePermanent(ctx, scriptUrl, token, fileId)
                     return
                 }
@@ -380,6 +384,7 @@ object BulkTransfer {
 
     private fun isCancelled(ctx: Context, base: String, transferId: String): Boolean {
         if (Store.get(ctx, Store.K_BRIDGE_ON) != "1") return true
+        if (Store.get(ctx, Store.K_MUSE_TOKEN).isNullOrEmpty()) return true
         if (transferId in cancelledIds) return true
         val c = fbGet("$base/cancel.json")
         if (c == "\"1\"" || c == "1" || c == "true") {
