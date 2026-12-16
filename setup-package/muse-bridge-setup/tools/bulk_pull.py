@@ -106,14 +106,26 @@ def _read_exact(stream, n: int) -> bytes:
     return b"".join(parts)
 
 
-def fb_request(method: str, url: str, data=None, timeout: int = 15):
+def fb_request(method: str, url: str, data=None, timeout: int = 15, max_retries: int = 6):
     body = None if data is None else json.dumps(data).encode("utf-8")
-    req = urllib.request.Request(url, data=body, method=method)
-    if body is not None:
-        req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8")
-        return json.loads(raw) if raw and raw != "null" else None
+    for attempt in range(max_retries):
+        req = urllib.request.Request(url, data=body, method=method)
+        if body is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw) if raw and raw != "null" else None
+        except urllib.error.HTTPError as e:
+            if e.code in (408, 429, 500, 502, 503, 504) and attempt + 1 < max_retries:
+                time.sleep(min(15.0, 0.5 * (2 ** attempt)))
+                continue
+            raise
+        except Exception:
+            if attempt + 1 < max_retries:
+                time.sleep(min(15.0, 0.5 * (2 ** attempt)))
+                continue
+            raise
 
 
 def download_with_backoff(url: str, dest_path: pathlib.Path, max_retries: int = 5):
