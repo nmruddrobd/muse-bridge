@@ -73,6 +73,7 @@ class KeyListActivity : Activity() {
     private fun render() {
         root.removeAllViews()
         val p = Ui.palette(this)
+        val warnColor = Color.rgb(251, 191, 36)
 
         val bridgeOn = BridgeService.isRunning() && BridgeService.isOn(this)
         val termuxSynced = bridgeOn && WatcherSync.isSynced(this)
@@ -84,7 +85,7 @@ class KeyListActivity : Activity() {
         Ui.label(statusCard, "TERMUX SYNC STATUS")
         when {
             !bridgeOn -> {
-                Ui.text(statusCard, "Bridge is OFF", 15f, p.warn, bold = true)
+                Ui.text(statusCard, "Bridge is OFF", 15f, warnColor, bold = true)
                 Ui.text(
                     statusCard,
                     "Turn Bridge ON to sync Termux authorized_keys. Showing app-saved keys only.",
@@ -92,7 +93,7 @@ class KeyListActivity : Activity() {
                 )
             }
             !termuxSynced -> {
-                Ui.text(statusCard, "Termux list unavailable", 15f, p.warn, bold = true)
+                Ui.text(statusCard, "Termux list unavailable", 15f, warnColor, bold = true)
                 Ui.text(
                     statusCard,
                     "Watcher v2 hasn't synced yet (or an older watcher is running). Paste the update command in Termux once.",
@@ -112,13 +113,13 @@ class KeyListActivity : Activity() {
                 Ui.text(
                     statusCard,
                     "Termux synced · $cleanTermuxCount unique key(s)",
-                    15f, p.good, bold = true
+                    15f, p.success, bold = true
                 )
                 if (dupCount > 0) {
                     Ui.text(
                         statusCard,
                         "$dupCount duplicate key group(s) found in authorized_keys.",
-                        13f, p.warn
+                        13f, warnColor
                     )
                     Ui.ghostButton(statusCard, "Dedupe authorized_keys") {
                         confirmDedupe(null)
@@ -164,6 +165,7 @@ class KeyListActivity : Activity() {
         termuxSynced: Boolean,
         cleanTermuxCount: Int
     ) {
+        val warnColor = Color.rgb(251, 191, 36)
         val card = Ui.card(root)
 
         // Header: Account name / Unknown key
@@ -195,21 +197,21 @@ class KeyListActivity : Activity() {
             Ui.text(
                 card,
                 "Selected in app, but NOT present in Termux authorized_keys.",
-                12.5f, p.bad
+                12.5f, p.error
             )
         }
         if (item.accountLabels.size > 1) {
             Ui.text(
                 card,
                 "Shared key across multiple accounts (${item.accountLabels.joinToString(", ")}).",
-                12.5f, p.warn
+                12.5f, warnColor
             )
         }
         if (item.hasOptions) {
             Ui.text(
                 card,
                 "Has SSH options prefix — watcher leaves this line untouched.",
-                12.5f, p.warn
+                12.5f, warnColor
             )
         }
 
@@ -239,20 +241,20 @@ class KeyListActivity : Activity() {
             }
 
             if (!item.inApp) {
-                addSmallBtn(row1, "Assign to account", p.good) {
+                addSmallBtn(row1, "Assign to account", p.success) {
                     assignToAccount(item.pubkey)
                 }
             }
         }
 
         if (termuxSynced && item.inTermuxCount > 1 && item.fingerprint != null) {
-            addSmallBtn(btnWrap, "Dedupe (keep 1)", p.warn) {
+            addSmallBtn(btnWrap, "Dedupe (keep 1)", warnColor) {
                 confirmDedupe(item.fingerprint)
             }
         }
 
         if (termuxSynced && item.inTermuxCount > 0 && !item.malformed && item.fingerprint != null && !item.hasOptions) {
-            addSmallBtn(btnWrap, "Remove from Termux", p.bad) {
+            addSmallBtn(btnWrap, "Remove from Termux", p.error) {
                 confirmRemoveFromTermux(item, cleanTermuxCount)
             }
         }
@@ -265,14 +267,15 @@ class KeyListActivity : Activity() {
     }
 
     private fun makeBadgeView(b: KeyInventory.Badge, p: Ui.Palette): TextView {
+        val warnColor = Color.rgb(251, 191, 36)
         val color = when (b.kind) {
             KeyInventory.BadgeKind.ACTIVE,
-            KeyInventory.BadgeKind.IN_TERMUX -> p.good
+            KeyInventory.BadgeKind.IN_TERMUX -> p.success
             KeyInventory.BadgeKind.DUPLICATE,
             KeyInventory.BadgeKind.UNKNOWN,
-            KeyInventory.BadgeKind.SHARED -> p.warn
+            KeyInventory.BadgeKind.SHARED -> warnColor
             KeyInventory.BadgeKind.NOT_IN_TERMUX,
-            KeyInventory.BadgeKind.MALFORMED -> p.bad
+            KeyInventory.BadgeKind.MALFORMED -> p.error
             KeyInventory.BadgeKind.SAVED -> p.textDim
         }
         return TextView(this).apply {
