@@ -126,6 +126,7 @@ internal fun SetupActivity.connectUrl(raw: String, status: TextView?,
     netBusy = true
     recoverRefused = false
     lastCheckText = "claim + ping running now"
+    show()
     if (!auto && url == lastFailedUrl) {
         // Manual retry resets the auto-retry budget.
         lastFailedUrl = null; connectFailCount = 0
@@ -200,7 +201,9 @@ internal fun SetupActivity.recoverExisting() {
         ?.let { BridgeClient.cleanScriptUrl(it) } ?: return
     if (netBusy) return
     netBusy = true
+    recoverRefused = false
     lastCheckText = "recovering your existing setup…"
+    show()
     thread {
         val st = SetupState.load(this)
         val existingToken = Store.get(this, Store.K_MUSE_TOKEN) ?: st.museToken
