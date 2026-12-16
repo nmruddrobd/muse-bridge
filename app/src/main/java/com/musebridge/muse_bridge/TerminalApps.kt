@@ -6,6 +6,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.Toast
 
 /** Discovers installed terminal apps without hardcoding a single
@@ -62,14 +67,42 @@ object TerminalApps {
             ).show()
             1 -> activity.startActivity(list[0].launchIntent)
             else -> {
-                val names = list.map { it.label }.toTypedArray()
-                AlertDialog.Builder(activity)
-                    .setTitle("Open terminal")
-                    .setItems(names) { _, which ->
-                        activity.startActivity(list[which].launchIntent)
+                val p = Ui.palette(activity)
+                val card = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = Ui.rounded(activity, p.surface, 22, p.surfaceStroke)
+                    setPadding(
+                        Ui.dp(activity, 22), Ui.dp(activity, 20),
+                        Ui.dp(activity, 22), Ui.dp(activity, 14)
+                    )
+                }
+                Ui.text(card, "Open terminal", 19f, p.text, bold = true)
+                Ui.text(card, "Choose which terminal app to open.", 13.5f, p.textDim)
+                val dlg = AlertDialog.Builder(activity).setView(card).create()
+                dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                for (app in list) {
+                    Ui.ghostButton(card, app.label) {
+                        dlg.dismiss()
+                        activity.startActivity(app.launchIntent)
                     }
-                    .setNegativeButton("Cancel", null)
-                    .show()
+                }
+                val cancelRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.END
+                }
+                cancelRow.addView(Button(activity).apply {
+                    text = "Cancel"
+                    isAllCaps = false
+                    setTextColor(p.textDim)
+                    background = Ui.rounded(activity, Color.TRANSPARENT, 12, p.textDim)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        Ui.dp(activity, 42)
+                    ).apply { setMargins(0, Ui.dp(activity, 8), 0, Ui.dp(activity, 4)) }
+                    setOnClickListener { dlg.dismiss() }
+                })
+                card.addView(cancelRow)
+                dlg.show()
             }
         }
     }
