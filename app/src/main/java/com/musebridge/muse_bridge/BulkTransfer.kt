@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,7 +31,7 @@ object BulkTransfer {
     private const val CHUNK_UNMETERED = 64 * 1024 * 1024 // 64 MB
     private const val CHUNK_METERED = 32 * 1024 * 1024   // 32 MB
     private const val MAX_IN_FLIGHT = 3
-    private const val APPROVAL_CHANNEL = "bulk_approval"
+    private const val APPROVAL_CHANNEL = "bulk_approval_v2"
     private const val APPROVAL_NOTIF_BASE = 8100
 
     private class PendingApproval(
@@ -229,17 +231,33 @@ object BulkTransfer {
         try {
             val nm = ctx.getSystemService(NotificationManager::class.java)
             if (nm.getNotificationChannel(APPROVAL_CHANNEL) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(
-                        APPROVAL_CHANNEL,
-                        "Bulk file approvals",
-                        NotificationManager.IMPORTANCE_HIGH
+                val ch = NotificationChannel(
+                    APPROVAL_CHANNEL,
+                    "Bulk file approvals",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
+                    setSound(
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
                     )
-                )
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(ch)
             }
             val sizeLabel = formatSize(totalSize)
             val note = if (metered) " (Mobile/metered data)" else ""
             val reqId = APPROVAL_NOTIF_BASE + (transferId.hashCode() and 0xFF)
+            val openPi = PendingIntent.getActivity(
+                ctx, reqId * 2 + 2,
+                Intent(ctx, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             val approvePi = PendingIntent.getService(
                 ctx, reqId * 2,
                 Intent(ctx, BridgeService::class.java)
@@ -259,6 +277,11 @@ object BulkTransfer {
                 .setColor(Color.rgb(45, 212, 191))
                 .setContentTitle("Muse wants $fileName ($sizeLabel)")
                 .setContentText("Allow encrypted upload via your Drive?$note")
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setDefaults(Notification.DEFAULT_ALL)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setContentIntent(openPi)
+                .setFullScreenIntent(openPi, true)
                 .setOngoing(true)
                 .addAction(Notification.Action.Builder(null, "Approve", approvePi).build())
                 .addAction(Notification.Action.Builder(null, "Deny", denyPi).build())
