@@ -235,7 +235,8 @@ object BulkTransfer {
         totalSize: Long,
         metered: Boolean
     ): Boolean {
-        if (System.currentTimeMillis() < approvedUntilMs) {
+        if (Store.get(ctx, "bulk_auto_approve") == "1" ||
+            System.currentTimeMillis() < approvedUntilMs) {
             return true
         }
         val pending = PendingApproval()

@@ -80,6 +80,30 @@ class SettingsActivity : Activity() {
         Ui.label(permCard, "Device & permissions")
         Ui.text(permCard, "Autostart, battery optimization, Shizuku, and ADB.",
             14f, p.textDim)
+        val bulkRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, Ui.dp(this@SettingsActivity, 10),
+                0, Ui.dp(this@SettingsActivity, 10))
+        }
+        val bulkLabel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        Ui.text(bulkLabel, "Ask before bulk Drive uploads", 15.5f, p.text, bold = true)
+        Ui.text(bulkLabel, "Turn off to allow paired Muse to pull large files without asking",
+            13f, p.textDim)
+        val bulkSwitch = Switch(this).apply {
+            isChecked = Store.get(this@SettingsActivity, "bulk_auto_approve") != "1"
+            setOnCheckedChangeListener { _, isChecked ->
+                Store.put(this@SettingsActivity, "bulk_auto_approve",
+                    if (isChecked) "0" else "1")
+            }
+        }
+        bulkRow.addView(bulkLabel)
+        bulkRow.addView(bulkSwitch)
+        permCard.addView(bulkRow)
         Ui.ghostButton(permCard, "Open Power & Permissions") {
             startActivity(Intent(this, WizardActivity::class.java))
         }

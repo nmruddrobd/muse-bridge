@@ -41,7 +41,7 @@ object BulkApprovalOverlay {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 background = GradientDrawable().apply {
-                    setColor(p.card)
+                    setColor(p.surface)
                     cornerRadius = 18f * d
                     setStroke(dp(1), p.accent)
                 }
@@ -64,7 +64,7 @@ object BulkApprovalOverlay {
             val sub = TextView(service).apply {
                 val net = if (metered) " · Mobile data" else ""
                 text = "Allow encrypted upload via your Drive?$net"
-                setTextColor(p.muted)
+                setTextColor(p.textDim)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setPadding(0, 0, 0, dp(12))
             }
@@ -85,7 +85,7 @@ object BulkApprovalOverlay {
                     background = GradientDrawable().apply {
                         setColor(bg)
                         cornerRadius = 12f * d
-                        if (bg == Color.TRANSPARENT) setStroke(dp(1), p.stroke)
+                        if (bg == Color.TRANSPARENT) setStroke(dp(1), p.surfaceStroke)
                     }
                     setPadding(dp(10), dp(8), dp(10), dp(8))
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight).apply {
@@ -95,7 +95,7 @@ object BulkApprovalOverlay {
                 }
             }
 
-            row.addView(makeBtn("Allow 15m", p.accent, Color.rgb(7, 22, 23), 1.3f) {
+            row.addView(makeBtn("Allow 15m", p.accent, p.onAccent, 1.3f) {
                 BulkTransfer.allowSession(15)
                 BulkTransfer.resolveApproval(service, transferId, true)
                 dismiss(transferId)
