@@ -214,13 +214,15 @@ internal fun SetupActivity.recoverExisting() {
                 Store.put(this, Store.K_MUSE_TOKEN, existingToken)
                 Store.put(this, Store.K_SCRIPT_URL, url)
                 try {
-                    BridgeClient.call(
-                        url, existingToken, "set_recovery",
-                        org.json.JSONObject().put(
-                            "recovery_hash",
-                            BridgeClient.sha256Hex(BridgeClient.recoverySecret(this))
+                    BridgeClient.recoverySecret(this)?.let { sec ->
+                        BridgeClient.call(
+                            url, existingToken, "set_recovery",
+                            org.json.JSONObject().put(
+                                "recovery_hash",
+                                BridgeClient.sha256Hex(sec)
+                            )
                         )
-                    )
+                    }
                 } catch (_: Exception) {}
                 direct
             } else {
