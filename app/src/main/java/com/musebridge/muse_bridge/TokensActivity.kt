@@ -24,6 +24,7 @@ class TokensActivity : Activity() {
     private var accountChip: TextView? = null
     @Volatile private var fbLive: Boolean? = null
     @Volatile private var fbChecking = false
+    @Volatile private var sshAwake: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,6 +70,10 @@ class TokensActivity : Activity() {
                 runOnUiThread { load() }
             }
         }
+        thread {
+            sshAwake = SshCheck.banner() != null
+            runOnUiThread { load() }
+        }
         load()
     }
 
@@ -99,7 +104,11 @@ class TokensActivity : Activity() {
                     obj.put(label, name)
                     Store.put(this, Store.K_CALLER_NAMES, obj.toString())
                     refreshAccountChip()
-                    load()
+                    thread {
+            sshAwake = SshCheck.banner() != null
+            runOnUiThread { load() }
+        }
+        load()
                 }
             }, "Cancel", null, input)
     }
@@ -189,7 +198,11 @@ class TokensActivity : Activity() {
                     if (r.contains("DROPPED")) done
                     else "Auto change failed: $r",
                     Toast.LENGTH_LONG).show()
-                load()
+                thread {
+            sshAwake = SshCheck.banner() != null
+            runOnUiThread { load() }
+        }
+        load()
             }
         }
         return true
@@ -304,6 +317,15 @@ class TokensActivity : Activity() {
         val url = Store.get(this, Store.K_SCRIPT_URL) ?: return
         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return
         val p = Ui.palette(this)
+        if (sshAwake == false) {
+            val sshWarn = Ui.card(body)
+            Ui.label(sshWarn, "Termux SSH not ready")
+            Ui.text(sshWarn, "Termux SSH is not awake yet — Muse needs it " +
+                "to log in and control this phone.", 14.5f, p.error, bold = true)
+            Ui.primaryButton(sshWarn, "Open Termux SSH setup →") {
+                startActivity(android.content.Intent(this, GuideActivity::class.java))
+            }
+        }
         val outer = Ui.card(body)
         val museConnected = Store.get(this, "celebrated") == "1" &&
             SetupState.firebaseReady(this) && !BridgeClient.tokenExpired(this)
@@ -511,7 +533,11 @@ class TokensActivity : Activity() {
                     Toast.makeText(this,
                         "Token rotated ✓ Copy the new pair for Muse",
                         Toast.LENGTH_LONG).show()
-                    load()
+                    thread {
+            sshAwake = SshCheck.banner() != null
+            runOnUiThread { load() }
+        }
+        load()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -554,14 +580,22 @@ class TokensActivity : Activity() {
                     Toast.makeText(this,
                         "New token ready ✓ Copy the new pair for Muse",
                         Toast.LENGTH_LONG).show()
-                    load()
+                    thread {
+            sshAwake = SshCheck.banner() != null
+            runOnUiThread { load() }
+        }
+        load()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
                     Toast.makeText(this,
                         "Recover failed: ${e.message}",
                         Toast.LENGTH_LONG).show()
-                    load()
+                    thread {
+            sshAwake = SshCheck.banner() != null
+            runOnUiThread { load() }
+        }
+        load()
                 }
             }
         }
@@ -736,8 +770,8 @@ class TokensActivity : Activity() {
             ).apply { setMargins(Ui.dp(this@TokensActivity, 8), 0, 0, 0) }
             details.addView(btns)
         }
-        Ui.label(body, "🛠️  More actions")
-        fun actionRow(emoji: String, title: String,
+        Ui.label(body, "More actions")
+        fun actionRow(title: String,
                       desc: String, btn: String,
                       primary: Boolean = false,
                       go: () -> Unit) {
@@ -751,7 +785,7 @@ class TokensActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
-            Ui.text(left, "$emoji  $title", 15.5f, p.text,
+            Ui.text(left, title, 15.5f, p.text,
                 bold = true)
             Ui.text(left, desc, 12.5f, p.textDim)
             row.addView(left)
@@ -764,20 +798,17 @@ class TokensActivity : Activity() {
             ).apply { setMargins(Ui.dp(this@TokensActivity, 12), 0, 0, 0) }
             card.addView(row)
         }
-        actionRow("🔄", "Change Muse account",
+        actionRow("Change Muse account",
             "Old Muse out, new Muse in — guided 3 steps.",
             "Start", primary = true) { changeAccount() }
-        actionRow("➕", "Add another Muse",
+        actionRow("Add another Muse",
             "Connect one more Muse; the others keep working.",
             "Add") { askLabel() }
-        actionRow("🔑", "Add a Muse key",
-            "Paste a Muse public key; the app makes the " +
-                "Termux command.", "Add key") { askPublicKey() }
-        actionRow("🗑️", "Remove a Muse key",
+        actionRow("Remove a Muse key",
             "Cut off one Muse's Termux login.", "Remove") {
             askRemovePublicKey()
         }
-        Ui.text(body, "💡 Each Muse needs two things: a " +
+        Ui.text(body, "Each Muse needs two things: a " +
             "token (its account above) and its key in " +
             "Termux. Remove any one Muse any time — " +
             "revoke its token and remove its key; the " +
@@ -834,7 +865,11 @@ class TokensActivity : Activity() {
                         runOnUiThread {
                             Toast.makeText(this,
                                 "Removed ✓", Toast.LENGTH_SHORT).show()
-                            load()
+                            thread {
+            sshAwake = SshCheck.banner() != null
+            runOnUiThread { load() }
+        }
+        load()
                         }
                     } catch (e: Exception) {
                         runOnUiThread {
@@ -851,6 +886,11 @@ class TokensActivity : Activity() {
         val input = EditText(this).apply {
             hint = "ssh-ed25519 AAAA… caller-name"
             minLines = 3
+            try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this@TokensActivity)?.toString()?.trim()
+                if (clip != null && clip.startsWith("ssh-")) setText(clip)
+            } catch (_: Exception) { }
         }
         Ui.dialog(this, "Caller's public key",
             "Paste the public key the caller gave you. " +
@@ -1032,10 +1072,18 @@ class TokensActivity : Activity() {
                                 "and follow it. " +
                                 SetupPackage.MESSAGE_LINE +
                                 " My pair:\nURL: $url\nToken: $token")
-                            load()
+                            thread {
+            sshAwake = SshCheck.banner() != null
+            runOnUiThread { load() }
+        }
+        load()
                         }, "Download setup zip", {
                             SetupPackage.download(this)
-                            load()
+                            thread {
+            sshAwake = SshCheck.banner() != null
+            runOnUiThread { load() }
+        }
+        load()
                         })
                 }
             } catch (e: Exception) {
@@ -1094,10 +1142,18 @@ class TokensActivity : Activity() {
                                 "and follow it. " +
                                 SetupPackage.MESSAGE_LINE +
                                 " My pair:\nURL: $url\nToken: $token")
-                            load()
+                            thread {
+            sshAwake = SshCheck.banner() != null
+            runOnUiThread { load() }
+        }
+        load()
                         }, "Download setup zip", {
                             SetupPackage.download(this)
-                            load()
+                            thread {
+            sshAwake = SshCheck.banner() != null
+            runOnUiThread { load() }
+        }
+        load()
                         })
                 }
             } catch (e: Exception) {

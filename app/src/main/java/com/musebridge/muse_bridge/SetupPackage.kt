@@ -28,7 +28,7 @@ object SetupPackage {
         "If muse-bridge-setup.zip is not attached yet, STOP and " +
         "ask me to send it — tell me to open Muse Bridge -> " +
         "Connect Muse (or Setup complete) -> tap \"Download setup " +
-        "package for Muse\", then attach muse-bridge-setup.zip " +
+        "package\", then attach muse-bridge-setup.zip " +
         "from Downloads."
 
     /** Clear notification: download done, tap opens the

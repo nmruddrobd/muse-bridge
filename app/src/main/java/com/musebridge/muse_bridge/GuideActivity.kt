@@ -157,6 +157,17 @@ class GuideActivity : Activity() {
                             Toast.LENGTH_LONG).show()
                     } else {
                         Store.put(this, Store.K_CALLER_KEY, key)
+                        val lbl = Store.get(this, Store.K_SELECTED_CALLER)
+                            ?.ifEmpty { "Muse" } ?: "Muse"
+                        val rawKeys = Store.get(this, Store.K_CALLER_KEYS)
+                        val objKeys = try {
+                            if (rawKeys == null) org.json.JSONObject()
+                            else org.json.JSONObject(rawKeys)
+                        } catch (_: Exception) { org.json.JSONObject() }
+                        if (objKeys.optString(lbl).isEmpty()) {
+                            objKeys.put(lbl, key)
+                            Store.put(this, Store.K_CALLER_KEYS, objKeys.toString())
+                        }
                         copyText("Termux setup command",
                             oneCommand(key))
                         keyStatusRef?.text =
