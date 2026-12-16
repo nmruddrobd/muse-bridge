@@ -1092,7 +1092,6 @@ class MainActivity : Activity() {
                 try { HealthCheck.checkTransitions(this) }
                 catch (e: Exception) { }
                 refreshMap()
-                if (banner == null) maybeShowTermuxPopup()
             }
         }
         thread {
