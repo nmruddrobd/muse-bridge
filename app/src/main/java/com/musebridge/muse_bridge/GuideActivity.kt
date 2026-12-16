@@ -269,26 +269,7 @@ class GuideActivity : Activity() {
     }
 
     private fun oneCommand(key: String): String =
-        "export DEBIAN_FRONTEND=noninteractive && apt-get update -y && apt-get upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold && apt-get install -y openssh openssl && mkdir -p ~/.ssh " +
-            "~/.local/bin && printf '%s\n' '" + key +
-            "' > ~/.ssh/authorized_keys && chmod 700 " +
-            "~/.ssh && chmod 600 ~/.ssh/authorized_keys " +
-            "&& printf '%s\n' '#!'\"\$PREFIX\"'/bin/sh' " +
-            "'while true; do if grep -q ^ssh- " +
-            "/data/local/tmp/muse-bridge-active-key " +
-            "2>/dev/null; then cp " +
-            "/data/local/tmp/muse-bridge-active-key " +
-            "~/.ssh/authorized_keys; chmod 600 " +
-            "~/.ssh/authorized_keys; : > " +
-            "/data/local/tmp/muse-bridge-active-key; " +
-            "fi; sleep 2; done' > " +
-            "~/.local/bin/muse-bridge-key-watch && " +
-            "chmod +x ~/.local/bin/muse-bridge-key-watch " +
-            "&& (pgrep -f muse-bridge-key-watch " +
-            ">/dev/null || nohup " +
-            "~/.local/bin/muse-bridge-key-watch " +
-            ">/dev/null 2>&1 &) && ssh-keygen -A && sshd && " +
-            "echo BRIDGE-READY user=$(whoami)"
+        WatcherScript.oneCommand(this, key)
 
     override fun onResume() {
         super.onResume()

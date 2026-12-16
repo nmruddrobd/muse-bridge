@@ -147,16 +147,23 @@ class TokensActivity : Activity() {
             return
         }
         Ui.dialog(this, displayName(label),
-            "Make this account's key the active one in " +
-                "Termux? The command replaces authorized_keys " +
-                "with only this key. Other accounts' keys stay " +
-                "saved in the app and can be activated any time.",
-            "Change now", {
-                val cmd = "mkdir -p ~/.ssh && echo '" + key +
-                    "' > ~/.ssh/authorized_keys && chmod 700 " +
-                    "~/.ssh && chmod 600 ~/.ssh/authorized_keys" +
-                    " && echo KEY-ACTIVE"
+            "Activate ${displayName(label)}'s key in Termux? Other saved keys stay safe in the app.",
+            "Activate now", {
+                val safeKey = key.replace("'", "'\"'\"'")
+                val cmd = "mkdir -p ~/.ssh && chmod 700 ~/.ssh && " +
+                    "touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && " +
+                    "(grep -qxF '$safeKey' ~/.ssh/authorized_keys || " +
+                    "printf '%s\\n' '$safeKey' >> ~/.ssh/authorized_keys) && echo KEY-ACTIVE"
                 Store.put(this, Store.K_CALLER_KEY, key)
+                if (BridgeService.isRunning() && WatcherSync.isSynced(this)) {
+                    WatcherSync.enqueueAdd(key)
+                    Toast.makeText(
+                        this,
+                        displayName(label) + " activated in Termux ✓",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@dialog
+                }
                 if (autoRunInTermux(cmd,
                         displayName(label) + " is now active ✓"))
                     return@dialog
@@ -164,18 +171,18 @@ class TokensActivity : Activity() {
                     Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(
                     ClipData.newPlainText("termux command", cmd))
-                Store.put(this, Store.K_CALLER_KEY, key)
-                Ui.dialog(this, "One-time setup needed",
-                    "Auto change needs ADB or Shizuku. Set one " +
-                        "up in Permissions → Power, and run the " +
-                        "watcher command once in Termux (Guide " +
-                        "step 3). After that, account changes " +
-                        "happen in the background.\n\nFor now " +
-                        "the command is copied: open Termux, " +
-                        "paste, press Enter — KEY-ACTIVE means " +
-                        "sshd accepts only " +
-                        displayName(label) + ".",
-                    "OK", null)
+                val termuxIntent = packageManager.getLaunchIntentForPackage("com.termux")
+                val msg = "Command copied!\n\n" +
+                    "1. Open Termux\n" +
+                    "2. Paste and press Enter\n" +
+                    "3. Come back here — done!\n\n" +
+                    "Tip: Run Guide step 3 once so future switches happen automatically."
+                if (termuxIntent != null) {
+                    Ui.dialog(this, "Paste command in Termux", msg,
+                        "Open Termux", { startActivity(termuxIntent) }, "Close", null)
+                } else {
+                    Ui.dialog(this, "Paste command in Termux", msg, "OK", null)
+                }
             }, "Just view", null)
     }
 
@@ -805,6 +812,10 @@ class TokensActivity : Activity() {
         actionRow("Add another Muse",
             "Connect one more Muse; the others keep working.",
             "Add") { askLabel() }
+        actionRow("SSH keys",
+            "Saved + Termux authorized_keys in one list.", "Open") {
+            startActivity(android.content.Intent(this, KeyListActivity::class.java))
+        }
         actionRow("Remove a Muse key",
             "Cut off one Muse's Termux login.", "Remove") {
             askRemovePublicKey()

@@ -47,6 +47,8 @@ object Store {
     const val K_SELECTED_CALLER = "selected_caller" // account picked in Connect header dropdown
     const val K_CALLER_NAMES = "caller_names" // JSON label -> display name the owner saved
     const val K_CALLER_KEYS = "caller_keys" // JSON label -> public key, app keeps every account key
+    const val K_WATCHER_SECRET = "watcher_secret" // local 127.0.0.1 auth for Termux watcher
+    const val K_TERMUX_KEYS_JSON = "termux_keys_json" // last synced Termux authorized_keys inventory
     const val K_BETA_UPDATES = "beta_updates" // "1" = include prerelease builds
     const val K_DISMISSED_UPDATE = "dismissed_update_tag" // tag dismissed with checkbox
     const val K_UPDATE_LAST_CHECK = "update_last_check_at"

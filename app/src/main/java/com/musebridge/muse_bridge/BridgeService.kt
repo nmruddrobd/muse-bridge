@@ -162,48 +162,55 @@ class BridgeService : Service() {
                 pool.execute {
                     try {
                         socket.soTimeout = 5000
-                        val reader = socket.getInputStream().bufferedReader()
-                        val requestLine = reader.readLine() ?: ""
+                        val rawIn = socket.getInputStream()
+                        val requestLine = readHttpLine(rawIn) ?: ""
                         var token = ""
+                        var watcherSecret = ""
                         var length = 0
                         var headerLines = 0
                         var headerBytes = 0
                         while (true) {
-                            val line = reader.readLine() ?: break
+                            val line = readHttpLine(rawIn) ?: break
                             if (line.isEmpty()) break
                             headerLines++; headerBytes += line.length
                             if (headerLines > 32 || headerBytes > 8192) break
                             val lower = line.lowercase()
                             if (lower.startsWith("x-bridge-token:"))
                                 token = line.substringAfter(':').trim()
+                            if (lower.startsWith("x-watcher-secret:"))
+                                watcherSecret = line.substringAfter(':').trim()
                             if (lower.startsWith("content-length:"))
                                 length = line.substringAfter(':').trim().toIntOrNull() ?: 0
                         }
-                        val expected = Store.get(this, Store.K_MUSE_TOKEN)
-                        val tokenOk = expected != null &&
-                            java.security.MessageDigest.isEqual(
-                                token.toByteArray(Charsets.UTF_8),
-                                expected.toByteArray(Charsets.UTF_8)
-                            )
+                        val isWatcherSync = requestLine.startsWith("POST /watcher/sync ")
                         val maxBody = 64 * 1024
-                        val reply = when {
-                            !tokenOk -> "ERROR bad token"
-                            authBlocked != null ->
-                                "ERROR token $authBlocked — open Connect Muse"
-                            length < 0 || length > maxBody ->
-                                "ERROR body too large"
-                            else -> {
-                                val body = if (length > 0) {
-                                    val buf = CharArray(length)
-                                    var read = 0
-                                    while (read < length) {
-                                        val n = reader.read(buf, read, length - read)
-                                        if (n < 0) break
-                                        read += n
-                                    }
-                                    String(buf, 0, read)
-                                } else ""
-                                handleUiCommand(body.trim())
+                        val reply = if (isWatcherSync) {
+                            val expectedSecret = WatcherScript.secret(this)
+                            val secretOk = java.security.MessageDigest.isEqual(
+                                watcherSecret.toByteArray(Charsets.UTF_8),
+                                expectedSecret.toByteArray(Charsets.UTF_8)
+                            )
+                            when {
+                                !secretOk -> "ERROR bad secret"
+                                length < 0 || length > maxBody -> "ERROR body too large"
+                                else -> WatcherSync.handleSync(
+                                    this, readHttpBytes(rawIn, length))
+                            }
+                        } else {
+                            val expected = Store.get(this, Store.K_MUSE_TOKEN)
+                            val tokenOk = expected != null &&
+                                java.security.MessageDigest.isEqual(
+                                    token.toByteArray(Charsets.UTF_8),
+                                    expected.toByteArray(Charsets.UTF_8)
+                                )
+                            when {
+                                !tokenOk -> "ERROR bad token"
+                                authBlocked != null ->
+                                    "ERROR token $authBlocked — open Connect Muse"
+                                length < 0 || length > maxBody ->
+                                    "ERROR body too large"
+                                else -> handleUiCommand(
+                                    readHttpBytes(rawIn, length).trim())
                             }
                         }
                         val bytes = reply.toByteArray(Charsets.UTF_8)
@@ -220,6 +227,30 @@ class BridgeService : Service() {
         } catch (e: Exception) {
             BridgeLog.add(this, "UI endpoint stopped: ${e.message}")
         }
+    }
+
+    private fun readHttpLine(input: java.io.InputStream): String? {
+        val buf = java.io.ByteArrayOutputStream()
+        var b = input.read()
+        if (b < 0) return null
+        while (b >= 0) {
+            if (b == '\n'.code) break
+            if (b != '\r'.code) buf.write(b)
+            b = input.read()
+        }
+        return String(buf.toByteArray(), Charsets.UTF_8)
+    }
+
+    private fun readHttpBytes(input: java.io.InputStream, length: Int): String {
+        if (length <= 0) return ""
+        val buf = ByteArray(length)
+        var read = 0
+        while (read < length) {
+            val n = input.read(buf, read, length - read)
+            if (n < 0) break
+            read += n
+        }
+        return String(buf, 0, read, Charsets.UTF_8)
     }
 
     private fun handleUiCommand(cmd: String): String {
