@@ -91,11 +91,11 @@ class GuideActivity : Activity() {
         steps.forEachIndexed { i, step ->
             val card = stepCard(root, i + 1, step)
             if (i == 0) {
-                val termuxIntent = packageManager
-                    .getLaunchIntentForPackage("com.termux")
-                if (termuxIntent != null) {
-                    Ui.ghostButton(card, "Open Termux") {
-                        startActivity(termuxIntent)
+                val apps = TerminalApps.installed(this)
+                if (apps.isNotEmpty()) {
+                    val label = if (apps.size == 1) "Open ${apps[0].label}" else "Open terminal"
+                    Ui.ghostButton(card, label) {
+                        TerminalApps.open(this)
                     }
                 } else {
                     Ui.ghostButton(card, "Download Termux") {
@@ -229,12 +229,9 @@ class GuideActivity : Activity() {
                 "Command: pkg uninstall openssh",
                 "Copy command", {
                     copyText("uninstall ssh", "pkg uninstall openssh")
-                    try {
-                        startActivity(packageManager
-                            .getLaunchIntentForPackage("ai.antigem")
-                            ?: packageManager
-                                .getLaunchIntentForPackage("com.termux"))
-                    } catch (e: Exception) { }
+                    if (TerminalApps.isAnyInstalled(this)) {
+                        TerminalApps.open(this)
+                    }
                 }, "Cancel", {})
         }
         danger.visibility = android.view.View.GONE
@@ -396,13 +393,12 @@ class GuideActivity : Activity() {
     }
 
     private fun termuxTitle(): String {
-        val installed = try {
-            packageManager.getPackageInfo("com.termux", 0); true
-        } catch (e: Exception) {
-            try { packageManager.getPackageInfo("ai.antigem", 0); true }
-            catch (e2: Exception) { false }
+        val apps = TerminalApps.installed(this)
+        return when {
+            apps.size == 1 -> "${apps[0].label} ✓ installed"
+            apps.size > 1 -> "Terminal ✓ installed"
+            else -> "Install Termux"
         }
-        return if (installed) "Termux ✓ installed" else "Install Termux"
     }
 
     private fun numberBadge(n: Int): TextView {

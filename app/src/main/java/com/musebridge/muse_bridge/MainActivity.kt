@@ -132,9 +132,7 @@ class MainActivity : Activity() {
         if (termuxPopupShown) return
         if (Store.get(this, "termux_prompt_done") == "1") return
         if (sshAwake == null || sshAwake == true || hasMuseKey()) return
-        val termuxInstalled = try {
-            packageManager.getPackageInfo("com.termux", 0); true
-        } catch (_: Exception) { false }
+        val termuxInstalled = TerminalApps.isAnyInstalled(this)
         if (termuxInstalled) return
         if (termuxPopup?.isShowing == true) return
         termuxPopupShown = true
@@ -584,12 +582,9 @@ class MainActivity : Activity() {
                     android.widget.Toast.makeText(this,
                         "Copied — paste it in Termux",
                         android.widget.Toast.LENGTH_LONG).show()
-                    try {
-                        startActivity(packageManager
-                            .getLaunchIntentForPackage("ai.antigem")
-                            ?: packageManager
-                                .getLaunchIntentForPackage("com.termux"))
-                    } catch (e: Exception) { }
+                    if (TerminalApps.isAnyInstalled(this)) {
+                        TerminalApps.open(this)
+                    }
                 }, "Open guide", {
                     startActivity(Intent(this, GuideActivity::class.java))
                 })
@@ -913,6 +908,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        autoFillPendingKeyFromClipboard()
         // Health first (plan step 2): detect what broke since
         // last time and notify, THEN self-heal below.
         try { HealthCheck.checkTransitions(this) }
@@ -1254,14 +1250,122 @@ class MainActivity : Activity() {
         val url = Store.get(this, Store.K_SCRIPT_URL) ?: ""
         val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
         val pair = "$url\n$token"
+        val activeKey = Store.get(this, Store.K_CALLER_KEY)
+        val activeFp = activeKey?.let { KeyInventory.fingerprint(it) }
+        val termuxSynced = BridgeService.isRunning() && WatcherSync.isSynced(this)
+        val inTermux = if (termuxSynced && activeFp != null) {
+            WatcherSync.termuxEntries(this).any {
+                !it.malformed && it.fingerprint == activeFp
+            }
+        } else {
+            hasMuseKey()
+        }
+        val keyReady = hasMuseKey() && inTermux
+        val body = if (keyReady) {
+            "Give this pair to Muse personally — never post it anywhere.\n\n$pair"
+        } else {
+            "Give this pair to Muse personally — never post it anywhere.\n\n" +
+                "No SSH key is connected yet, so Copy will also ask Muse for its SSH key and wait for you to paste it here.\n\n$pair"
+        }
         Ui.dialog(this, "Your Muse token",
-            "Give this pair to Muse personally — never post it anywhere.\n\n$pair",
+            body,
             "Copy", {
                 val cm = getSystemService(android.content.ClipboardManager::class.java)
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("bridge", pair))
-                android.widget.Toast.makeText(this, "Copied",
-                    android.widget.Toast.LENGTH_SHORT).show()
+                val clipText = if (keyReady) {
+                    pair
+                } else {
+                    "Save this Muse Bridge pair (URL + token) for yourself and reply with your SSH public key (ssh-ed25519 ...) so I can authorize you in my terminal.\n" +
+                        "Guide: ${Config.CONNECT_GUIDE_URL}\n\n$pair"
+                }
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("bridge", clipText))
+                if (keyReady) {
+                    android.widget.Toast.makeText(this, "Copied",
+                        android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    awaitMuseKeyDialog("")
+                }
             }, "Close", null)
+    }
+
+    private var pendingKeyInput: android.widget.EditText? = null
+
+    private fun autoFillPendingKeyFromClipboard() {
+        val box = pendingKeyInput ?: return
+        if (!box.text.isNullOrBlank()) return
+        try {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            val clip = cm.primaryClip?.getItemAt(0)
+                ?.coerceToText(this)?.toString()?.trim() ?: return
+            if (KeyInventory.parseLine(clip) != null) {
+                box.setText(clip)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun awaitMuseKeyDialog(prefill: String) {
+        val input = android.widget.EditText(this).apply {
+            hint = "Paste Muse's ssh-ed25519 ... key"
+            setText(prefill)
+            maxLines = 4
+        }
+        pendingKeyInput = input
+        autoFillPendingKeyFromClipboard()
+        Ui.dialog(
+            this,
+            "Waiting for Muse's SSH key",
+            "Pair copied! Send it to Muse, copy the SSH public key Muse replies with, then come back here and tap Save & continue.",
+            "Save & continue",
+            {
+                pendingKeyInput = null
+                val raw = input.text?.toString()?.trim() ?: ""
+                val parsed = KeyInventory.parseLine(raw)
+                if (parsed == null) {
+                    android.widget.Toast.makeText(
+                        this,
+                        "Paste a valid SSH public key (e.g. ssh-ed25519 ...)",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    awaitMuseKeyDialog(raw)
+                    return@dialog
+                }
+                val key = parsed.canonicalPubkey
+                val label = Store.get(this, Store.K_SELECTED_CALLER)
+                    ?.takeIf { it.isNotEmpty() } ?: "Muse"
+                val existing = Store.get(this, Store.K_CALLER_KEYS)
+                val obj = try {
+                    if (existing == null) org.json.JSONObject()
+                    else org.json.JSONObject(existing)
+                } catch (_: Exception) { org.json.JSONObject() }
+                obj.put(label, key)
+                Store.put(this, Store.K_CALLER_KEYS, obj.toString())
+                Store.put(this, Store.K_CALLER_KEY, key)
+
+                if (BridgeService.isRunning() && WatcherSync.isSynced(this)) {
+                    WatcherSync.enqueueAdd(key)
+                    android.widget.Toast.makeText(
+                        this,
+                        "Key saved & synced to terminal ✓",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    onResume()
+                } else {
+                    val cmd = if (sshAwake == true) {
+                        WatcherScript.appendKeyAndWatchCommand(this, key)
+                    } else {
+                        WatcherScript.oneCommand(this, key)
+                    }
+                    TerminalApps.showPasteCommandDialog(
+                        this,
+                        cmd,
+                        "This authorizes Muse in your terminal and turns on auto-sync."
+                    )
+                    onResume()
+                }
+            },
+            "Cancel",
+            { pendingKeyInput = null },
+            input = input
+        )
     }
 
     private fun confirmSignOut() {

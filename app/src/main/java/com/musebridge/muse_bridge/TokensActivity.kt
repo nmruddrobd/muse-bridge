@@ -167,22 +167,10 @@ class TokensActivity : Activity() {
                 if (autoRunInTermux(cmd,
                         displayName(label) + " is now active ✓"))
                     return@dialog
-                val cm = getSystemService(
-                    Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(
-                    ClipData.newPlainText("termux command", cmd))
-                val termuxIntent = packageManager.getLaunchIntentForPackage("com.termux")
-                val msg = "Command copied!\n\n" +
-                    "1. Open Termux\n" +
-                    "2. Paste and press Enter\n" +
-                    "3. Come back here — done!\n\n" +
+                TerminalApps.showPasteCommandDialog(
+                    this, cmd,
                     "Tip: Run Guide step 3 once so future switches happen automatically."
-                if (termuxIntent != null) {
-                    Ui.dialog(this, "Paste command in Termux", msg,
-                        "Open Termux", { startActivity(termuxIntent) }, "Close", null)
-                } else {
-                    Ui.dialog(this, "Paste command in Termux", msg, "OK", null)
-                }
+                )
             }, "Just view", null)
     }
 

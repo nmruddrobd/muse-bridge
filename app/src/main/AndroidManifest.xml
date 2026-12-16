@@ -14,6 +14,11 @@
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.termux" />
+        <package android:name="ai.antigem" />
+        <package android:name="com.termux.nix" />
+        <package android:name="com.termux.fdroid" />
+        <package android:name="com.termux.nightly" />
     </queries>
     <application
         android:label="Muse Bridge"

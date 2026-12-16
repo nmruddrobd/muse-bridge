@@ -58,6 +58,23 @@ object WatcherScript {
             "echo WATCHER-V2-READY"
     }
 
+    /** Fast command when SSH is already installed: appends key if
+     *  missing and ensures Watcher v2 is running. */
+    fun appendKeyAndWatchCommand(ctx: Context, key: String): String {
+        val sec = secret(ctx)
+        val safeKey = shSingleQuote(key.trim())
+        val watchBody = watcherBody(sec)
+        return "mkdir -p ~/.ssh ~/.local/bin && " +
+            "chmod 700 ~/.ssh && " +
+            "touch ~/.ssh/authorized_keys && " +
+            "chmod 600 ~/.ssh/authorized_keys && " +
+            "KEY=$safeKey && " +
+            "(grep -qxF \"\$KEY\" ~/.ssh/authorized_keys || " +
+            "printf '%s\\n' \"\$KEY\" >> ~/.ssh/authorized_keys) && " +
+            installWatcherSnippet(watchBody) + " && " +
+            "echo KEY-ACTIVE"
+    }
+
     private fun installWatcherSnippet(watchBody: String): String {
         val b64 = android.util.Base64.encodeToString(
             watchBody.toByteArray(Charsets.UTF_8),

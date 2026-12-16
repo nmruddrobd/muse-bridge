@@ -341,18 +341,7 @@ class KeyListActivity : Activity() {
                 "(grep -qxF '${key.replace("'", "'\"'\"'")}' ~/.ssh/authorized_keys || " +
                 "printf '%s\\n' '${key.replace("'", "'\"'\"'")}' >> ~/.ssh/authorized_keys) && " +
                 "echo KEY-ACTIVE"
-            copyText("Termux key command", cmd)
-            val termuxIntent = packageManager.getLaunchIntentForPackage("com.termux")
-            val msg = "Command copied!\n\n" +
-                "1. Open Termux\n" +
-                "2. Paste and press Enter\n" +
-                "3. Come back here — done!"
-            if (termuxIntent != null) {
-                Ui.dialog(this, "Paste command in Termux", msg,
-                    "Open Termux", { startActivity(termuxIntent) }, "Close", null)
-            } else {
-                Ui.dialog(this, "Paste command in Termux", msg, "OK", null)
-            }
+            TerminalApps.showPasteCommandDialog(this, cmd)
             render()
         }
     }
