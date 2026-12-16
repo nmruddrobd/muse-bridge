@@ -19,6 +19,11 @@
         <package android:name="com.termux.nix" />
         <package android:name="com.termux.fdroid" />
         <package android:name="com.termux.nightly" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
     </queries>
     <application
         android:label="Muse Bridge"

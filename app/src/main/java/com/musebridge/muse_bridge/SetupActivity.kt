@@ -643,7 +643,9 @@ class SetupActivity : Activity() {
                 val st = SetupState.load(this)
                 val museDone = Store.get(this, "celebrated") == "1" ||
                     Store.get(this, "muse_pair_copied") == "1"
-                if (st.done(SetupState.STEP_SCRIPT) && SetupState.firebaseReady(this) && museDone) {
+                if (st.done(SetupState.STEP_SCRIPT) &&
+                    st.done(SetupState.STEP_PING) &&
+                    SetupState.firebaseReady(this) && museDone) {
                     return@CoachGuide null
                 }
                 val btns = mutableListOf<android.widget.Button>()
@@ -658,6 +660,8 @@ class SetupActivity : Activity() {
                 val skip = setOf("← Back", "Back to home", "Use a different Gmail")
                 val avail = btns.filter { it.text?.toString() !in skip }
                 val b = avail.firstOrNull {
+                    it.text?.toString()?.contains("Auto-fix", true) == true
+                } ?: avail.firstOrNull {
                     it.text?.toString()?.contains("Recover my existing setup", true) == true
                 } ?: avail.firstOrNull {
                     val t = it.text?.toString() ?: ""
