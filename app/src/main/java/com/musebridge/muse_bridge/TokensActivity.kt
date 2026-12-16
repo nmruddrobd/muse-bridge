@@ -404,8 +404,7 @@ class TokensActivity : Activity() {
             Store.put(this, "muse_pair_copied", "1")
             copyText("Muse Bridge pair",
                 "Connect to my Muse Bridge. Guide: " +
-                "https://gist.github.com/nmruddrobd/" +
-                "475e1c95d347bf0c5c25f55670e39aaf\n" +
+                "${Config.CONNECT_GUIDE_URL}\n" +
                 SetupPackage.MESSAGE_LINE + "\n$url\n$token")
             msgBtn.text = "✓ Copied!"
             msgBtn.postDelayed({ msgBtn.text = "Copy message for Muse" }, 1800)
@@ -1050,17 +1049,14 @@ class TokensActivity : Activity() {
                         "Account changed. Copy and send this message " +
                             "to the new Muse (no zip file needed):\n\n" +
                             "Connect to my phone with Muse Bridge. " +
-                            "First read the guide at https://" +
-                            "gist.github.com/nmruddrobd/" +
-                            "475e1c95d347bf0c5c25f55670e39aaf and " +
+                            "First read the guide at ${Config.CONNECT_GUIDE_URL} and " +
                             "follow it. " + SetupPackage.MESSAGE_LINE +
                             " My pair:\nURL: $url\nToken: $token",
                         "Copy message", {
                             copyText("Muse Bridge pair",
                                 "Connect to my phone with Muse " +
                                 "Bridge. First read the guide at " +
-                                "https://gist.github.com/nmruddrobd/" +
-                                "475e1c95d347bf0c5c25f55670e39aaf " +
+                                "${Config.CONNECT_GUIDE_URL} " +
                                 "and follow it. " +
                                 SetupPackage.MESSAGE_LINE +
                                 " My pair:\nURL: $url\nToken: $token")
@@ -1119,17 +1115,15 @@ class TokensActivity : Activity() {
                             "(no zip file needed). The pair is shown " +
                             "only once:\n\nConnect to my phone " +
                             "with Muse Bridge. First read the " +
-                            "guide at https://gist.github.com/" +
-                            "nmruddrobd/475e1c95d347bf0c5c25f5567" +
-                            "0e39aaf and follow it. " +
+                            "guide at ${Config.CONNECT_GUIDE_URL} " +
+                            "and follow it. " +
                             SetupPackage.MESSAGE_LINE +
                             " My pair:\nURL: $url\nToken: $token",
                         "Copy message", {
                             copyText("Muse Bridge pair",
                                 "Connect to my phone with Muse " +
                                 "Bridge. First read the guide at " +
-                                "https://gist.github.com/nmruddrobd/" +
-                                "475e1c95d347bf0c5c25f55670e39aaf " +
+                                "${Config.CONNECT_GUIDE_URL} " +
                                 "and follow it. " +
                                 SetupPackage.MESSAGE_LINE +
                                 " My pair:\nURL: $url\nToken: $token")

@@ -377,7 +377,7 @@ class GuideActivity : Activity() {
         Ui.primaryButton(pair, "Copy message for Muse") {
             copyText("Muse Bridge pair",
                 "Connect to my phone with Muse Bridge. First read the guide at " +
-                "https://gist.github.com/nmruddrobd/475e1c95d347bf0c5c25f55670e39aaf and follow it. " +
+                "${Config.CONNECT_GUIDE_URL} and follow it. " +
                 SetupPackage.MESSAGE_LINE + " " +
                 "My pair:\nURL: $url\nToken: $token")
         }

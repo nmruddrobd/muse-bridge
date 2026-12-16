@@ -25,7 +25,7 @@ object Config {
 
     /** Public guide Muse reads when handed the pair. */
     const val CONNECT_GUIDE_URL =
-        "https://gist.github.com/nmruddrobd/475e1c95d347bf0c5c25f55670e39aaf"
+        "https://raw.githubusercontent.com/nmruddrobd/muse-bridge/main/CONNECT.md"
 
     /** Public template script ID — a public identifier, NOT a
      *  secret. The template lives in the musebridgeapp account
