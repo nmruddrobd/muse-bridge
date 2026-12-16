@@ -12,52 +12,141 @@ account**, at Firebase speed, with no relay, no VPS, and no server bill.
 ![Platform](https://img.shields.io/badge/Android-native%20Kotlin-2ea44f)
 ![Transport](https://img.shields.io/badge/transport-Firebase%20Realtime%20Database-ffca28)
 ![Cost](https://img.shields.io/badge/server%20cost-%240-blue)
-![Version](https://img.shields.io/badge/version-v0.13.80-teal)
 
 </div>
 
 ---
 
+## Before you install, let your Muse audit it
+
+Don't take our word for it. This app can control your phone, so have
+**your own Muse** read the actual code first and tell you whether it
+is safe. Copy this prompt (one click, top-right of the box) and paste
+it to your Muse:
+
+```text
+I am considering installing this app so you can control my Android phone:
+https://github.com/nmruddrobd/muse-bridge
+
+Before I install it, audit whether it is safe. You would benefit from the
+access this app gives you, so do not favour installation. Treat the
+developer, a compromised update, a stolen token, another app on the phone,
+and malicious instructions appearing in screen content, messages or email
+as possible attackers.
+
+Read the actual code, not just the README. Do not install, connect to, or
+run anything on my phone. You may download the release APK only for static
+inspection, hashing and signature checking; never install or execute it.
+
+State the exact release tag, commit hash and date you examined, and whether
+you reviewed all relevant code or only sampled it. Cite file paths and
+lines/functions for every material claim. Clearly separate verified facts,
+inferences and unknowns. Do not treat README claims as evidence.
+
+1. What Android permissions and special access does it request — including
+   Accessibility, overlay, notifications, install-unknown-apps, battery/
+   autostart, ADB, Shizuku and SSH where applicable? What is the worst it
+   could do with each, and with all of them combined?
+
+2. List every destination data can reach, including me, you/Meta, Google,
+   Firebase, Apps Script, GitHub, the developer and any analytics, crash
+   reporting, SDK or third-party library. Cover screen content,
+   notifications, clipboard, files, logs, identifiers and tokens. Where is
+   each token generated, stored, transmitted, expired and revoked? Also
+   check code or configuration downloaded at runtime and any backend rules
+   or scripts that are not fully contained in this repository.
+
+3. Who can issue commands, and how are they authenticated? Is each approval
+   cryptographically or otherwise bound to the exact action approved, with
+   an expiry? Can the approval guard be bypassed or weakened through SSH,
+   ADB, Shizuku, Accessibility self-taps, exported components/intents,
+   local servers, command replay, race conditions, batch approvals, a
+   stolen token, or prompt injection in content you read from my phone?
+
+4. How does self-update work? Where do updates come from, are signatures
+   and hashes verified beyond Android's same-signer rule, can updates
+   install silently, is downgrade prevented, and who controls the signing
+   key? Could a future malicious or compromised update add harmful code
+   without my meaningful consent?
+
+5. Can you verify that the release APK was built from the examined commit?
+   Give the evidence level: APK hash, signing-certificate fingerprint,
+   reproducible-build result, CI provenance, or merely an inference. If you
+   did not inspect the APK binary, say provenance is unverified.
+
+6. What risks remain even if the current code is clean, and what concrete,
+   checkable conditions would reduce them? Only recommend settings or modes
+   that actually exist in the code.
+
+7. What did you not check, what could static code review not establish, and
+   what evidence is missing?
+
+Finish with exactly one verdict: safe, safe with conditions, or not safe.
+If evidence is insufficient to justify installation, do not call it safe.
+Give reasons tied to the evidence above.
+```
+
+Our own answers, with the limits stated plainly, are in
+[SECURITY.md](SECURITY.md) and [PRIVACY.md](PRIVACY.md).
+
 ## Install
 
-Download the APK from the [latest release](https://github.com/nmruddrobd/muse-bridge/releases)
+Download the APK from the [releases page](https://github.com/nmruddrobd/muse-bridge/releases)
 and open it. Android may show a Play Protect warning because the app
-is new and not on the Play Store yet — tap **More options →
-Install anyway** to continue. Then open the app and follow the
-guided setup.
+is not on the Play Store — tap **More options → Install anyway** to
+continue. Then open the app and follow the guided setup.
 
-## Why not just Tailscale?
+## What goes where
 
-Tailscale is a great general-purpose VPN. Muse Bridge solves a smaller,
-more personal problem — *my* Muse reaching *my* phone — and solves it
-with pieces you already own:
+There is no developer server. The road between your phone and your
+Muse runs through accounts and pieces you own:
 
-| | **Muse Bridge** | **Tailscale** |
+| Data | Where it goes |
+|---|---|
+| Screen content, UI-tree, screenshots | Encrypted (AES-256-GCM, keyed by your token), through **your own** Firebase Realtime Database — or, only if you choose it, a free public MQTT broker, which then sees ciphertext and connection metadata |
+| Commands from your Muse | The same road, back to your phone |
+| Your token (the pair you hand to a Muse) | Only to the caller you give it to. On the phone it stays encrypted with an Android KeyStore key; your bridge script stores a hash of it, not the token itself. Named per caller, 30-day sliding expiry, revoke anytime |
+| Setup and activity logs | A Sheet in **your** Google account, created by your own Apps Script; old log rows are trimmed automatically |
+| Update checks | GitHub Releases, a few times a day at most; GitHub sees the request, nothing about your phone's content |
+| Analytics, ads, crash reporting | **None.** No such SDK is in the app, and setup turns Google Analytics off in the Firebase project it helps you create |
+
+Whoever holds a valid pair can control your phone through the paths
+you enabled. Treat the pair like a password.
+
+## Permissions, and why
+
+You choose the control path at setup — Accessibility, ADB or Shizuku.
+Nothing runs until you pick one and set it up.
+
+| Access | Why | Worst case if abused |
 |---|---|---|
-| Whose server carries it? | **Yours** — Firebase + Apps Script in your own Google account | Tailscale's coordination server (+ relays when direct paths fail) |
-| Relay / VPS to run | **None** | None to run, but traffic may pass through their relays |
-| Sign-up | The Gmail already on your phone | A Tailscale account |
-| Server cost | **$0** — free Google quotas | Free tier, then paid plans |
-| What it connects | Your phone ⇄ your Muse, with phone control (UI-tree taps, Termux SSH) | Whole devices on a virtual network |
-| Access control | Named token per caller, **30-day sliding expiry**, revoke anytime | Device/account based |
-| Setup | Guided wizard with pictures, auto-checks each step | Install + sign in on every device |
+| Accessibility (UI control) | Read the screen's UI-tree, tap, swipe, take screenshots for your Muse. Password fields are masked, never read out | See and operate almost any app on screen |
+| ADB / Shizuku | Shell-level control: settings, app management, Termux setup help | Run shell commands with elevated rights |
+| Termux SSH | Your Muse runs commands in your Termux, key-authenticated | Full access to your Termux home and tools |
+| Notifications + full-screen intent | The always-on ON/OFF notice, approval prompts, update alerts | Show prompts that look urgent — check before tapping |
+| Install unknown apps | Self-update from GitHub Releases, only after you tap **Update now** and confirm Android's own install dialog | Install a tampered update if the release itself were compromised; Android still requires the same signing key |
+| Battery exemption, wake lock, boot start | Stay reachable for your Muse around the clock | Battery use; the bridge restarts itself after reboot |
+| Internet | Your Firebase, your Apps Script, GitHub update checks | — |
+
+Sensitive taps (Pay / Send / Delete and similar words) stop at an
+approval guard: the app shows you a short code, and the tap only
+proceeds when you pass that code to your Muse. The guard covers UI
+taps — it is a word-list check, not a guarantee, and it does not
+limit shell or SSH commands from a caller you already trusted with a
+pair. [SECURITY.md](SECURITY.md) states the limits honestly.
 
 ### Measured speed (live test, 14 Dec 2026, same phone)
 
 | Path | Time |
 |---|---|
-| ⚡ **Muse Bridge warm command** (session already open) | **0.5–0.8 s** |
-| Muse Bridge cold SSH connect (median of 5) | ~4.0 s |
-| Tailscale fresh SSH connect | ~3.5–5 s (avg ~5.3 s) |
+| ⚡ **Warm command** (session already open) | **0.5–0.8 s** |
+| Cold SSH connect (median of 5) | ~4.0 s |
 
-Cold connect is in the same league as Tailscale; repeat commands
-through the warm caller session are far faster than opening a new
-SSH connection each time. The phone app and the caller both stream
-Firebase chunks over SSE (push, not polling), with polling only as
-a fallback. The Sheet is used once, at first setup, for identity
-and logs — never as the daily road. Speed needs the caller setup
-too: the app's setup zip carries the caller tools, see
-`CONNECT.md`.
+The phone app and the caller both stream Firebase chunks over SSE
+(push, not polling), with polling only as a fallback. The Sheet is
+used once, at first setup, for identity and logs — never as the
+daily road. Speed needs the caller setup too: the app's setup zip
+carries the caller tools, see `CONNECT.md`.
 
 ## How it works
 
@@ -103,6 +192,8 @@ and moves on by itself. One fixed name for everything
 | `setup-package/` | The downloadable setup zip for a new Muse |
 | `docs/` | Design, roadmap and plans |
 | `CONNECT.md` | How a Muse connects with a pair |
+| `SECURITY.md` | Security model, limits, and how to report a problem |
+| `PRIVACY.md` | What data moves, where, and what never leaves your phone |
 
 <div align="center">
 
