@@ -330,7 +330,7 @@ class TokensActivity : Activity() {
         }
         val headLbl = android.widget.TextView(this).apply {
             text = if (museConnected) "SETUP & PAIR (MUSE CONNECTED ✓)"
-                   else "CONNECT YOUR MUSE — 2 STEPS"
+                   else "CONNECT YOUR MUSE"
             textSize = 11.5f
             letterSpacing = 0.16f
             setTextColor(p.accent)
@@ -394,19 +394,11 @@ class TokensActivity : Activity() {
         }
         Ui.text(card, "✓ Setup complete — bridge live, " +
             "Firebase ready. Hand Muse over in " +
-            "2 steps (keep this pair private).", 14.5f)
-        Ui.text(card, "1 · Download the setup zip", 16f,
+            "1 step (keep this pair private).", 14.5f)
+        Ui.text(card, "Copy the message for Muse", 16f,
             p.text, bold = true)
-        Ui.text(card, "Teaches Muse how to " +
-            "connect and control this phone by itself.", 13.5f)
-        Ui.ghostButton(card, "Download setup package") {
-            SetupPackage.download(this)
-        }
-        Ui.text(card, "2 · Copy the message for Muse", 16f,
-            p.text, bold = true)
-        Ui.text(card, "Carries your pair (bridge URL + token) " +
-            "and the guide link. Send Muse BOTH the zip file " +
-            "and this message.", 13.5f)
+        Ui.text(card, "Carries your pair (bridge URL + token), " +
+            "the guide link, and the tools link — no zip file needed.", 13.5f)
         lateinit var msgBtn: android.widget.Button
         msgBtn = Ui.primaryButton(card, "Copy message for Muse") {
             Store.put(this, "muse_pair_copied", "1")
@@ -1055,8 +1047,8 @@ class TokensActivity : Activity() {
                 BridgeLog.add(this, "Account changed: new token $label")
                 runOnUiThread {
                     Ui.dialog(this, "Step 3 of 3 — new pair",
-                        "Account changed. Send the new Muse the " +
-                            "setup zip plus this message:\n\n" +
+                        "Account changed. Copy and send this message " +
+                            "to the new Muse (no zip file needed):\n\n" +
                             "Connect to my phone with Muse Bridge. " +
                             "First read the guide at https://" +
                             "gist.github.com/nmruddrobd/" +
@@ -1077,8 +1069,7 @@ class TokensActivity : Activity() {
             runOnUiThread { load() }
         }
         load()
-                        }, "Download setup zip", {
-                            SetupPackage.download(this)
+                        }, "Done", {
                             thread {
             sshAwake = SshCheck.banner() != null
             runOnUiThread { load() }
@@ -1124,8 +1115,8 @@ class TokensActivity : Activity() {
                     res.optString("error", "token_add refused"))
                 runOnUiThread {
                     Ui.dialog(this, "New Muse account — “$label”",
-                        "Send the new Muse BOTH: the setup zip " +
-                            "and this message. The pair is shown " +
+                        "Copy and send this message to the new Muse " +
+                            "(no zip file needed). The pair is shown " +
                             "only once:\n\nConnect to my phone " +
                             "with Muse Bridge. First read the " +
                             "guide at https://gist.github.com/" +
@@ -1147,8 +1138,7 @@ class TokensActivity : Activity() {
             runOnUiThread { load() }
         }
         load()
-                        }, "Download setup zip", {
-                            SetupPackage.download(this)
+                        }, "Done", {
                             thread {
             sshAwake = SshCheck.banner() != null
             runOnUiThread { load() }

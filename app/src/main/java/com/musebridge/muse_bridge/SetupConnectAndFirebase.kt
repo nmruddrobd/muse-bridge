@@ -367,7 +367,7 @@ internal fun SetupActivity.pairCard(card: LinearLayout) {
     Ui.text(card, "Setup complete ✓", 17f, p.success, bold = true)
         .apply { gravity = Gravity.CENTER }
     Ui.text(card, "Bridge live and Firebase ready. Hand your " +
-        "setup zip and pair to Muse from Connect Muse.", 14f)
+        "pair message to Muse from Connect Muse.", 14f)
         .apply { gravity = Gravity.CENTER }
     Ui.primaryButton(card, "Continue to Connect Muse →") {
         startActivity(Intent(this, TokensActivity::class.java))

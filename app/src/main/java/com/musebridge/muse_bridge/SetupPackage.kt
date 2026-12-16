@@ -20,16 +20,10 @@ object SetupPackage {
 
     /** One line for the Copy-for-Muse message. */
     const val MESSAGE_LINE =
-        "I am also giving you the Muse Bridge setup package " +
-        "(muse-bridge-setup.zip, downloaded from the app's " +
-        "Connect Muse page): unzip it, read README-SETUP.md " +
-        "first, install the skill, and set yourself up " +
-        "automatically before touching the phone. " +
-        "If muse-bridge-setup.zip is not attached yet, STOP and " +
-        "ask me to send it — tell me to open Muse Bridge -> " +
-        "Connect Muse (or Setup complete) -> tap \"Download setup " +
-        "package\", then attach muse-bridge-setup.zip " +
-        "from Downloads."
+        "Setup tools (one command — no file attachment needed): " +
+        "curl -fsSL https://raw.githubusercontent.com/nmruddrobd/muse-bridge/main/setup-package/muse-bridge-setup.zip " +
+        "-o muse-bridge-setup.zip && unzip -qo muse-bridge-setup.zip, then read " +
+        "README-SETUP.md and set yourself up automatically before touching the phone."
 
     /** Clear notification: download done, tap opens the
      *  Downloads folder in the file manager (owner 2026-12-14:

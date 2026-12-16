@@ -19,9 +19,13 @@ including fb_url (the user's own Firebase) if ready.
 
 ## 2. Caller setup (do this first — this is where the speed is)
 The app alone is not fast; the caller side must be set up too.
-The owner can give you `muse-bridge-setup.zip` from the app
-(Connect Muse / Guide). It contains `tools/fast_ssh.py` and
-`tools/bridge_warm.py`. Set up once:
+Fetch the tools directly from GitHub with one command (no zip attachment
+needed from the owner):
+```bash
+curl -fsSL https://raw.githubusercontent.com/nmruddrobd/muse-bridge/main/setup-package/muse-bridge-setup.zip -o muse-bridge-setup.zip && unzip -qo muse-bridge-setup.zip
+```
+This gives you `tools/fast_ssh.py`, `tools/bridge_warm.py`, and
+`tools/bulk_pull.py`. Set up once:
 
 1. Save the pair as `bridge-access.json` (mode 600) one level
    above `tools/`, with `url`, `token`, and `ssh_user` (the
@@ -104,8 +108,10 @@ through SSH/Firebase:
    `enc2` AEAD frames (64 MB chunks on Wi-Fi, 32 MB on metered data, max 3
    chunks in Drive at once), and writes `enc1`-encrypted metadata/chunk links
    under `{fb_url}/s/{sha256(token)}/bulk/{transfer_id}/`.
-3. On the caller side, run:
-   `caller-venv/bin/python tools/bulk_pull.py --transfer-id <id> --out-dir .`
+3. On the caller side, fetch the latest `bulk_pull.py` (if needed) and run:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/nmruddrobd/muse-bridge/main/tools/bulk_pull.py -o tools/bulk_pull.py && caller-venv/bin/python tools/bulk_pull.py --transfer-id <id> --out-dir .
+   ```
    It downloads each chunk, verifies SHA-256, writes `ack/{n}.json` (so the
    app permanently deletes the chunk from Drive), and verifies the final
    file's SHA-256.

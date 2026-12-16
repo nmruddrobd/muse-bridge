@@ -177,7 +177,7 @@ class GuideActivity : Activity() {
                     Ui.label(next, "Next: set up Bridge")
                     Ui.text(next, "Now that Termux is ready, build your " +
                         "Google bridge (steps 1–6). At the end you will " +
-                        "get the pair and setup zip for Muse.")
+                        "get the pair message for Muse.")
                     Ui.primaryButton(next, "Open Bridge Setup →") {
                         startActivity(android.content.Intent(
                             this@GuideActivity,
@@ -186,8 +186,8 @@ class GuideActivity : Activity() {
                 } else {
                     Ui.label(next, "Next: connect Muse")
                     Ui.text(next, "Your pair (bridge URL + token) " +
-                        "lives on the Connect Muse page — give it " +
-                        "to Muse from there, with the setup zip.")
+                        "lives on the Connect Muse page — copy and " +
+                        "send the pair message to Muse from there.")
                     Ui.primaryButton(next, "Open Connect Muse") {
                         startActivity(android.content.Intent(
                             this@GuideActivity,
@@ -370,10 +370,9 @@ class GuideActivity : Activity() {
         Ui.text(pair, "Muse token", 13f, p.text, bold = true)
         Ui.text(pair, token, 13f)
         Ui.ghostButton(pair, "Copy token") { copyText("Muse token", token) }
-        Ui.text(pair, "Give Muse BOTH — one alone is not " +
-            "enough: ① Download the setup package (zip) below " +
-            "and send the file  ② Copy the message and paste " +
-            "it with the zip  ③ Muse connects by itself.",
+        Ui.text(pair, "Copy this message and send it to Muse — " +
+            "it includes the guide link, tools link, and your pair. " +
+            "Muse fetches the tools and connects by itself.",
             14f, p.text)
         Ui.primaryButton(pair, "Copy message for Muse") {
             copyText("Muse Bridge pair",
@@ -381,9 +380,6 @@ class GuideActivity : Activity() {
                 "https://gist.github.com/nmruddrobd/475e1c95d347bf0c5c25f55670e39aaf and follow it. " +
                 SetupPackage.MESSAGE_LINE + " " +
                 "My pair:\nURL: $url\nToken: $token")
-        }
-        Ui.ghostButton(pair, "Download setup package for Muse") {
-            SetupPackage.download(this)
         }
     }
 
