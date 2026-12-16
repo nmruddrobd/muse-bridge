@@ -1,0 +1,166 @@
+package com.musebridge.muse_bridge
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/** Floating in-app/system-wide approval card shown via UiTreeService
+ *  (TYPE_ACCESSIBILITY_OVERLAY) when Accessibility is ON, so bulk
+ *  transfers never depend on heads-up notification settings. */
+object BulkApprovalOverlay {
+
+    private val main = Handler(Looper.getMainLooper())
+    private var wm: WindowManager? = null
+    private var view: View? = null
+    private var activeId: String? = null
+
+    fun show(
+        service: UiTreeService,
+        transferId: String,
+        fileName: String,
+        sizeLabel: String,
+        metered: Boolean
+    ) {
+        main.post {
+            dismissLocked()
+            val p = Ui.palette(service)
+            val d = service.resources.displayMetrics.density
+            fun dp(v: Int) = (v * d).toInt()
+
+            val card = LinearLayout(service).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = GradientDrawable().apply {
+                    setColor(p.card)
+                    cornerRadius = 18f * d
+                    setStroke(dp(1), p.accent)
+                }
+                elevation = 12f * d
+            }
+
+            val badge = TextView(service).apply {
+                text = "MUSE BRIDGE · BULK TRANSFER"
+                setTextColor(p.accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+            val title = TextView(service).apply {
+                text = "Muse wants $fileName ($sizeLabel)"
+                setTextColor(p.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, dp(4), 0, dp(2))
+            }
+            val sub = TextView(service).apply {
+                val net = if (metered) " · Mobile data" else ""
+                text = "Allow encrypted upload via your Drive?$net"
+                setTextColor(p.muted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(0, 0, 0, dp(12))
+            }
+            card.addView(badge)
+            card.addView(title)
+            card.addView(sub)
+
+            val row = LinearLayout(service).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            fun makeBtn(label: String, bg: Int, fg: Int, weight: Float, onClick: () -> Unit): Button {
+                return Button(service).apply {
+                    text = label
+                    isAllCaps = false
+                    setTextColor(fg)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    background = GradientDrawable().apply {
+                        setColor(bg)
+                        cornerRadius = 12f * d
+                        if (bg == Color.TRANSPARENT) setStroke(dp(1), p.stroke)
+                    }
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight).apply {
+                        marginEnd = dp(6)
+                    }
+                    setOnClickListener { onClick() }
+                }
+            }
+
+            row.addView(makeBtn("Allow 15m", p.accent, Color.rgb(7, 22, 23), 1.3f) {
+                BulkTransfer.allowSession(15)
+                BulkTransfer.resolveApproval(service, transferId, true)
+                dismiss(transferId)
+            })
+            row.addView(makeBtn("Once", Color.TRANSPARENT, p.text, 0.9f) {
+                BulkTransfer.resolveApproval(service, transferId, true)
+                dismiss(transferId)
+            })
+            row.addView(makeBtn("Deny", Color.TRANSPARENT, p.error, 0.8f) {
+                BulkTransfer.clearSession()
+                BulkTransfer.resolveApproval(service, transferId, false)
+                dismiss(transferId)
+            }.apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+            })
+            card.addView(row)
+
+            val wrap = LinearLayout(service).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), 0, dp(14), 0)
+                addView(card, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ))
+            }
+
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = dp(44)
+            }
+
+            try {
+                val mgr = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                mgr.addView(wrap, lp)
+                wm = mgr
+                view = wrap
+                activeId = transferId
+            } catch (_: Exception) {
+                wm = null
+                view = null
+                activeId = null
+            }
+        }
+    }
+
+    fun dismiss(transferId: String? = null) {
+        main.post {
+            if (transferId == null || transferId == activeId) {
+                dismissLocked()
+            }
+        }
+    }
+
+    private fun dismissLocked() {
+        val v = view ?: return
+        try { wm?.removeViewImmediate(v) } catch (_: Exception) {}
+        view = null
+        wm = null
+        activeId = null
+    }
+}

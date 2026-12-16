@@ -101,6 +101,13 @@ class BridgeService : Service() {
                 stopBridge()
                 return START_NOT_STICKY
             }
+            ACTION_BULK_ALLOW_SESSION -> {
+                intent.getStringExtra("transfer_id")?.let {
+                    BulkTransfer.allowSession(15)
+                    BulkTransfer.resolveApproval(this, it, true)
+                }
+                return START_STICKY
+            }
             ACTION_BULK_APPROVE -> {
                 intent.getStringExtra("transfer_id")?.let {
                     BulkTransfer.resolveApproval(this, it, true)
@@ -109,6 +116,7 @@ class BridgeService : Service() {
             }
             ACTION_BULK_DENY -> {
                 intent.getStringExtra("transfer_id")?.let {
+                    BulkTransfer.clearSession()
                     BulkTransfer.resolveApproval(this, it, false)
                 }
                 return START_STICKY
@@ -1162,6 +1170,7 @@ class BridgeService : Service() {
         const val CHANNEL = "bridge"
         const val NOTIF_ID = 42
         const val ACTION_STOP = "com.musebridge.STOP"
+        const val ACTION_BULK_ALLOW_SESSION = "com.musebridge.BULK_ALLOW_SESSION"
         const val ACTION_BULK_APPROVE = "com.musebridge.BULK_APPROVE"
         const val ACTION_BULK_DENY = "com.musebridge.BULK_DENY"
         const val ACTION_BULK_CANCEL = "com.musebridge.BULK_CANCEL"

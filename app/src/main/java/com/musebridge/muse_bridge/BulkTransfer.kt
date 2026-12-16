@@ -41,6 +41,15 @@ object BulkTransfer {
 
     private val approvals = ConcurrentHashMap<String, PendingApproval>()
     private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var approvedUntilMs: Long = 0L
+
+    fun allowSession(minutes: Int = 15) {
+        approvedUntilMs = System.currentTimeMillis() + minutes * 60_000L
+    }
+
+    fun clearSession() {
+        approvedUntilMs = 0L
+    }
 
     @Volatile var activeProgress: String? = null
         private set
@@ -226,72 +235,91 @@ object BulkTransfer {
         totalSize: Long,
         metered: Boolean
     ): Boolean {
+        if (System.currentTimeMillis() < approvedUntilMs) {
+            return true
+        }
         val pending = PendingApproval()
         approvals[transferId] = pending
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val reqId = APPROVAL_NOTIF_BASE + (transferId.hashCode() and 0xFF)
+        val sizeLabel = formatSize(totalSize)
+        val acc = UiTreeService.instance
         try {
-            val nm = ctx.getSystemService(NotificationManager::class.java)
-            if (nm.getNotificationChannel(APPROVAL_CHANNEL) == null) {
-                val ch = NotificationChannel(
-                    APPROVAL_CHANNEL,
-                    "Bulk file approvals",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    enableVibration(true)
-                    vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
-                    setSound(
-                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            if (acc != null) {
+                // Accessibility ON: show in-app/overlay card, keep phone notification OFF.
+                BulkApprovalOverlay.show(acc, transferId, fileName, sizeLabel, metered)
+            } else {
+                // Accessibility OFF: fall back to high-priority phone notification.
+                if (nm.getNotificationChannel(APPROVAL_CHANNEL) == null) {
+                    val ch = NotificationChannel(
+                        APPROVAL_CHANNEL,
+                        "Bulk file approvals",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
+                        setSound(
+                            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    }
+                    nm.createNotificationChannel(ch)
                 }
-                nm.createNotificationChannel(ch)
+                val note = if (metered) " (Mobile/metered data)" else ""
+                val openPi = PendingIntent.getActivity(
+                    ctx, reqId * 3 + 2,
+                    Intent(ctx, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val sessionPi = PendingIntent.getService(
+                    ctx, reqId * 3 + 3,
+                    Intent(ctx, BridgeService::class.java)
+                        .setAction(BridgeService.ACTION_BULK_ALLOW_SESSION)
+                        .putExtra("transfer_id", transferId),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val approvePi = PendingIntent.getService(
+                    ctx, reqId * 3,
+                    Intent(ctx, BridgeService::class.java)
+                        .setAction(BridgeService.ACTION_BULK_APPROVE)
+                        .putExtra("transfer_id", transferId),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val denyPi = PendingIntent.getService(
+                    ctx, reqId * 3 + 1,
+                    Intent(ctx, BridgeService::class.java)
+                        .setAction(BridgeService.ACTION_BULK_DENY)
+                        .putExtra("transfer_id", transferId),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notif = Notification.Builder(ctx, APPROVAL_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_bridge_notif)
+                    .setColor(Color.rgb(45, 212, 191))
+                    .setContentTitle("Muse wants $fileName ($sizeLabel)")
+                    .setContentText("Allow encrypted upload via your Drive?$note")
+                    .setCategory(Notification.CATEGORY_MESSAGE)
+                    .setDefaults(Notification.DEFAULT_ALL)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setContentIntent(openPi)
+                    .setFullScreenIntent(openPi, true)
+                    .setOngoing(true)
+                    .addAction(Notification.Action.Builder(null, "Allow 15m", sessionPi).build())
+                    .addAction(Notification.Action.Builder(null, "Once", approvePi).build())
+                    .addAction(Notification.Action.Builder(null, "Deny", denyPi).build())
+                    .build()
+                nm.notify(reqId, notif)
             }
-            val sizeLabel = formatSize(totalSize)
-            val note = if (metered) " (Mobile/metered data)" else ""
-            val reqId = APPROVAL_NOTIF_BASE + (transferId.hashCode() and 0xFF)
-            val openPi = PendingIntent.getActivity(
-                ctx, reqId * 2 + 2,
-                Intent(ctx, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val approvePi = PendingIntent.getService(
-                ctx, reqId * 2,
-                Intent(ctx, BridgeService::class.java)
-                    .setAction(BridgeService.ACTION_BULK_APPROVE)
-                    .putExtra("transfer_id", transferId),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val denyPi = PendingIntent.getService(
-                ctx, reqId * 2 + 1,
-                Intent(ctx, BridgeService::class.java)
-                    .setAction(BridgeService.ACTION_BULK_DENY)
-                    .putExtra("transfer_id", transferId),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val notif = Notification.Builder(ctx, APPROVAL_CHANNEL)
-                .setSmallIcon(R.drawable.ic_bridge_notif)
-                .setColor(Color.rgb(45, 212, 191))
-                .setContentTitle("Muse wants $fileName ($sizeLabel)")
-                .setContentText("Allow encrypted upload via your Drive?$note")
-                .setCategory(Notification.CATEGORY_MESSAGE)
-                .setDefaults(Notification.DEFAULT_ALL)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setContentIntent(openPi)
-                .setFullScreenIntent(openPi, true)
-                .setOngoing(true)
-                .addAction(Notification.Action.Builder(null, "Approve", approvePi).build())
-                .addAction(Notification.Action.Builder(null, "Deny", denyPi).build())
-                .build()
-            nm.notify(reqId, notif)
 
             pending.latch.await(120, TimeUnit.SECONDS)
-            nm.cancel(reqId)
             return pending.approved
         } finally {
+            BulkApprovalOverlay.dismiss(transferId)
+            nm.cancel(reqId)
             approvals.remove(transferId)
         }
     }
