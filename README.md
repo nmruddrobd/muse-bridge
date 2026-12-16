@@ -201,7 +201,7 @@ and moves on by itself. One fixed name for everything
 | `CONNECT.md` | How a Muse connects with a pair |
 | `SECURITY.md` | Security model, limits, and how to report a problem |
 | `PRIVACY.md` | What data moves, where, and what never leaves your phone |
-| `LICENSE` | Copyright — all rights reserved |
+| `LICENSE` | MIT License |
 
 <div align="center">
 
