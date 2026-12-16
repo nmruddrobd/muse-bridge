@@ -84,7 +84,7 @@ object WatcherScript {
             "chmod +x ~/.local/bin/muse-bridge-key-watch && " +
             "(pkill -f muse-bridge-key-watch >/dev/null 2>&1 || true) && " +
             "sleep 0.3 && " +
-            "nohup ~/.local/bin/muse-bridge-key-watch >/dev/null 2>&1 &"
+            "(nohup ~/.local/bin/muse-bridge-key-watch >/dev/null 2>&1 &)"
     }
 
     private fun shSingleQuote(s: String): String =

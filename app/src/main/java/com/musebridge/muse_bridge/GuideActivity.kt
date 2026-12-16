@@ -75,9 +75,10 @@ class GuideActivity : Activity() {
         Ui.text(story, "Copy the setup command below, paste it in Termux, and press Enter.",
             13.5f, p.textDim)
 
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
         val steps = listOf(
             Step(termuxTitle(),
-                "Install Termux from a trusted source (F-Droid or the official GitHub releases)."),
+                "Install Termux from a trusted source (F-Droid or the official GitHub releases).\n\nYour device architecture: $abi (pick the $abi APK if asked)."),
             Step("Give Muse its key — one command does all",
                 "1) Copy the message below and send it to Muse. " +
                     "2) Muse replies with its key in a code " +

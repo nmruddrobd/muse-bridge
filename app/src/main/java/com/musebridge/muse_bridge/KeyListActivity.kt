@@ -186,11 +186,11 @@ class KeyListActivity : Activity() {
             card.addView(badgeRow)
         }
 
-        // Fingerprint & comment
-        Ui.text(card, item.shortFingerprint, 13f, p.accent, bold = true)
-        if (item.comment.isNotEmpty()) {
-            Ui.text(card, item.comment, 12.5f, p.textDim)
-        }
+        // Fingerprint + comment on one line
+        val fpLine = if (item.comment.isNotEmpty())
+            "${item.shortFingerprint} · ${item.comment}"
+        else item.shortFingerprint
+        Ui.text(card, fpLine, 13f, p.accent, bold = true)
 
         // Truth / warning hints
         if (item.isActive && item.inTermuxCount == 0 && termuxSynced) {
@@ -225,43 +225,43 @@ class KeyListActivity : Activity() {
         }
         card.addView(btnWrap)
 
+        val buttons = mutableListOf<Triple<String, Int, () -> Unit>>()
         if (!item.malformed && item.pubkey != null) {
-            val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            btnWrap.addView(row1)
-
-            addSmallBtn(row1, "Copy", p.text) {
+            buttons.add(Triple("Copy", p.text) {
                 copyText("SSH public key", item.pubkey)
                 Toast.makeText(this, "Copied key ✓", Toast.LENGTH_SHORT).show()
-            }
-
+            })
             if (!item.isActive || (termuxSynced && item.inTermuxCount == 0)) {
-                addSmallBtn(row1, "Make active", p.accent) {
+                buttons.add(Triple("Make active", p.accent) {
                     makeActive(item)
-                }
+                })
             }
-
             if (!item.inApp) {
-                addSmallBtn(row1, "Assign to account", p.success) {
+                buttons.add(Triple("Assign to account", p.success) {
                     assignToAccount(item.pubkey)
-                }
+                })
             }
         }
-
         if (termuxSynced && item.inTermuxCount > 1 && item.fingerprint != null) {
-            addSmallBtn(btnWrap, "Dedupe (keep 1)", warnColor) {
+            buttons.add(Triple("Dedupe (keep 1)", warnColor) {
                 confirmDedupe(item.fingerprint)
-            }
+            })
         }
-
         if (termuxSynced && item.inTermuxCount > 0 && !item.malformed && item.fingerprint != null && !item.hasOptions) {
-            addSmallBtn(btnWrap, "Remove from Termux", p.error) {
+            buttons.add(Triple("Remove from Termux", p.error) {
                 confirmRemoveFromTermux(item, cleanTermuxCount)
-            }
+            })
         }
-
         if (item.inApp) {
-            addSmallBtn(btnWrap, "Forget saved key", p.textDim) {
+            buttons.add(Triple("Forget saved key", p.textDim) {
                 confirmForgetSaved(item)
+            })
+        }
+        for (chunk in buttons.chunked(2)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            btnWrap.addView(row)
+            for ((label, color, action) in chunk) {
+                addSmallBtn(row, label, color, action)
             }
         }
     }

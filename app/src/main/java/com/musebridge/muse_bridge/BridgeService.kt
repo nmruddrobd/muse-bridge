@@ -209,8 +209,14 @@ class BridgeService : Service() {
                                     "ERROR token $authBlocked — open Connect Muse"
                                 length < 0 || length > maxBody ->
                                     "ERROR body too large"
-                                else -> handleUiCommand(
-                                    readHttpBytes(rawIn, length).trim())
+                                else -> {
+                                    val t0 = System.currentTimeMillis()
+                                    val res = handleUiCommand(
+                                        readHttpBytes(rawIn, length).trim())
+                                    BridgeMapView.TrafficPulses.record(
+                                        System.currentTimeMillis() - t0)
+                                    res
+                                }
                             }
                         }
                         val bytes = reply.toByteArray(Charsets.UTF_8)
@@ -735,6 +741,8 @@ class BridgeService : Service() {
                 return true
             }
             sessionId = session
+            BridgeMapView.TrafficPulses.record(
+                System.currentTimeMillis() - seenAt)
             BridgeClient.touchToken(this)
             firebase = "$fb/s/$space/$session"
             sessionStartedMs = System.currentTimeMillis()
@@ -852,7 +860,10 @@ class BridgeService : Service() {
             while (pendingChunks.containsKey(lastCallerSeq + 1)) {
                 val next = lastCallerSeq + 1
                 val value = pendingChunks.remove(next) ?: break
-                lastActivityMs = System.currentTimeMillis()
+                val now = System.currentTimeMillis()
+                val gap = if (lastActivityMs > 0L) now - lastActivityMs else 450L
+                lastActivityMs = now
+                BridgeMapView.TrafficPulses.record(gap.coerceAtMost(2500L))
                 val bytes = try {
                     BridgeCrypto.decrypt(token, value)
                 } catch (e: Exception) {

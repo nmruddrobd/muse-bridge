@@ -29,8 +29,29 @@ class BridgeMapView(ctx: Context) : View(ctx) {
     private var scale = 1f
     private var tx = 0f
     private var ty = 0f
-    private var phase = 0f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    object TrafficPulses {
+        data class Pulse(val arc: Int, val startedAt: Long, val durationMs: Long)
+        private val list = ArrayList<Pulse>()
+        private var nextArc = 0
+
+        @Synchronized
+        fun record(latencyMs: Long) {
+            val now = System.currentTimeMillis()
+            list.removeAll { now - it.startedAt > it.durationMs }
+            if (list.size >= 18) list.removeAt(0)
+            val dur = latencyMs.coerceIn(320L, 3200L)
+            val arc = (nextArc++) % 3
+            list.add(Pulse(arc, now, dur))
+        }
+
+        @Synchronized
+        fun active(now: Long): List<Pulse> {
+            list.removeAll { now - it.startedAt > it.durationMs }
+            return list.toList()
+        }
+    }
 
     private val scaler = ScaleGestureDetector(ctx,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -110,12 +131,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val p = Ui.palette(context)
-        // Animation always runs while the map is visible —
-        // wave, pulse and flow must not freeze just because
-        // the bridge is OFF (owner's screenshot 2026-12-13:
-        // bridgeOn gated the redraw loop, so everything froze).
-        phase += if (firebase && bridgeOn) 0.02f else 0.006f
-        if (phase > 1f) phase -= 1f
+        val now = System.currentTimeMillis()
         canvas.save()
         canvas.translate(tx, ty)
         canvas.scale(scale, scale, width / 2f, height / 2f)
@@ -123,6 +139,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
         val dim = if (bridgeOn) 255 else 110
 
         // Roads: three arcs phone -> bridge -> caller
+        val arcPaths = ArrayList<Path>(3)
         for (i in 0..2) {
             val lift = height * (0.30f + i * 0.09f)
             val path = Path().apply {
@@ -130,6 +147,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
                 quadTo(width / 2f, c[Node.PHONE]!!.second - lift * 2,
                     c[Node.CALLER]!!.first, c[Node.CALLER]!!.second)
             }
+            arcPaths.add(path)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = Ui.dp(context, 3).toFloat()
             paint.color = p.accent
@@ -140,16 +158,20 @@ class BridgeMapView(ctx: Context) : View(ctx) {
                 else -> 70
             }
             canvas.drawPath(path, paint)
-            if (firebase || i == 0) {
+        }
+        // Real Muse -> Termux request pulses: count + speed reflect actual traffic
+        val pulses = TrafficPulses.active(now)
+        if (bridgeOn && pulses.isNotEmpty()) {
+            paint.style = Paint.Style.FILL
+            paint.color = if (states[Node.CALLER] == State.DONE)
+                0xFF38BDF8.toInt() else p.accent
+            paint.alpha = 255
+            val pos = FloatArray(2)
+            for (pl in pulses) {
+                val path = arcPaths[pl.arc % arcPaths.size]
                 val pm = android.graphics.PathMeasure(path, false)
-                val pos = FloatArray(2)
-                pm.getPosTan(pm.length * (1f - (phase + i * 0.33f) % 1f), pos, null)
-                paint.style = Paint.Style.FILL
-                // Muse connected: blue dots flow right -> left,
-                // from Muse back to the phone.
-                paint.color = if (states[Node.CALLER] == State.DONE)
-                    0xFF38BDF8.toInt() else p.accent
-                paint.alpha = 255
+                val progress = ((now - pl.startedAt).toFloat() / pl.durationMs).coerceIn(0f, 1f)
+                pm.getPosTan(pm.length * (1f - progress), pos, null)
                 canvas.drawCircle(pos[0], pos[1], Ui.dp(context, 5).toFloat(), paint)
             }
         }
@@ -233,7 +255,7 @@ class BridgeMapView(ctx: Context) : View(ctx) {
         dot(Node.SHIZUKU, "Shizuku")
         dot(Node.ADB, "ADB")
         canvas.restore()
-        if (isShown) postInvalidateDelayed(50)
+        if (isShown) postInvalidateDelayed(if (pulses.isNotEmpty()) 25 else 50)
     }
 
     private fun label(x: Float, y: Float, text: String) {
