@@ -1320,8 +1320,8 @@ class SetupActivity : Activity() {
             }
             minHeight = Ui.dp(this@SetupActivity, 52)
             minimumHeight = Ui.dp(this@SetupActivity, 52)
-            setPadding(Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 8),
-                Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 8))
+            setPadding(Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 4),
+                Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 4))
             layoutParams = LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { currentStep--; show() }
@@ -1352,8 +1352,8 @@ class SetupActivity : Activity() {
             }
             minHeight = Ui.dp(this@SetupActivity, 52)
             minimumHeight = Ui.dp(this@SetupActivity, 52)
-            setPadding(Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 8),
-                Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 8))
+            setPadding(Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 4),
+                Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 4))
             layoutParams = LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {

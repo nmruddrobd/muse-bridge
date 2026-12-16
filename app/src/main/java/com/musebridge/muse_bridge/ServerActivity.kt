@@ -37,8 +37,8 @@ class ServerActivity : Activity() {
             text = "Own server"; isAllCaps = false; textSize = 15f
             minHeight = Ui.dp(this@ServerActivity, 46)
             minimumHeight = Ui.dp(this@ServerActivity, 46)
-            setPadding(Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 8),
-                Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 8))
+            setPadding(Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 4),
+                Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 4))
             layoutParams = LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -46,8 +46,8 @@ class ServerActivity : Activity() {
             text = "Other server"; isAllCaps = false; textSize = 15f
             minHeight = Ui.dp(this@ServerActivity, 46)
             minimumHeight = Ui.dp(this@ServerActivity, 46)
-            setPadding(Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 8),
-                Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 8))
+            setPadding(Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 4),
+                Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 4))
             layoutParams = LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }

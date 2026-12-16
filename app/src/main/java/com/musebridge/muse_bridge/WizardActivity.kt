@@ -159,8 +159,8 @@ class WizardActivity : Activity() {
             text = "6 · Shizuku"; isAllCaps = false; textSize = 15f
             minHeight = Ui.dp(this@WizardActivity, 46)
             minimumHeight = Ui.dp(this@WizardActivity, 46)
-            setPadding(Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 8),
-                Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 8))
+            setPadding(Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 4),
+                Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 4))
             layoutParams = LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -168,8 +168,8 @@ class WizardActivity : Activity() {
             text = "7 · ADB"; isAllCaps = false; textSize = 15f
             minHeight = Ui.dp(this@WizardActivity, 46)
             minimumHeight = Ui.dp(this@WizardActivity, 46)
-            setPadding(Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 8),
-                Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 8))
+            setPadding(Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 4),
+                Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 4))
             layoutParams = LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }

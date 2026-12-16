@@ -443,10 +443,11 @@ internal fun SetupActivity.firebaseCard() {
             gravity = Gravity.CENTER
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(
-                Ui.dp(this@firebaseCard, 52),
-                Ui.dp(this@firebaseCard, 36)).apply {
-                setMargins(Ui.dp(this@firebaseCard, 3), 0,
-                    Ui.dp(this@firebaseCard, 3), 0)
+                0,
+                Ui.dp(this@firebaseCard, 34),
+                1f).apply {
+                setMargins(Ui.dp(this@firebaseCard, 2), 0,
+                    Ui.dp(this@firebaseCard, 2), 0)
             }
             background = Ui.rounded(this@firebaseCard,
                 when {

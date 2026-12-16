@@ -284,7 +284,7 @@ object UpdateChecker {
         listOf(laterBtn, updateBtn).forEach {
             it.minHeight = Ui.dp(activity, 48)
             it.minimumHeight = Ui.dp(activity, 48)
-            it.setPadding(Ui.dp(activity, 10), Ui.dp(activity, 8), Ui.dp(activity, 10), Ui.dp(activity, 8))
+            it.setPadding(Ui.dp(activity, 10), Ui.dp(activity, 4), Ui.dp(activity, 10), Ui.dp(activity, 4))
         }
         row.addView(laterBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             .apply { setMargins(0, 0, Ui.dp(activity, 6), 0) })

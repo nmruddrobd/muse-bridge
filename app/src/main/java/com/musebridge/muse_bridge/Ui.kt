@@ -249,7 +249,7 @@ object Ui {
             background = rounded(ctx, p.accent, 12, p.accent)
             minHeight = dp(ctx, 44)
             minimumHeight = dp(ctx, 44)
-            setPadding(dp(ctx, 14), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8))
+            setPadding(dp(ctx, 14), dp(ctx, 4), dp(ctx, 14), dp(ctx, 4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -333,7 +333,7 @@ object Ui {
             elevation = dp(ctx, 4).toFloat()
             minHeight = dp(ctx, 52)
             minimumHeight = dp(ctx, 52)
-            setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10))
+            setPadding(dp(ctx, 14), dp(ctx, 4), dp(ctx, 14), dp(ctx, 4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -356,7 +356,7 @@ object Ui {
             background = rounded(ctx, Color.TRANSPARENT, 14, p.accent)
             minHeight = dp(ctx, 46)
             minimumHeight = dp(ctx, 46)
-            setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
+            setPadding(dp(ctx, 12), dp(ctx, 4), dp(ctx, 12), dp(ctx, 4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT

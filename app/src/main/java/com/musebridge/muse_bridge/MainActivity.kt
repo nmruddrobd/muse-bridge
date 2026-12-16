@@ -211,7 +211,7 @@ class MainActivity : Activity() {
         listOf(noBtn, yesBtn).forEach {
             it.minHeight = Ui.dp(this, 48)
             it.minimumHeight = Ui.dp(this, 48)
-            it.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8))
+            it.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 4))
         }
         row.addView(noBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             .apply { setMargins(0, 0, Ui.dp(this@MainActivity, 6), 0) })
@@ -341,7 +341,7 @@ class MainActivity : Activity() {
             b.minimumWidth = 0
             b.minHeight = Ui.dp(this, 48)
             b.minimumHeight = Ui.dp(this, 48)
-            b.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8))
+            b.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4))
             row.addView(b, LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 setMargins(Ui.dp(this@MainActivity, 3),
@@ -810,7 +810,7 @@ class MainActivity : Activity() {
             b.textSize = 13.5f
             b.minHeight = Ui.dp(this, 42)
             b.minimumHeight = Ui.dp(this, 42)
-            b.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6))
+            b.setPadding(Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 10), Ui.dp(this, 2))
             b.layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {

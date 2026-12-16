@@ -97,7 +97,7 @@ object TerminalApps {
                     background = Ui.rounded(activity, Color.TRANSPARENT, 12, p.textDim)
                     minHeight = Ui.dp(activity, 42)
                     minimumHeight = Ui.dp(activity, 42)
-                    setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8), Ui.dp(activity, 14), Ui.dp(activity, 8))
+                    setPadding(Ui.dp(activity, 14), Ui.dp(activity, 4), Ui.dp(activity, 14), Ui.dp(activity, 4))
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
