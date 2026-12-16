@@ -100,23 +100,30 @@ object HomeJourneyCard {
         val names = listOf("Termux", "Bridge", "Muse")
         views.steps.forEachIndexed { i, tv ->
             tv.text = if (states[i]) "${i + 1} · ${names[i]} ✓" else "${i + 1} · ${names[i]}"
+            val warnStep = (i == 0 && !termuxDone) || (i == 2 && bridgeDone && !hasKey)
             val bg = when {
                 states[i] -> p.success
+                warnStep -> 0xFFFBBF24.toInt()
                 i == cur -> p.accent
                 else -> p.surface
             }
-            val fg = if (states[i] || i == cur) p.onAccent else p.textDim
-            val stroke = if (states[i] || i == cur) null else p.surfaceStroke
+            val fg = if (states[i] || warnStep || i == cur) p.onAccent else p.textDim
+            val stroke = if (states[i] || warnStep || i == cur) null else p.surfaceStroke
             tv.background = Ui.rounded(activity, bg, 14, stroke)
             tv.setTextColor(fg)
         }
-        views.hint.text = when (cur) {
-            0 -> "Next: tap 1 · Termux to wake up SSH."
-            1 -> "Next: tap 2 · Bridge to finish Google + Firebase setup."
-            2 -> "Next: tap 3 · Muse to hand Muse your pair + zip."
+        views.hint.text = when {
+            cur == 0 -> "⚠ Termux SSH asleep — tap 1 · Termux to wake it up."
+            cur == 1 -> "Next: tap 2 · Bridge to finish Google + Firebase setup."
+            cur == 2 && !hasKey -> "⚠ Muse SSH key missing — tap 3 · Muse to add key."
+            cur == 2 -> "Next: tap 3 · Muse to hand Muse your pair + zip."
             else -> "All 3 steps ready ✓"
         }
-        views.hint.setTextColor(if (cur < 0) p.success else p.textDim)
+        views.hint.setTextColor(when {
+            cur < 0 -> p.success
+            cur == 0 || (cur == 2 && !hasKey) -> 0xFFFBBF24.toInt()
+            else -> p.textDim
+        })
         val root = views.root
         val card = views.card
         val wantIndex = if (cur < 0) root.childCount - 1 else 0
@@ -163,6 +170,8 @@ object HomeJourneyCard {
                 } catch (_: Exception) { false }
             } else null
 
+            val hasKey = Store.get(activity, Store.K_CALLER_KEY) != null ||
+                (Store.get(activity, Store.K_CALLER_KEYS)?.contains("ssh-") == true)
             val parts = listOf(
                 (if (sshOk) "✓" else "✕") + " Termux SSH: " + (if (sshOk) "awake" else "asleep"),
                 when (scriptOk) {
@@ -174,9 +183,11 @@ object HomeJourneyCard {
                     true -> "✓ Firebase: ok"
                     false -> "✕ Firebase: failed"
                     null -> "○ Firebase: not set up"
-                }
+                },
+                (if (hasKey) "✓" else "✕") + " Muse SSH key: " +
+                    (if (hasKey) "saved" else "missing — add in Connect Muse")
             )
-            val allOk = sshOk && scriptOk == true && fbOk == true
+            val allOk = sshOk && scriptOk == true && fbOk == true && hasKey
             done(parts.joinToString("\n"), allOk)
         }
     }

@@ -428,7 +428,8 @@ class MainActivity : Activity() {
                     BridgeMapView.State.BROKEN
                 !BridgeService.isRunning() ->
                     BridgeMapView.State.SLEEPING
-                callerAlive == true && hasMuseKey() -> D
+                !hasMuseKey() -> M
+                callerAlive == true -> D
                 else -> BridgeMapView.State.SLEEPING
             },
             BridgeMapView.Node.FIREBASE to
@@ -619,7 +620,7 @@ class MainActivity : Activity() {
                         "can turn green.", "Open setup",
                         { startActivity(Intent(this,
                             SetupActivity::class.java)) }, "Later", {})
-                mapView.states[node] == BridgeMapView.State.SLEEPING &&
+                mapView.states[node] == BridgeMapView.State.MISSING &&
                     !hasMuseKey() ->
                     Ui.dialog(this, "Muse key missing",
                         "Setup is complete, but Muse has no SSH key yet. " +

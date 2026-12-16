@@ -72,15 +72,8 @@ class GuideActivity : Activity() {
         }
         val story = Ui.card(root)
         Ui.text(story, "Your phone  →  Google bridge  →  Muse", 15.5f, p.text, bold = true)
-        val power = PowerMode.shizukuGranted() ||
-            Store.get(this, Store.K_ADB_STATE) == "connected"
-        if (power) {
-            Ui.text(story, "Shizuku/ADB connected — setup runs automatically below.",
-                13.5f, p.success)
-        } else {
-            Ui.text(story, "Tip: connect Shizuku or ADB (Permissions → Power) to automate Termux setup.",
-                13.5f, p.accent)
-        }
+        Ui.text(story, "Copy the setup command below, paste it in Termux, and press Enter.",
+            13.5f, p.textDim)
 
         val steps = listOf(
             Step(termuxTitle(),
@@ -93,8 +86,7 @@ class GuideActivity : Activity() {
                     "itself, checks it, and makes ONE command " +
                     "that installs OpenSSH, sets the key, " +
                     "starts sshd and the watcher. 4) Paste it " +
-                    "in Termux, press Enter. With ADB/Shizuku " +
-                    "connected, the app runs it for you."),
+                    "in Termux and press Enter."),
         )
         steps.forEachIndexed { i, step ->
             val card = stepCard(root, i + 1, step)
