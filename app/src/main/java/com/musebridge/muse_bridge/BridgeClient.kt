@@ -221,10 +221,35 @@ object BridgeClient {
             .apply { if (recoverySecret != null) put("recovery_secret", recoverySecret) })
 
     fun recoverToken(scriptUrl: String, oldToken: String,
-                     freshToken: String): JSONObject =
+                     freshToken: String,
+                     recoverySecret: String? = null): JSONObject =
         call(scriptUrl, oldToken, "recover_token", JSONObject()
             .put("old_token", oldToken)
-            .put("token_hash", sha256Hex(freshToken)))
+            .put("token_hash", sha256Hex(freshToken))
+            .apply { if (recoverySecret != null)
+                put("recovery_secret", recoverySecret) })
+
+    /** Recovery secret: generated on the phone, kept encrypted in
+     *  Store, only its hash is registered with the script. It is
+     *  what proves ownership for claim-recover / token recovery,
+     *  so knowing the deployment URL alone is never enough.
+     *  Registered once per script URL; safe to call repeatedly. */
+    fun ensureRecoverySecret(ctx: Context, scriptUrl: String,
+                             token: String) {
+        var secret = Store.get(ctx, Store.K_RECOVERY_SECRET)
+        if (secret == null) {
+            secret = newToken()
+            Store.put(ctx, Store.K_RECOVERY_SECRET, secret)
+        }
+        if (Store.get(ctx, Store.K_RECOVERY_SET) == scriptUrl) return
+        val res = call(scriptUrl, token, "set_recovery", JSONObject()
+            .put("recovery_hash", sha256Hex(secret)))
+        if (res.optBoolean("ok"))
+            Store.put(ctx, Store.K_RECOVERY_SET, scriptUrl)
+    }
+
+    fun recoverySecret(ctx: Context): String? =
+        Store.get(ctx, Store.K_RECOVERY_SECRET)
 
     enum class PingState { LIVE, WAITING_APPROVAL, BAD_TOKEN,
         ALREADY_CLAIMED, WRONG_URL, UNREACHABLE }
@@ -287,15 +312,28 @@ object BridgeClient {
     }
 
     /** Claim-then-ping, the paste-URL finish line. */
-    fun claimAndCheck(scriptUrl: String, token: String): PingResult {
+    fun claimAndCheck(ctx: Context, scriptUrl: String,
+                      token: String): PingResult {
         val first = checkBridge(scriptUrl, token)
-        if (first.state == PingState.LIVE) return first
+        if (first.state == PingState.LIVE) {
+            try { ensureRecoverySecret(ctx, scriptUrl, token) }
+            catch (e: Exception) { /* old script; health probe retries */ }
+            return first
+        }
         if (first.state != PingState.BAD_TOKEN) return first
         // Bridge is up but unclaimed (or claimed by someone else).
         return try {
-            val res = claim(scriptUrl, token)
+            var secret = Store.get(ctx, Store.K_RECOVERY_SECRET)
+            if (secret == null) {
+                secret = newToken()
+                Store.put(ctx, Store.K_RECOVERY_SECRET, secret)
+            }
+            val res = claim(scriptUrl, token, sha256Hex(secret))
             when {
-                res.optBoolean("ok") -> checkBridge(scriptUrl, token)
+                res.optBoolean("ok") -> {
+                    Store.put(ctx, Store.K_RECOVERY_SET, scriptUrl)
+                    checkBridge(scriptUrl, token)
+                }
                 res.optString("error") == "already_claimed" ->
                     PingResult(PingState.ALREADY_CLAIMED,
                         "Existing setup found — this bridge already " +

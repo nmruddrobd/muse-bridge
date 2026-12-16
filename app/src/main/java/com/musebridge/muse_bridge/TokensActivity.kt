@@ -566,7 +566,8 @@ class TokensActivity : Activity() {
                 val url = Store.get(this, Store.K_SCRIPT_URL)!!
                 val old = Store.get(this, Store.K_MUSE_TOKEN)!!
                 val fresh = BridgeClient.newToken()
-                val res = BridgeClient.recoverToken(url, old, fresh)
+                val res = BridgeClient.recoverToken(url, old, fresh,
+                        BridgeClient.recoverySecret(this))
                 if (!res.optBoolean("ok")) throw IllegalStateException(
                     res.optString("error", "recover refused"))
                 val st = SetupState.load(this)

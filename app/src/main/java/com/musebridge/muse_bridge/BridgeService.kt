@@ -72,6 +72,11 @@ class BridgeService : Service() {
     // can tell "Termux asleep" without trying to connect.
     // null = not probed yet.
     @Volatile private var lastSshdAwake: Boolean? = null
+    // Script-auth verdict cached from the health ping: when the
+    // script says the token is revoked/expired, the Firebase
+    // transport and local endpoint stop honouring it too —
+    // revocation must reach every path, not just the script.
+    @Volatile private var authBlocked: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -161,9 +166,13 @@ class BridgeService : Service() {
                         val requestLine = reader.readLine() ?: ""
                         var token = ""
                         var length = 0
+                        var headerLines = 0
+                        var headerBytes = 0
                         while (true) {
                             val line = reader.readLine() ?: break
                             if (line.isEmpty()) break
+                            headerLines++; headerBytes += line.length
+                            if (headerLines > 32 || headerBytes > 8192) break
                             val lower = line.lowercase()
                             if (lower.startsWith("x-bridge-token:"))
                                 token = line.substringAfter(':').trim()
@@ -179,6 +188,8 @@ class BridgeService : Service() {
                         val maxBody = 64 * 1024
                         val reply = when {
                             !tokenOk -> "ERROR bad token"
+                            authBlocked != null ->
+                                "ERROR token $authBlocked — open Connect Muse"
                             length < 0 || length > maxBody ->
                                 "ERROR body too large"
                             else -> {
@@ -252,7 +263,7 @@ class BridgeService : Service() {
                 val shizuku = PowerMode.shizukuState(this)
                 val shell = PowerMode.shizukuGranted()
                 "{\"ui_tree\":${svc != null},\"gestures\":${svc != null}," +
-                    "\"screenshot\":${svc != null},\"shizuku\":\"$shizuku\"," +
+                    "\"screenshot\":false,\"shizuku\":\"$shizuku\"," +
                     "\"adb\":\"guided\",\"shell\":$shell}"
             }
             "shell" -> {
@@ -265,7 +276,7 @@ class BridgeService : Service() {
                         "ERROR shell tool is OFF — enable it in " +
                             "Settings → Control"
                     blocked.any { command.contains(it, true) } -> {
-                        BridgeLog.add(this, "Shell blocked: ${command.take(60)}")
+                        BridgeLog.add(this, "Shell blocked (command not logged)")
                         "ERROR blocked command"
                     }
                     PowerMode.shizukuGranted() ->
@@ -274,12 +285,22 @@ class BridgeService : Service() {
                 }
             }
             "adb_pair" -> {
+                if (Store.get(this, "tool_shell") != "1" &&
+                    Store.isSetUp(this))
+                    return "ERROR adb_pair needs the shell tool ON " +
+                        "(Settings → Control)"
                 val p2 = parts.getOrNull(1)?.split(",")
                 AdbClient.pair(this, p2?.getOrNull(0)?.toIntOrNull() ?: 0,
                     p2?.getOrNull(1) ?: "")
             }
-            "adb_connect" -> AdbClient.connect(this,
-                parts.getOrNull(1)?.toIntOrNull() ?: 0)
+            "adb_connect" -> {
+                if (Store.get(this, "tool_shell") != "1" &&
+                    Store.isSetUp(this))
+                    "ERROR adb_connect needs the shell tool ON " +
+                        "(Settings → Control)"
+                else AdbClient.connect(this,
+                    parts.getOrNull(1)?.toIntOrNull() ?: 0)
+            }
             "approve_tap" -> {
                 val rest = cmd.removePrefix("approve_tap ").trim()
                 val code = rest.substringBefore(" ")
@@ -295,9 +316,12 @@ class BridgeService : Service() {
                 val out = StringBuilder()
                 for ((i, step) in steps.withIndex()) {
                     val r = when {
+                        step.startsWith("batch ") ->
+                            "ERROR nested batch not allowed"
                         step.startsWith("wait ") -> {
-                            Thread.sleep(step.removePrefix("wait ")
-                                .toLongOrNull() ?: 500); "OK wait"
+                            Thread.sleep((step.removePrefix("wait ")
+                                .toLongOrNull() ?: 500)
+                                .coerceIn(0, 15000)); "OK wait"
                         }
                         step.startsWith("assert_text ") -> {
                             val want = step.removePrefix("assert_text ")
@@ -499,8 +523,31 @@ class BridgeService : Service() {
                     null, "no internet")
             } else {
                 val alive = try {
-                    BridgeClient.ping(scriptUrl, token)
-                        .optBoolean("ok")
+                    val res = BridgeClient.ping(scriptUrl, token)
+                    val err = res.optString("error")
+                    if (res.optBoolean("ok")) {
+                        if (authBlocked != null) {
+                            authBlocked = null
+                            BridgeLog.add(this, "Token accepted again")
+                        }
+                        try {
+                            BridgeClient.ensureRecoverySecret(
+                                this, scriptUrl, token)
+                        } catch (e: Exception) { /* old script */ }
+                        true
+                    } else {
+                        if (err == "token_revoked" ||
+                            err == "token_expired") {
+                            if (authBlocked != err) {
+                                authBlocked = err
+                                BridgeLog.add(this,
+                                    "Token $err — transport closed")
+                                setState("Token $err — open Connect Muse")
+                                closeSession()
+                            }
+                        }
+                        false
+                    }
                 } catch (e: Exception) { false }
                 HealthCheck.recordProbe(this, HealthCheck.SCRIPT,
                     alive, if (alive) "sheet + script ok"
@@ -627,6 +674,14 @@ class BridgeService : Service() {
             val session = req.optString("session")
             if (session.isEmpty() || req.optBoolean("answered"))
                 return false
+            if (authBlocked != null) {
+                httpJson("PUT",
+                    "$fb/s/$space/request/answered.json",
+                    "\"token_$authBlocked\"")
+                BridgeLog.add(this,
+                    "Connect refused: token $authBlocked")
+                return true
+            }
             if (sessionId != null) {
                 // Never leave a caller waiting in silence: if a
                 // previous session is still held (possibly
@@ -779,7 +834,7 @@ class BridgeService : Service() {
                 }
                 if (next <= 3) BridgeLog.add(this,
                     "firebase c$next ${bytes.size}B: " +
-                        preview(bytes.take(24).toByteArray()))
+                        "(bytes not logged)")
                 try {
                     socket?.getOutputStream()?.apply {
                         write(bytes); flush()
@@ -916,7 +971,7 @@ class BridgeService : Service() {
                 bytes.copyOfRange(off, end))
             if (phoneSeq <= 3) BridgeLog.add(this,
                 "firebase p$phoneSeq ${end - off}B: " +
-                    preview(bytes.copyOfRange(off, minOf(off + 24, end))))
+                    "(bytes not logged)")
             val payload = JSONObject.quote(b64)
             var sent = false
             for (attempt in 1..3) {

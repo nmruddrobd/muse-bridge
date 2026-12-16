@@ -103,7 +103,7 @@ Muse runs through accounts and pieces you own:
 
 | Data | Where it goes |
 |---|---|
-| Screen content, UI-tree, screenshots | Encrypted (AES-256-GCM, keyed by your token), through **your own** Firebase Realtime Database — or, only if you choose it, a free public MQTT broker, which then sees ciphertext and connection metadata |
+| Screen content, UI-tree, screenshots | Encrypted (AES-256-GCM, keyed by your token), through **your own** Firebase Realtime Database |
 | Commands from your Muse | The same road, back to your phone |
 | Your token (the pair you hand to a Muse) | Only to the caller you give it to. On the phone it stays encrypted with an Android KeyStore key; your bridge script stores a hash of it, not the token itself. Named per caller, 30-day sliding expiry, revoke anytime |
 | Setup and activity logs | A Sheet in **your** Google account, created by your own Apps Script; old log rows are trimmed automatically |
@@ -194,6 +194,7 @@ and moves on by itself. One fixed name for everything
 | `CONNECT.md` | How a Muse connects with a pair |
 | `SECURITY.md` | Security model, limits, and how to report a problem |
 | `PRIVACY.md` | What data moves, where, and what never leaves your phone |
+| `LICENSE` | Copyright — all rights reserved |
 
 <div align="center">
 

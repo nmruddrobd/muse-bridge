@@ -90,12 +90,12 @@ class ServerActivity : Activity() {
 
         // ---- Other server: free public MQTT broker ----
         val other = Ui.card(otherBox)
-        Ui.text(other, "Other server — not safe", 17f,
+        Ui.text(other, "Other server — not active yet", 17f,
             p.text, bold = true)
-        Ui.text(other, "A free public server anyone can use. " +
-            "No account, no signup — ready in one click. Your " +
-            "private space is a secret name made from your " +
-            "token; nobody can guess it.")
+        Ui.text(other, "Planned: a free public server anyone " +
+            "can use, no account needed. This choice is recorded " +
+            "only — the bridge does not use it yet. Own server " +
+            "(your Firebase) is the working road today.")
         Ui.text(other, "⚠ Not safe: other people share this " +
             "same server. Your data travels encrypted with " +
             "your token, but it is still a borrowed public " +

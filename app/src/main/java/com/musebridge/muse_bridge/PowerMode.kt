@@ -18,8 +18,14 @@ object PowerMode {
 
     fun accessibilityOn(): Boolean = UiTreeService.instance != null
 
-    /** Auto-enable UiTreeService via Shizuku or ADB if connected. */
-    fun autoEnableAccessibility(ctx: Context): Boolean {
+    /** Auto-enable UiTreeService via Shizuku or ADB if connected.
+     *  Rescue mode (force=false, the background loop): only when
+     *  the service is still listed as enabled in Settings but its
+     *  process died — a user who deliberately turned it OFF in
+     *  Settings is never overridden. Setup screens pass
+     *  force=true from an explicit user tap. */
+    fun autoEnableAccessibility(ctx: Context,
+                                force: Boolean = false): Boolean {
         if (UiTreeService.instance != null) return true
         val useShizuku = shizukuGranted()
         val useAdb = !useShizuku && adbConnected(ctx)
@@ -28,6 +34,7 @@ object PowerMode {
             if (useShizuku) shizukuShell(ctx, cmd) else AdbClient.shell(ctx, cmd)
         val current = run("settings get secure enabled_accessibility_services").trim()
         val mine = "com.musebridge.muse_bridge/.UiTreeService"
+        if (!force && !current.contains(mine)) return false
         if (!current.contains(mine)) {
             val next = if (current.isEmpty() || current == "null") mine
                 else "$current:$mine"
@@ -88,7 +95,7 @@ object PowerMode {
             val out = process.inputStream.bufferedReader().readText()
             val err = process.errorStream.bufferedReader().readText()
             process.waitFor()
-            BridgeLog.add(ctx, "Shizuku shell: ${command.take(60)}")
+            BridgeLog.add(ctx, "Shizuku shell (command not logged)")
             (out + err).trim().ifEmpty { "OK" }
         } catch (e: Exception) {
             "ERROR ${e.message}"

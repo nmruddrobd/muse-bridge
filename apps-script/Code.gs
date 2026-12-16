@@ -21,7 +21,7 @@
  *   Log:      Time | Label | Action | Result
  */
 
-var BRIDGE_VERSION = '0.7.2';
+var BRIDGE_VERSION = '0.7.3';
 var TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // sliding expiry
 var SHEETS = {
   INFO: 'Info',
@@ -126,11 +126,20 @@ function doGet() {
  *   { "token": "...", "action": "info" }
  * Bootstrap only — everyday transport is Firebase, no Sheet fallback.
  */
-function doPost(e) {
+function rlLimited_() {
   var cache = CacheService.getScriptCache();
-  var hits = Number(cache.get('rl_hits') || '0') + 1;
-  cache.put('rl_hits', String(hits), 60);
-  if (hits > 120) {
+  return Number(cache.get('rl_fail') || '0') > 120;
+}
+function rlFail_() {
+  var cache = CacheService.getScriptCache();
+  cache.put('rl_fail',
+    String(Number(cache.get('rl_fail') || '0') + 1), 60);
+}
+
+function doPost(e) {
+  // Only FAILED attempts count toward the limit, so a stranger
+  // who knows the URL cannot lock the owner out by spamming.
+  if (rlLimited_()) {
     return json_({ ok: false, error: 'rate_limited' });
   }
   var lock = LockService.getScriptLock();
@@ -149,11 +158,35 @@ function doPost(e) {
 
     var auth = authenticate_(body.token || '');
     if (!auth.ok) {
+      rlFail_();
       log_(auth.label, body.action || '(none)', 'rejected: ' + auth.error);
       return json_({ ok: false, error: auth.error });
     }
 
+    // Owner-only actions: a caller token must never mint or
+    // revoke tokens, move the Firebase pointer, or read the
+    // token list / usage log. Only the app's own Muse token can.
+    var OWNER_ONLY = ['set_info', 'phone_status', 'tokens_list',
+      'token_add', 'token_revoke', 'token_remove', 'usage_log',
+      'set_recovery'];
+    if (OWNER_ONLY.indexOf(body.action) >= 0 &&
+        auth.label !== 'Muse') {
+      log_(auth.label, body.action, 'rejected: owner_only');
+      return json_({ ok: false, error: 'owner_only' });
+    }
+
     switch (body.action) {
+      case 'set_recovery': {
+        var recHash = String(body.recovery_hash || '');
+        if (!/^[0-9a-f]{64}$/.test(recHash)) {
+          return json_({ ok: false, error: 'bad_hash' });
+        }
+        PropertiesService.getScriptProperties()
+          .setProperty('RECOVERY_HASH', recHash);
+        log_(auth.label, 'set_recovery', 'ok');
+        return json_({ ok: true });
+      }
+
       case 'ping':
         log_(auth.label, 'ping', 'ok');
         return json_({ ok: true, label: auth.label, version: BRIDGE_VERSION,
@@ -224,6 +257,15 @@ function doPost(e) {
         var ahash = String(body.token_hash || '');
         if (!alabel || !/^[0-9a-f]{64}$/.test(ahash)) {
           return json_({ ok: false, error: 'bad_label_or_hash' });
+        }
+        var erows = sheet_(SHEETS.TOKENS).getDataRange().getValues();
+        for (var ei = 1; ei < erows.length; ei++) {
+          var erevoked = erows[ei][3] === true ||
+            String(erows[ei][3]).toUpperCase() === 'TRUE';
+          if (!erevoked && (String(erows[ei][0]) === alabel ||
+              String(erows[ei][1]) === ahash)) {
+            return json_({ ok: false, error: 'duplicate_token' });
+          }
         }
         var aNow = new Date().toISOString();
         sheet_(SHEETS.TOKENS).appendRow(
@@ -351,7 +393,12 @@ function claim_(body) {
       return json_({ ok: true, already: true, label: String(rows[i][0]),
         duplicate_sheets: duplicateSheets_() });
     }
-    if (String(rows[i][1]) && !revoked) {
+    if (String(rows[i][1])) {
+      // A bridge that was ever claimed never accepts a fresh
+      // unauthenticated claim again — even if every token was
+      // revoked. Recovery goes through claim_recover with the
+      // recovery secret.
+      rlFail_();
       log_('UNKNOWN', 'claim', 'rejected: already_claimed');
       return json_({ ok: false, error: 'already_claimed',
         label: String(rows[i][0]),
@@ -378,10 +425,9 @@ function claim_(body) {
  *  (reinstall / cleared data) but the bridge already exists in the
  *  owner's account. One button in the app recovers it: the active
  *  token row's hash is replaced with the app's fresh token, same
- *  Sheet, same deployment, old pair dies at once. Proof is holding
- *  the deployment URL itself, which only the owner sees in their
- *  account (and whoever they handed the pair to). The user is
- *  never told to edit the Sheet by hand. */
+ *  Sheet, same deployment, old pair dies at once. Proof is the
+ *  recovery secret kept only on the owner's phone — the URL
+ *  alone proves nothing, since every pair contains it. */
 function claimRecover_(body) {
   var hash = String(body.token_hash || '');
   if (!/^[0-9a-f]{64}$/.test(hash)) {
@@ -389,15 +435,24 @@ function claimRecover_(body) {
   }
   var savedRec = PropertiesService.getScriptProperties()
     .getProperty('RECOVERY_HASH') || '';
-  if (savedRec) {
+  setup();
+  var existing = sheet_(SHEETS.TOKENS).getDataRange().getValues();
+  var everClaimed = existing.slice(1).some(function (r) {
+    return !!String(r[1]);
+  });
+  if (everClaimed) {
+    // Knowing the deployment URL is NOT proof of ownership:
+    // every pair ever handed out contains it. The recovery
+    // secret (kept only on the owner's phone) is required.
     var recSecret = String(body.recovery_secret || '');
-    if (!recSecret || sha256Hex_(recSecret) !== savedRec) {
+    if (!savedRec || !recSecret ||
+        sha256Hex_(recSecret) !== savedRec) {
+      rlFail_();
       log_('UNKNOWN', 'claim_recover', 'rejected: bad_recovery_secret');
       return json_({ ok: false, error: 'bad_recovery_secret' });
     }
   }
-  setup();
-  var rows = sheet_(SHEETS.TOKENS).getDataRange().getValues();
+  var rows = existing;
   var nowIso = new Date().toISOString();
   for (var i = 1; i < rows.length; i++) {
     var revoked = rows[i][3] === true ||
@@ -458,7 +513,7 @@ function streamSheet_() {
 function tokenDates_(row) {
   var last = row[4] ? new Date(row[4]).getTime()
     : new Date(row[2]).getTime();
-  if (isNaN(last)) last = Date.now();
+  if (isNaN(last)) last = 0; // malformed row: expired, not immortal
   return { lastUsed: last, expires: last + TOKEN_TTL_MS };
 }
 
@@ -474,9 +529,11 @@ function touchToken_(sheetRow) {
   }
 }
 
-/** Recover: proof is holding the old token itself (even expired).
- *  Same Sheet, same label, new hash; the old token dies at once.
- *  A revoked token cannot recover. */
+/** Recover: same Sheet, same label, new hash; the old token
+ *  dies at once. A revoked token cannot recover. When a
+ *  recovery secret is registered it is required; otherwise an
+ *  expired token may recover only within 7 days of expiry, so
+ *  a long-leaked pair cannot resurrect itself forever. */
 function recoverToken_(body) {
   var oldHash = sha256Hex_(String(body.old_token || ''));
   var newHash = String(body.token_hash || '');
@@ -490,6 +547,21 @@ function recoverToken_(body) {
       var revoked = rows[i][3] === true ||
         String(rows[i][3]).toUpperCase() === 'TRUE';
       if (revoked) return json_({ ok: false, error: 'token_revoked' });
+      var savedRec2 = PropertiesService.getScriptProperties()
+        .getProperty('RECOVERY_HASH') || '';
+      if (savedRec2) {
+        var recSecret2 = String(body.recovery_secret || '');
+        if (!recSecret2 || sha256Hex_(recSecret2) !== savedRec2) {
+          rlFail_();
+          return json_({ ok: false, error: 'bad_recovery_secret' });
+        }
+      } else {
+        var dates2 = tokenDates_(rows[i]);
+        if (Date.now() > dates2.expires + 7 * 24 * 60 * 60 * 1000) {
+          rlFail_();
+          return json_({ ok: false, error: 'recovery_window_closed' });
+        }
+      }
       var nowIso = new Date().toISOString();
       var sh = sheet_(SHEETS.TOKENS);
       sh.getRange(i + 1, 2).setValue(newHash);
@@ -544,9 +616,15 @@ function findRequest_(id) {
   return null;
 }
 
+function cellSafe_(v) {
+  var s = String(v == null ? '' : v);
+  return /^[=+\-@]/.test(s) ? "'" + s : s;
+}
+
 function log_(label, action, result) {
   if (!ss_()) return;
-  sheet_(SHEETS.LOG).appendRow([new Date().toISOString(), label, action, result]);
+  sheet_(SHEETS.LOG).appendRow([new Date().toISOString(),
+    cellSafe_(label), cellSafe_(action), cellSafe_(result)]);
 }
 
 function sheet_(name) {
@@ -570,11 +648,11 @@ function setInfo_(key, value) {
   var rows = sh.getDataRange().getValues();
   for (var i = 1; i < rows.length; i++) {
     if (String(rows[i][0]) === key) {
-      sh.getRange(i + 1, 2).setValue(value);
+      sh.getRange(i + 1, 2).setValue(cellSafe_(value));
       return;
     }
   }
-  sh.appendRow([key, value]);
+  sh.appendRow([cellSafe_(key), cellSafe_(value)]);
 }
 
 function sha256Hex_(text) {

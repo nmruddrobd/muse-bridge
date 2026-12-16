@@ -14,7 +14,6 @@ phone and your Muse runs through your own Google account.
 | Setup state, token list, activity log | A Sheet and Apps Script in your own Google account | Created during guided setup, owned by you; old log rows are trimmed automatically (last 200 kept) |
 | On-phone usage log | Stays on the phone | Last 200 lines, readable in the app |
 | Update checks | GitHub Releases | The request identifies the app; no phone content is sent |
-| Optional public MQTT transport | HiveMQ/EMQX public broker, only if you choose it | Ciphertext plus connection metadata; Firebase in your own account is the default and recommended road |
 
 ## What never happens
 
@@ -47,7 +46,6 @@ phone and your Muse runs through your own Google account.
 
 Google (Firebase, Apps Script, Sheets) processes the transport and
 logs inside your own account, under Google's terms. GitHub serves
-the app download and update checks. If you pick the optional public
-MQTT broker, that operator sees ciphertext and metadata. Your Muse
+the app download and update checks. Your Muse
 receives what it requests from your phone, under the terms of the
 service you use it through.

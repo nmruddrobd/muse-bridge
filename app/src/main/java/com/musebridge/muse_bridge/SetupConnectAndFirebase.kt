@@ -144,7 +144,7 @@ internal fun SetupActivity.connectUrl(raw: String, status: TextView?,
             st.scriptUrl = url
             SetupState.save(this, st)
         }
-        val result = BridgeClient.claimAndCheck(url, token)
+        val result = BridgeClient.claimAndCheck(this, url, token)
         netBusy = false
         runOnUiThread {
             when (result.state) {
@@ -204,7 +204,8 @@ internal fun SetupActivity.recoverExisting() {
             SetupState.save(this, st)
         }
         val result = try {
-            val res = BridgeClient.claimRecover(url, token)
+            val res = BridgeClient.claimRecover(url, token,
+                BridgeClient.recoverySecret(this))
             if (res.optBoolean("ok"))
                 BridgeClient.checkBridge(url, token)
             else BridgeClient.PingResult(

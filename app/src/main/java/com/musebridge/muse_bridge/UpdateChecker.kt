@@ -41,7 +41,8 @@ object UpdateChecker {
         val notes: String,
         val prerelease: Boolean,
         val apkUrl: String,
-        val htmlUrl: String
+        val htmlUrl: String,
+        val sha256: String = ""
     )
 
     @Volatile private var checking = false
@@ -88,6 +89,7 @@ object UpdateChecker {
     private fun fetchLatest(ctx: Context): ReleaseInfo? {
         val betaOn = Store.get(ctx, Store.K_BETA_UPDATES) == "1"
         val cur = currentVersion(ctx)
+        if (cur == "0.0.0") return null // unknown: never guess
         val json = try {
             val c = URL(RELEASES_URL).openConnection() as HttpURLConnection
             c.setRequestProperty("Accept", "application/vnd.github+json")
@@ -108,16 +110,24 @@ object UpdateChecker {
             if (tag.isEmpty() || compareVersions(tag, cur) <= 0) continue
             val assets = o.optJSONArray("assets")
             var apkUrl = ""
+            var apkDigest = ""
             if (assets != null) {
                 for (j in 0 until assets.length()) {
                     val a = assets.optJSONObject(j) ?: continue
                     val n = a.optString("name", "")
                     if (n.endsWith(".apk", true)) {
                         apkUrl = a.optString("browser_download_url", "")
+                        apkDigest = a.optString("digest", "")
+                            .removePrefix("sha256:")
                         if (n.contains("release", true)) break
                     }
                 }
             }
+            // Only ever download from GitHub itself over HTTPS.
+            val host = try { URL(apkUrl).host } catch (e: Exception) { "" }
+            if (!apkUrl.startsWith("https://") ||
+                (host != "github.com" &&
+                 !host.endsWith(".githubusercontent.com"))) continue
             if (apkUrl.isEmpty()) continue
             val cand = ReleaseInfo(
                 tag = tag,
@@ -126,7 +136,8 @@ object UpdateChecker {
                 prerelease = pre,
                 apkUrl = apkUrl,
                 htmlUrl = o.optString("html_url",
-                    "https://github.com/nmruddrobd/muse-bridge/releases")
+                    "https://github.com/nmruddrobd/muse-bridge/releases"),
+                sha256 = apkDigest
             )
             if (best == null || compareVersions(cand.tag, best.tag) > 0) {
                 best = cand
@@ -148,7 +159,15 @@ object UpdateChecker {
             val vb = pb.getOrElse(i) { 0 }
             if (va != vb) return va.compareTo(vb)
         }
-        return 0
+        // Same numbers: stable beats beta, so a beta install is
+        // offered the stable build of the same number.
+        val aBeta = a.contains("beta", true)
+        val bBeta = b.contains("beta", true)
+        return when {
+            aBeta == bBeta -> 0
+            aBeta -> -1
+            else -> 1
+        }
     }
 
     private fun notifyIfNew(ctx: Context, rel: ReleaseInfo) {
@@ -288,6 +307,15 @@ object UpdateChecker {
                     }
                     done(false); return@thread
                 }
+                val finalHost = try { c.url.host } catch (e: Exception) { "" }
+                if (c.url.protocol != "https" ||
+                    (finalHost != "github.com" &&
+                     !finalHost.endsWith(".githubusercontent.com"))) {
+                    (ctx as? Activity)?.runOnUiThread {
+                        statusTv.text = "Update refused: unexpected download host"
+                    }
+                    done(false); return@thread
+                }
                 val pi = ctx.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(
                     PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -295,12 +323,15 @@ object UpdateChecker {
                 val session = pi.openSession(sid)
                 val total = c.contentLength
                 var readTotal = 0L
+                val digest = java.security.MessageDigest
+                    .getInstance("SHA-256")
                 session.openWrite("base.apk", 0, -1).use { out ->
                     c.inputStream.use { inp ->
                         val buf = ByteArray(16384)
                         while (true) {
                             val n = inp.read(buf)
                             if (n <= 0) break
+                            digest.update(buf, 0, n)
                             out.write(buf, 0, n)
                             readTotal += n
                             if (total > 0) {
@@ -312,6 +343,20 @@ object UpdateChecker {
                         }
                     }
                     session.fsync(out)
+                }
+                if (rel.sha256.isNotEmpty()) {
+                    val got = digest.digest()
+                        .joinToString("") { "%02x".format(it) }
+                    if (!got.equals(rel.sha256, true)) {
+                        try { session.abandon() } catch (e: Exception) { }
+                        (ctx as? Activity)?.runOnUiThread {
+                            statusTv.text =
+                                "Update refused: download hash mismatch"
+                        }
+                        BridgeLog.add(ctx,
+                            "Update refused: APK hash mismatch")
+                        done(false); return@thread
+                    }
                 }
                 val cb = Intent(ctx, InstallReceiver::class.java)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or

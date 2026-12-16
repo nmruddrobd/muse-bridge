@@ -54,6 +54,12 @@ write "1" to {session}/c/closed.json so the phone releases
 the session at once.
 Live presence: GET {fb_url}/s/{sha256(token)}/presence.json
 (includes stream health and answered/flush timing).
+**Stale-presence rule:** presence carries an `at` timestamp
+(epoch ms, rewritten about every 30s). If `at` is older than
+120 seconds, treat the phone as OFFLINE no matter what
+`status`/`stream`/`sshd` say — a killed service leaves a stale
+"online/healthy" record behind. Report the last-seen time
+instead of trusting the record.
 SSH bytes travel as enc1-encrypted chunks in Firebase
 (enc1: + Base64(iv || AES-256-GCM), key =
 SHA-256("muse-bridge-enc-v1:" + token)):
@@ -80,7 +86,10 @@ X-Bridge-Token: <token>. Commands: capabilities, ui_tree,
 tap_node <i> <snapshot>, tap_text <words>, set_text, scroll_node,
 global back|home|recents, gesture_swipe, shell <command>.
 Tap replies are diff-only (+ added / - removed lines).
-NEEDS_APPROVAL means ask the user first, then approve_tap <label>.
+NEEDS_APPROVAL means a sensitive tap is blocked: ask the user
+for the 6-digit code in the phone notification, then send
+approve_tap <code> <label>. The code expires in 2 minutes,
+allows 3 tries, and approves only that exact tap.
 Password fields refuse plain text. Bridge OFF disables everything.
 
 ## 5. Rules

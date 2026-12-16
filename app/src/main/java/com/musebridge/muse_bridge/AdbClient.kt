@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
  *  option), no Shizuku app or PC needed. Key stays app-private. */
 class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
 
+    private val appCtx = ctx.applicationContext
     private val dir = File(ctx.filesDir, "adb").apply { mkdirs() }
     private val keyFile = File(dir, "adb_key")
     private val certFile = File(dir, "adb_cert")
@@ -36,15 +37,34 @@ class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
         Security.addProvider(BouncyCastleProvider())
         setApi(Build.VERSION.SDK_INT)
         setTimeout(15, TimeUnit.SECONDS)
-        if (!keyFile.exists() || !certFile.exists()) generate()
-        privKey = KeyFactory.getInstance("RSA")
-            .generatePrivate(PKCS8EncodedKeySpec(keyFile.readBytes()))
-        cert = certFile.inputStream().use {
-            CertificateFactory.getInstance("X.509").generateCertificate(it)
+        // Key + cert live encrypted in Store (Android KeyStore).
+        // Older builds kept plaintext files: migrate once, then
+        // remove the plaintext copies.
+        var keyB64 = Store.get(appCtx, Store.K_ADB_KEY)
+        var certB64 = Store.get(appCtx, Store.K_ADB_CERT)
+        if (keyB64 == null && keyFile.exists() && certFile.exists()) {
+            keyB64 = android.util.Base64.encodeToString(
+                keyFile.readBytes(), android.util.Base64.NO_WRAP)
+            certB64 = android.util.Base64.encodeToString(
+                certFile.readBytes(), android.util.Base64.NO_WRAP)
+            Store.put(appCtx, Store.K_ADB_KEY, keyB64)
+            Store.put(appCtx, Store.K_ADB_CERT, certB64)
+            keyFile.delete(); certFile.delete()
         }
+        if (keyB64 == null || certB64 == null) {
+            val (k, c) = generate()
+            keyB64 = k; certB64 = c
+        }
+        privKey = KeyFactory.getInstance("RSA").generatePrivate(
+            PKCS8EncodedKeySpec(android.util.Base64.decode(
+                keyB64!!, android.util.Base64.NO_WRAP)))
+        cert = CertificateFactory.getInstance("X.509")
+            .generateCertificate(java.io.ByteArrayInputStream(
+                android.util.Base64.decode(
+                    certB64!!, android.util.Base64.NO_WRAP)))
     }
 
-    private fun generate() {
+    private fun generate(): Pair<String, String> {
         val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
             .generateKeyPair()
         val name = X500Name("CN=Muse Bridge")
@@ -55,8 +75,13 @@ class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
         val signer = JcaContentSignerBuilder("SHA256withRSA").build(pair.private)
         val certificate = JcaX509CertificateConverter()
             .getCertificate(builder.build(signer))
-        keyFile.writeBytes(pair.private.encoded)
-        certFile.writeBytes(certificate.encoded)
+        val k = android.util.Base64.encodeToString(
+            pair.private.encoded, android.util.Base64.NO_WRAP)
+        val c = android.util.Base64.encodeToString(
+            certificate.encoded, android.util.Base64.NO_WRAP)
+        Store.put(appCtx, Store.K_ADB_KEY, k)
+        Store.put(appCtx, Store.K_ADB_CERT, c)
+        return k to c
     }
 
     override fun getPrivateKey(): PrivateKey = privKey
@@ -91,7 +116,7 @@ class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
             val out = stream.openInputStream().bufferedReader().readText()
             stream.close()
             Store.put(ctx, Store.K_ADB_STATE, "connected")
-            BridgeLog.add(ctx, "ADB shell: ${command.take(60)}")
+            BridgeLog.add(ctx, "ADB shell (command not logged)")
             out.trim().ifEmpty { "OK" }
         } catch (e: Exception) {
             // A failed shell proves the stored "connected" was

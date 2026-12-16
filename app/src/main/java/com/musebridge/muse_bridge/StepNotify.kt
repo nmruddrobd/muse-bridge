@@ -15,7 +15,9 @@ object StepNotify {
              target: Class<*> = MainActivity::class.java,
              autoCancel: Boolean = false,
              fullScreen: Boolean = false,
-             gotoStep: Int = -1) {
+             gotoStep: Int = -1,
+             secret: Boolean = false,
+             timeoutMs: Long = 0) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
             as NotificationManager
         if (nm.getNotificationChannel("steps") == null) {
@@ -50,6 +52,8 @@ object StepNotify {
             .setAutoCancel(autoCancel && !fullScreen)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "OK", open).build())
+        if (secret) b.setVisibility(Notification.VISIBILITY_SECRET)
+        if (timeoutMs > 0) b.setTimeoutAfter(timeoutMs)
         // Step done while the user is in the browser: bring the
         // wizard back ourselves. A plain startActivity from the
         // background is blocked (live, 2026-12-13); a full-screen

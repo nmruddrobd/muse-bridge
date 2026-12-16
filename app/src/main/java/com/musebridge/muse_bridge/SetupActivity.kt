@@ -113,7 +113,7 @@ class SetupActivity : Activity() {
         if (UiTreeService.instance == null) {
             if (PowerMode.shizukuGranted() || PowerMode.adbConnected(this)) {
                 thread {
-                    PowerMode.autoEnableAccessibility(this)
+                    PowerMode.autoEnableAccessibility(this, force = true)
                 }
             }
             accessibilityBlocked = true

@@ -119,9 +119,9 @@ verify — full detail in `TERMUX-SETUP.md`):
 ## Encryption (all transports)
 
 Session bytes are end-to-end encrypted on every server — own
-Firebase or a borrowed public MQTT broker, the server only sees
+Firebase in the owner's own account, the server only sees
 ciphertext. Envelope: `enc1:` + Base64(iv || AES-256-GCM
 ciphertext), key = SHA-256("muse-bridge-enc-v1:" + token).
 Encrypt caller→phone chunks the same way; decrypt phone→caller
-chunks before feeding SSH. Plain Base64 from an older caller is
-still accepted by the phone, but new callers must encrypt.
+chunks before feeding SSH. Unencrypted chunks are refused by
+both ends.

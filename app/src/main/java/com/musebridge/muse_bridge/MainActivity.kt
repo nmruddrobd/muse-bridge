@@ -381,7 +381,7 @@ class MainActivity : Activity() {
         if (UiTreeService.instance != null) return
         if (!PowerMode.shizukuGranted() && !PowerMode.adbConnected(this)) return
         thread {
-            PowerMode.autoEnableAccessibility(this)
+            PowerMode.autoEnableAccessibility(this, force = true)
             runOnUiThread { refreshMap() }
         }
     }

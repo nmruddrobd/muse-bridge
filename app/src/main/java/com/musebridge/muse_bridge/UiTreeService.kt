@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.security.MessageDigest
+import java.security.SecureRandom
 
 /** UI tree phone control (v0.8.0): compact snapshot of the current
  *  screen, tap/set-text/scroll by node index. Tree is never logged
@@ -25,7 +26,7 @@ class UiTreeService : AccessibilityService() {
     data class Node(
         val index: Int, val text: String, val cls: String,
         val cx: Int, val cy: Int, val flags: String,
-        val info: AccessibilityNodeInfo
+        val info: AccessibilityNodeInfo, val pkg: String = ""
     )
 
     override fun onServiceConnected() {
@@ -512,6 +513,9 @@ class UiTreeService : AccessibilityService() {
             text = text.replace(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+"),
                 "•••@•••")
             text = text.replace(Regex("\\b\\d{6,}\\b"), "•••")
+            if (Regex("(?i)otp|one.time|verification|verify|\\bpin\\b|\\bcode\\b")
+                    .containsMatchIn(text))
+                text = text.replace(Regex("\\b\\d{4,8}\\b"), "•••")
             text = text.replace(Regex("\\b\\d{4}[ -]\\d{4}[ -]\\d{4}.*"),
                 "••• card")
             if (text.length > 80) text = text.substring(0, 80)
@@ -527,7 +531,8 @@ class UiTreeService : AccessibilityService() {
                     }.trim()
                     out.add(Node(out.size, text,
                         (n.className?.toString() ?: "").substringAfterLast('.'),
-                        rect.centerX(), rect.centerY(), flags, n))
+                        rect.centerX(), rect.centerY(), flags, n,
+                        n.packageName?.toString() ?: pkg))
                 }
             }
             for (i in 0 until n.childCount) walk(n.getChild(i))
@@ -599,9 +604,11 @@ class UiTreeService : AccessibilityService() {
         }.filter { it.second > 0 }.sortedByDescending { it.second }
         val best = scored.firstOrNull()?.first
             ?: return "ERROR not found: $query"
-        if (guarded(best.text)) {
-            BridgeLog.add(this, "Approval guard blocked tap_text: ${best.text}")
-            return requestApproval(best.text)
+        val guardLabel = guardedLabel(best.info)
+        if (guardLabel != null &&
+            !consumeApproval(guardLabel, best.pkg, best.cx, best.cy)) {
+            BridgeLog.add(this, "Approval guard blocked tap_text: $guardLabel")
+            return requestApproval(guardLabel, best.pkg, best.cx, best.cy)
         }
         var target: AccessibilityNodeInfo? = best.info
         while (target != null && !target.isClickable) target = target.parent
@@ -613,49 +620,117 @@ class UiTreeService : AccessibilityService() {
 
     private fun node(index: Int, snapshotId: String): Node? {
         if (!bridgeOn()) return null
-        if (snapshotId.isNotEmpty() && snapshotId != lastSnapshotId) return null
+        if (snapshotId.isEmpty() || snapshotId != lastSnapshotId) return null
         return lastNodes.getOrNull(index)
     }
 
     private val guardWords = listOf(
-        "pay", "send", "delete", "install", "buy", "confirm payment",
-        "পাঠাও", "মুছ", "ডিলিট", "ইনস্টল", "কিন", "পেমেন্ট")
-    @Volatile var guardApprovedFor: String = ""
-    @Volatile var guardCode: String = ""
+        "pay", "send", "delete", "install", "buy", "confirm",
+        "allow", "authorize", "authorise", "approve", "grant",
+        "transfer", "withdraw", "submit", "checkout", "place order",
+        "uninstall", "erase", "reset", "remove", "continue",
+        "sign in", "log in", "password",
+        "পাঠাও", "মুছ", "ডিলিট", "ইনস্টল", "কিন", "পেমেন্ট",
+        "নিশ্চিত", "অনুমতি", "টাকা পাঠা")
+    private data class PendingApproval(
+        val label: String, val pkg: String, val cx: Int, val cy: Int,
+        val expiresAt: Long)
+    @Volatile private var pendingApproval: PendingApproval? = null
+    @Volatile private var guardCode: String = ""
+    @Volatile private var guardAttempts: Int = 0
+    @Volatile private var approvedTap: PendingApproval? = null
+    @Volatile private var approvedUntil: Long = 0
 
-    /** Number-match: a 2-digit code is shown to the USER in a
-     *  notification; the caller must ask the user for it. The model
-     *  cannot approve itself — it never sees the code. */
-    fun requestApproval(text: String): String {
-        guardCode = (10..99).random().toString()
+    private fun isGuardedLabel(text: String): Boolean {
+        val t = text.lowercase()
+        return t.isNotEmpty() && guardWords.any { t.contains(it) }
+    }
+
+    /** First guarded label on the node or any clickable ancestor:
+     *  the click lands on the ancestor, so its label counts too. */
+    private fun guardedLabel(info: AccessibilityNodeInfo?): String? {
+        var n = info
+        var depth = 0
+        while (n != null && depth < 8) {
+            val label = (n.text?.toString()
+                ?: n.contentDescription?.toString() ?: "").trim()
+            if (isGuardedLabel(label)) return label
+            if (n.isClickable && depth > 0) break
+            n = n.parent; depth++
+        }
+        return null
+    }
+
+    /** Number-match: a 6-digit code is shown to the USER in a
+     *  secret-visibility notification; the caller must ask the
+     *  user for it. The approval is bound to this exact pending
+     *  tap (label + package + place) — a caller-supplied label
+     *  can never redirect it, guessing is capped at 3 tries,
+     *  and both code and approval expire. */
+    fun requestApproval(text: String, pkg: String = "",
+                        cx: Int = 0, cy: Int = 0): String {
+        val code = (100000 + SecureRandom().nextInt(900000)).toString()
+        guardCode = code
+        guardAttempts = 0
+        pendingApproval = PendingApproval(text, pkg, cx, cy,
+            System.currentTimeMillis() + 120_000)
         StepNotify.show(this, "Approve this tap?",
-            "\"$text\" — tell Muse this code: $guardCode")
+            "\"$text\" — tell Muse this code: $code",
+            secret = true, timeoutMs = 120_000)
         BridgeLog.add(this, "Approval code shown for: $text")
         return "NEEDS_APPROVAL $text — ask the user for the " +
-            "2-digit code in the notification, then " +
+            "6-digit code in the notification, then " +
             "approve_tap <code> $text"
     }
 
     fun approveWithCode(code: String, text: String): Boolean {
-        if (code != guardCode || guardCode.isEmpty()) return false
-        guardCode = ""
-        guardApprovedFor = text
+        // `text` is caller-supplied and deliberately ignored for
+        // binding: approval applies only to the pending tap the
+        // user was actually shown.
+        val pending = pendingApproval ?: return false
+        if (System.currentTimeMillis() > pending.expiresAt) {
+            pendingApproval = null; guardCode = ""; return false
+        }
+        guardAttempts++
+        val ok = MessageDigest.isEqual(
+            code.toByteArray(Charsets.UTF_8),
+            guardCode.toByteArray(Charsets.UTF_8))
+        if (!ok) {
+            if (guardAttempts >= 3) {
+                pendingApproval = null; guardCode = ""
+                StepNotify.clear(this)
+                BridgeLog.add(this, "Approval code locked after 3 wrong tries")
+            }
+            return false
+        }
+        pendingApproval = null; guardCode = ""
+        approvedTap = pending
+        approvedUntil = System.currentTimeMillis() + 60_000
         StepNotify.clear(this)
         return true
     }
 
-    private fun guarded(text: String): Boolean {
-        val t = text.lowercase()
-        if (guardWords.none { t.contains(it) }) return false
-        if (guardApprovedFor == text) { guardApprovedFor = ""; return false }
-        return true
+    private fun consumeApproval(label: String, pkg: String,
+                                cx: Int, cy: Int): Boolean {
+        val a = approvedTap ?: return false
+        if (System.currentTimeMillis() > approvedUntil) {
+            approvedTap = null; return false
+        }
+        val near = kotlin.math.abs(a.cx - cx) <= 160 &&
+            kotlin.math.abs(a.cy - cy) <= 160
+        if (a.label == label && a.pkg == pkg && near) {
+            approvedTap = null; return true
+        }
+        return false
     }
 
     fun tapNode(index: Int, snapshotId: String, longPress: Boolean): String {
         val nd = node(index, snapshotId) ?: return "ERROR stale snapshot or bad index"
-        if (guarded(nd.text)) {
-            BridgeLog.add(this, "Approval guard blocked tap: ${nd.text}")
-            return requestApproval(nd.text)
+        val guardLabel = guardedLabel(nd.info)
+        if (guardLabel != null &&
+            !consumeApproval(guardLabel, nd.pkg, nd.cx, nd.cy)) {
+            BridgeLog.add(this, "Approval guard blocked tap: $guardLabel")
+            return requestApproval(guardLabel, nd.pkg, nd.cx, nd.cy)
         }
         val action = if (longPress) AccessibilityNodeInfo.ACTION_LONG_CLICK
                      else AccessibilityNodeInfo.ACTION_CLICK
@@ -704,6 +779,27 @@ class UiTreeService : AccessibilityService() {
 
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): String {
         if (!bridgeOn()) return "ERROR bridge is OFF"
+        // A near-zero-distance swipe is a coordinate tap: it must
+        // pass the same approval guard as a labelled tap.
+        if (kotlin.math.abs(x2 - x1) <= 24 &&
+            kotlin.math.abs(y2 - y1) <= 24) {
+            snapshot()
+            val rect = Rect()
+            val hit = lastNodes.filter { nd ->
+                nd.info.getBoundsInScreen(rect)
+                x1 in rect.left..rect.right && y1 in rect.top..rect.bottom
+            }.minByOrNull { nd ->
+                nd.info.getBoundsInScreen(rect)
+                rect.width().toLong() * rect.height()
+            }
+            val guardLabel = hit?.let { guardedLabel(it.info) }
+            if (hit != null && guardLabel != null &&
+                !consumeApproval(guardLabel, hit.pkg, hit.cx, hit.cy)) {
+                BridgeLog.add(this,
+                    "Approval guard blocked coordinate tap: $guardLabel")
+                return requestApproval(guardLabel, hit.pkg, hit.cx, hit.cy)
+            }
+        }
         val path = Path().apply {
             moveTo(x1.toFloat(), y1.toFloat()); lineTo(x2.toFloat(), y2.toFloat())
         }
@@ -717,6 +813,7 @@ class UiTreeService : AccessibilityService() {
      *  pinch just below the URL bar to shrink a zoomed editor. */
     fun pinch(cx: Int, cy: Int, from: Int, to: Int): String {
         if (!bridgeOn()) return "ERROR bridge is OFF"
+        if (from == to) return "ERROR pinch needs from != to"
         return pinchInternal(cx, cy, from, to)
     }
 

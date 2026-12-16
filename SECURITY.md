@@ -42,10 +42,10 @@ Only the current release is supported with fixes.
 - Session bytes are encrypted end to end with AES-256-GCM, keyed by
   SHA-256 of the token, before they touch the transport. The
   database therefore holds ciphertext, not your screen content.
-- If you instead choose the optional free public MQTT broker
-  (HiveMQ/EMQX) as the transport, the broker sees ciphertext plus
-  connection metadata (timing, sizes, topic). Firebase in your own
-  account is the recommended road.
+- An "Other server" (public MQTT broker) choice exists in the
+  app's server picker, but it is **not active yet**: choosing it
+  only records the preference. Firebase in your own account is
+  the only working transport today.
 - The local UI-tree endpoint binds to `127.0.0.1` only and requires
   the token. Termux SSH is key-authenticated and also reached
   locally through the bridge.
@@ -74,10 +74,10 @@ Only the current release is supported with fixes.
 - Every build is signed with the same signing key, held by the
   maintainer. Android refuses an update signed with a different key,
   and the app only offers builds newer than the installed one.
-- The app does not itself verify a published hash of the download;
-  it relies on HTTPS to GitHub plus Android's same-signer rule.
-  GitHub shows a SHA-256 digest for each release asset if you want
-  to check a download yourself before installing.
+- The app verifies the download before installing: the SHA-256
+  digest GitHub publishes for the release asset must match the
+  downloaded bytes, the download host must be GitHub over HTTPS,
+  and Android's same-signer rule applies on top.
 - Trust limit: a future release is only as trustworthy as the
   maintainer and the signing key. Read the release notes before
   updating, and let your Muse audit the diff if you want more than
@@ -89,11 +89,9 @@ Only the current release is supported with fixes.
   Text on your screen, in messages or in email can try to talk your
   Muse into actions you did not ask for. The approval guard blunts
   the most sensitive taps; it cannot remove this risk.
-- For compatibility with older callers, the decrypt path still
-  accepts a legacy unencrypted envelope format. Current callers
-  always send the encrypted format.
 - Presence can go stale if the phone kills the service; a green
-  node is a recent report, not a guarantee. Check the last-seen
-  time before trusting it.
+  node is a recent report, not a guarantee. Callers are told to
+  treat presence older than 120 seconds as offline (see
+  CONNECT.md).
 - There is no independent security audit yet. The README invites
   your own Muse to audit the code before you install — please do.

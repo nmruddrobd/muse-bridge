@@ -51,6 +51,9 @@ object Store {
     const val K_DISMISSED_UPDATE = "dismissed_update_tag" // tag dismissed with checkbox
     const val K_UPDATE_LAST_CHECK = "update_last_check_at"
     const val K_UPDATE_NOTIFIED_TAG = "update_notified_tag"
+    const val K_RECOVERY_SET = "recovery_hash_set_for" // script URL the recovery hash was registered with
+    const val K_ADB_KEY = "adb_key_enc" // ADB private key, Store-encrypted
+    const val K_ADB_CERT = "adb_cert_enc"
 
     // Speed (owner, 2026-12-13: settings tabs were slow):
     // every get() used to reload the KeyStore and decrypt

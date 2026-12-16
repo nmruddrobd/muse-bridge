@@ -8,8 +8,8 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /** End-to-end encryption for session bytes on EVERY transport
- *  (owner's rule 2026-12-13): own Firebase or borrowed public
- *  MQTT broker, the server only ever sees ciphertext.
+ *  (owner's rule 2026-12-13): the transport only ever sees
+ *  ciphertext.
  *  Key = SHA-256("muse-bridge-enc-v1:" + token). Envelope:
  *  "enc1:" + Base64(iv || AES-256-GCM ciphertext). The caller
  *  (Muse) decrypts with the same token from the pair; the
@@ -32,11 +32,12 @@ object BridgeCrypto {
         return "enc1:" + Base64.encodeToString(iv + ct, Base64.NO_WRAP)
     }
 
-    /** Decrypt an enc1: envelope; plain Base64 (old caller) is
-     *  still accepted so an older Muse keeps working. */
+    /** Decrypt an enc1: envelope. Plain (unencrypted) values are
+     *  refused: anyone who learns the Firebase space address
+     *  could otherwise inject bytes into a live session. */
     fun decrypt(token: String, value: String): ByteArray {
         if (!value.startsWith("enc1:"))
-            return Base64.decode(value, Base64.DEFAULT)
+            throw IllegalArgumentException("unencrypted chunk refused")
         val packed = Base64.decode(value.removePrefix("enc1:"),
             Base64.DEFAULT)
         val iv = packed.copyOfRange(0, 12)

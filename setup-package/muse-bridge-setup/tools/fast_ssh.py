@@ -30,7 +30,26 @@ CFG_PATH = os.path.join(HERE, "..", "bridge-access.json")
 CFG = json.load(open(CFG_PATH))
 
 
+import re
+_SCRIPT_RE = re.compile(
+    r"^https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec$")
+_FB_RE = re.compile(
+    r"^https://[a-z0-9-]+(-default-rtdb)?\."
+    r"(firebaseio\.com|[a-z0-9-]+\.firebasedatabase\.app)$")
+
+
+def _save_cfg():
+    tmp = CFG_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(CFG, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CFG_PATH)
+
+
 def call(action, **kw):
+    if not _SCRIPT_RE.match(CFG.get("url", "")):
+        raise SystemExit("bridge-access.json url is not a "
+                         "script.google.com deployment URL")
     body = json.dumps({"token": CFG["token"], "action": action, **kw}).encode()
     req = urllib.request.Request(CFG["url"], data=body,
         headers={"Content-Type": "application/json"})
@@ -57,7 +76,7 @@ def encrypt(plain):
 
 def decrypt(value):
     if not value.startswith("enc1:"):
-        return base64.b64decode(value)
+        raise ValueError("unencrypted chunk refused")
     packed = base64.b64decode(value[len("enc1:"):])
     return AESGCM(_key()).decrypt(packed[:12], packed[12:], None)
 
@@ -297,15 +316,18 @@ class FastSocket:
 def fb_url(refresh=False):
     """Firebase base URL, cached in bridge-access.json (mode 600)."""
     if not refresh and CFG.get("fb_url"):
-        return CFG["fb_url"].rstrip("/"), True
+        fb = CFG["fb_url"].rstrip("/")
+        if not _FB_RE.match(fb):
+            raise SystemExit("cached fb_url is not a Firebase "
+                             "database URL; refusing to use it")
+        return fb, True
     fb = call("info")["info"]["fb_url"].rstrip("/")
+    if not _FB_RE.match(fb):
+        raise SystemExit("info returned a non-Firebase fb_url; "
+                         "refusing to use it")
     if CFG.get("fb_url") != fb:
         CFG["fb_url"] = fb
-        tmp = CFG_PATH + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(CFG, f)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, CFG_PATH)
+        _save_cfg()
     return fb, False
 
 
@@ -332,6 +354,28 @@ def request_session(fb, lane, session, wait_s=20):
     except Exception:
         pass
     return None
+
+
+class _PinnedHostKeyPolicy(paramiko.MissingHostKeyPolicy):
+    """Trust-on-first-use host-key pinning: the first fingerprint
+    seen is saved in bridge-access.json; a later mismatch fails
+    closed instead of silently trusting a new key."""
+
+    def missing_host_key(self, client, hostname, key):
+        fp = hashlib.sha256(key.asbytes()).hexdigest()
+        known = CFG.get("ssh_host_key_sha256")
+        if known and known != fp:
+            raise paramiko.SSHException(
+                "SSH host key changed (pinned fingerprint "
+                "mismatch) — refusing to connect. If you "
+                "reinstalled Termux, remove ssh_host_key_sha256 "
+                "from bridge-access.json and retry.")
+        if not known:
+            CFG["ssh_host_key_sha256"] = fp
+            _save_cfg()
+            print("[ssh host key pinned on first use]",
+                  file=sys.stderr)
+        client.get_host_keys().add(hostname, key.get_name(), key)
 
 
 def connect_ssh(t0=None):
@@ -374,22 +418,22 @@ def connect_ssh(t0=None):
             "SSH asleep on phone: Termux/sshd is not running. "
             "Open Termux on the phone (sshd starts with it), "
             "then retry.")
+    if isinstance(answered, str) and answered.startswith("token_"):
+        raise SystemExit(
+            f"Bridge refused: {answered}. The token was revoked "
+            "or expired — ask the owner for a fresh pair from "
+            "Connect Muse.")
     if answered is not True:
-        payload = json.dumps({"session": session, "transport": "fast"})
-        rid = call("request_connect", payload=payload)["request_id"]
-        while True:
-            st = call("get_request", request_id=rid)
-            if st["status"] == "answered":
-                break
-            if st["status"] not in ("pending",):
-                raise SystemExit(st)
-            time.sleep(1.5)
+        raise SystemExit(
+            "Bridge did not answer over Firebase. There is no "
+            "Sheet fallback: check the app live map (Firebase "
+            "problem / bridge OFF) and finish setup step 6.")
     print(f"[answered in {time.time() - t0:.1f}s]", file=sys.stderr)
     # No dummy keys: app and caller both parse the array shape
     # RTDB returns for numeric chunk keys (proven live).
     sock = FastSocket(f"{fb}/s/{lane}/{session}")
     client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    client.set_missing_host_key_policy(_PinnedHostKeyPolicy())
     if not CFG.get("ssh_user"):
         raise SystemExit("bridge-access.json needs ssh_user "
                          "(output of whoami in Termux)")
