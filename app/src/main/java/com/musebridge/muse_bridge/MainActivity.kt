@@ -208,9 +208,14 @@ class MainActivity : Activity() {
                     GuideActivity::class.java))
             }
         }
-        row.addView(noBtn, LinearLayout.LayoutParams(0, Ui.dp(this, 50), 1f)
+        listOf(noBtn, yesBtn).forEach {
+            it.minHeight = Ui.dp(this, 48)
+            it.minimumHeight = Ui.dp(this, 48)
+            it.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8))
+        }
+        row.addView(noBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             .apply { setMargins(0, 0, Ui.dp(this@MainActivity, 6), 0) })
-        row.addView(yesBtn, LinearLayout.LayoutParams(0, Ui.dp(this, 50), 1f)
+        row.addView(yesBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             .apply { setMargins(Ui.dp(this@MainActivity, 6), 0, 0, 0) })
         card.addView(row, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -332,8 +337,13 @@ class MainActivity : Activity() {
                     open()
                 }
             }
+            b.minWidth = 0
+            b.minimumWidth = 0
+            b.minHeight = Ui.dp(this, 48)
+            b.minimumHeight = Ui.dp(this, 48)
+            b.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8))
             row.addView(b, LinearLayout.LayoutParams(
-                0, Ui.dp(this, 50), 1f).apply {
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 setMargins(Ui.dp(this@MainActivity, 3),
                     Ui.dp(this@MainActivity, 10),
                     Ui.dp(this@MainActivity, 3),
@@ -796,11 +806,14 @@ class MainActivity : Activity() {
         reauthBtn = Ui.ghostButton(side, "Change Gmail") {
             drawerLayout.closeDrawers(); EmailPicker.pick(this) }
         reauthBtn.visibility = android.view.View.GONE
-        listOf(updateBtn, fastBtn).forEach { b ->
+        listOf(updateBtn, fastBtn, reauthBtn).forEach { b ->
             b.textSize = 13.5f
+            b.minHeight = Ui.dp(this, 42)
+            b.minimumHeight = Ui.dp(this, 42)
+            b.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6))
             b.layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                Ui.dp(this, 42)).apply {
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 setMargins(0, Ui.dp(this@MainActivity, 3), 0,
                     Ui.dp(this@MainActivity, 3))
             }

@@ -1245,23 +1245,26 @@ class SetupActivity : Activity() {
             setPadding(0, Ui.dp(this@SetupActivity, 4), 0,
                 Ui.dp(this@SetupActivity, 12))
         }
+        val narrow = Ui.isNarrow(this)
+        val circleDp = if (narrow) 34 else 42
+        val marginDp = if (narrow) 3 else 5
         for (i in 0 until total) {
             val tv = TextView(this).apply {
                 text = if (done[i] && (done.all { it } || i != currentStep)) "✓" else "${i + 1}"
-                textSize = 16f
+                textSize = if (narrow) 14f else 16f
                 gravity = Gravity.CENTER
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
-                val size = Ui.dp(this@SetupActivity, 42)
+                val size = Ui.dp(this@SetupActivity, circleDp)
                 layoutParams = LinearLayout.LayoutParams(size, size).apply {
-                    setMargins(Ui.dp(this@SetupActivity, 5), 0,
-                        Ui.dp(this@SetupActivity, 5), 0)
+                    setMargins(Ui.dp(this@SetupActivity, marginDp), 0,
+                        Ui.dp(this@SetupActivity, marginDp), 0)
                 }
                 background = Ui.rounded(this@SetupActivity,
                     when {
                         i == currentStep -> p.accent
                         done[i] -> p.success
                         else -> p.surface
-                    }, 21,
+                    }, circleDp / 2,
                     if (i == currentStep || done[i]) null else p.surfaceStroke)
                 setTextColor(
                     if (i == currentStep || done[i]) p.onAccent else p.textDim)
@@ -1315,8 +1318,12 @@ class SetupActivity : Activity() {
                 background = Ui.rounded(this@SetupActivity,
                     p.surface, 14, p.surfaceStroke)
             }
+            minHeight = Ui.dp(this@SetupActivity, 52)
+            minimumHeight = Ui.dp(this@SetupActivity, 52)
+            setPadding(Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 8),
+                Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 8))
             layoutParams = LinearLayout.LayoutParams(0,
-                Ui.dp(this@SetupActivity, 54), 1f)
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { currentStep--; show() }
         }
         val spacer = android.view.View(this).apply {
@@ -1343,8 +1350,12 @@ class SetupActivity : Activity() {
                 background = Ui.rounded(this@SetupActivity,
                     p.surface, 14, p.surfaceStroke)
             }
+            minHeight = Ui.dp(this@SetupActivity, 52)
+            minimumHeight = Ui.dp(this@SetupActivity, 52)
+            setPadding(Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 8),
+                Ui.dp(this@SetupActivity, 10), Ui.dp(this@SetupActivity, 8))
             layoutParams = LinearLayout.LayoutParams(0,
-                Ui.dp(this@SetupActivity, 54), 1f)
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 if (currentStep == total - 1) {
                     isEnabled = false

@@ -157,13 +157,21 @@ class WizardActivity : Activity() {
             orientation = LinearLayout.VERTICAL }
         val tabShizuku = android.widget.Button(this).apply {
             text = "6 · Shizuku"; isAllCaps = false; textSize = 15f
+            minHeight = Ui.dp(this@WizardActivity, 46)
+            minimumHeight = Ui.dp(this@WizardActivity, 46)
+            setPadding(Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 8),
+                Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 8))
             layoutParams = LinearLayout.LayoutParams(0,
-                Ui.dp(this@WizardActivity, 48), 1f)
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val tabAdb = android.widget.Button(this).apply {
             text = "7 · ADB"; isAllCaps = false; textSize = 15f
+            minHeight = Ui.dp(this@WizardActivity, 46)
+            minimumHeight = Ui.dp(this@WizardActivity, 46)
+            setPadding(Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 8),
+                Ui.dp(this@WizardActivity, 10), Ui.dp(this@WizardActivity, 8))
             layoutParams = LinearLayout.LayoutParams(0,
-                Ui.dp(this@WizardActivity, 48), 1f)
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         fun showPower(which: Int) {
             val p = Ui.palette(this)

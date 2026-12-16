@@ -35,13 +35,21 @@ class ServerActivity : Activity() {
             orientation = LinearLayout.VERTICAL }
         val tabOwn = Button(this).apply {
             text = "Own server"; isAllCaps = false; textSize = 15f
+            minHeight = Ui.dp(this@ServerActivity, 46)
+            minimumHeight = Ui.dp(this@ServerActivity, 46)
+            setPadding(Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 8),
+                Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 8))
             layoutParams = LinearLayout.LayoutParams(0,
-                Ui.dp(this@ServerActivity, 48), 1f)
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val tabOther = Button(this).apply {
             text = "Other server"; isAllCaps = false; textSize = 15f
+            minHeight = Ui.dp(this@ServerActivity, 46)
+            minimumHeight = Ui.dp(this@ServerActivity, 46)
+            setPadding(Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 8),
+                Ui.dp(this@ServerActivity, 10), Ui.dp(this@ServerActivity, 8))
             layoutParams = LinearLayout.LayoutParams(0,
-                Ui.dp(this@ServerActivity, 48), 1f)
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         tabBar.addView(tabOwn); tabBar.addView(tabOther)
         root.addView(ownBox); root.addView(otherBox)

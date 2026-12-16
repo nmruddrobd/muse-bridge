@@ -281,9 +281,14 @@ object UpdateChecker {
                 }
             }
         }
-        row.addView(laterBtn, LinearLayout.LayoutParams(0, Ui.dp(activity, 50), 1f)
+        listOf(laterBtn, updateBtn).forEach {
+            it.minHeight = Ui.dp(activity, 48)
+            it.minimumHeight = Ui.dp(activity, 48)
+            it.setPadding(Ui.dp(activity, 10), Ui.dp(activity, 8), Ui.dp(activity, 10), Ui.dp(activity, 8))
+        }
+        row.addView(laterBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             .apply { setMargins(0, 0, Ui.dp(activity, 6), 0) })
-        row.addView(updateBtn, LinearLayout.LayoutParams(0, Ui.dp(activity, 50), 1f)
+        row.addView(updateBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             .apply { setMargins(Ui.dp(activity, 6), 0, 0, 0) })
         card.addView(row, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,

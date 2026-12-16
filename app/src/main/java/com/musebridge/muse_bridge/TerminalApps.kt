@@ -95,9 +95,12 @@ object TerminalApps {
                     isAllCaps = false
                     setTextColor(p.textDim)
                     background = Ui.rounded(activity, Color.TRANSPARENT, 12, p.textDim)
+                    minHeight = Ui.dp(activity, 42)
+                    minimumHeight = Ui.dp(activity, 42)
+                    setPadding(Ui.dp(activity, 14), Ui.dp(activity, 8), Ui.dp(activity, 14), Ui.dp(activity, 8))
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
-                        Ui.dp(activity, 42)
+                        LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply { setMargins(0, Ui.dp(activity, 8), 0, Ui.dp(activity, 4)) }
                     setOnClickListener { dlg.dismiss() }
                 })

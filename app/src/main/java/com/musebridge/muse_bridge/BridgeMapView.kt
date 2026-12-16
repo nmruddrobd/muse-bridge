@@ -92,16 +92,16 @@ class BridgeMapView(ctx: Context) : View(ctx) {
     private fun centres(): Map<Node, Pair<Float, Float>> {
         val w = width.toFloat(); val h = height.toFloat()
         return mapOf(
-            Node.PHONE to (w * 0.16f to h * 0.62f),
-            Node.BRIDGE to (w * 0.50f to h * 0.62f),
-            Node.CALLER to (w * 0.84f to h * 0.62f),
+            Node.PHONE to (w * 0.17f to h * 0.60f),
+            Node.BRIDGE to (w * 0.50f to h * 0.60f),
+            Node.CALLER to (w * 0.83f to h * 0.60f),
             Node.FIREBASE to (w * 0.50f to h * 0.18f),
-            Node.NOTIF to (w * 0.10f to h * 0.24f),
-            Node.BATTERY to (w * 0.26f to h * 0.12f),
-            Node.AUTOSTART to (w * 0.74f to h * 0.12f),
+            Node.NOTIF to (w * 0.14f to h * 0.24f),
+            Node.BATTERY to (w * 0.28f to h * 0.14f),
+            Node.AUTOSTART to (w * 0.72f to h * 0.14f),
             Node.UICONTROL to (w * 0.86f to h * 0.24f),
-            Node.SHIZUKU to (w * 0.30f to h * 0.88f),
-            Node.ADB to (w * 0.70f to h * 0.88f)
+            Node.SHIZUKU to (w * 0.30f to h * 0.82f),
+            Node.ADB to (w * 0.70f to h * 0.82f)
         )
     }
 
@@ -265,7 +265,12 @@ class BridgeMapView(ctx: Context) : View(ctx) {
         paint.alpha = 255
         paint.textSize = Ui.dp(context, if (scale > 1.6f) 15 else 12).toFloat()
         paint.textAlign = Paint.Align.CENTER
-        canvasLabel?.drawText(text, x, y, paint)
+        val pad = Ui.dp(context, 6).toFloat()
+        val halfW = paint.measureText(text) / 2f
+        val drawX = if (scale <= 1.05f && width > (pad + halfW) * 2) {
+            x.coerceIn(pad + halfW, width - pad - halfW)
+        } else x
+        canvasLabel?.drawText(text, drawX, y, paint)
     }
     private var canvasLabel: Canvas? = null
     override fun draw(canvas: Canvas) {

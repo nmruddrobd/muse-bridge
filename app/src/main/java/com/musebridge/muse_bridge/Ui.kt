@@ -52,6 +52,16 @@ object Ui {
 
     fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density + 0.5f).toInt()
 
+    fun isNarrow(ctx: Context): Boolean {
+        val dm = ctx.resources.displayMetrics
+        return dm.widthPixels / dm.density < 360f
+    }
+
+    fun drawerWidthPx(ctx: Context): Int {
+        val dm = ctx.resources.displayMetrics
+        return minOf(dp(ctx, 300), (dm.widthPixels * 0.84f).toInt())
+    }
+
     fun rounded(ctx: Context, fill: Int, radiusDp: Int, stroke: Int? = null) =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -81,13 +91,15 @@ object Ui {
         }
 
         // — Sticky header —
+        val narrow = isNarrow(activity)
+        val hPad = dp(activity, if (narrow) 16 else 20)
         val header = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             setBackgroundColor(p.bgTop)
             elevation = dp(activity, 6).toFloat()
-            setPadding(dp(activity, 20), statusH + dp(activity, 12),
-                dp(activity, 20), dp(activity, 12))
+            setPadding(hPad, statusH + dp(activity, 12),
+                hPad, dp(activity, 12))
         }
         val headerText = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -104,7 +116,7 @@ object Ui {
         })
         headerText.addView(TextView(activity).apply {
             text = title
-            textSize = 27f
+            textSize = if (narrow) 23f else 27f
             setTextColor(p.text)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setPadding(0, dp(activity, 3), 0, 0)
@@ -122,7 +134,12 @@ object Ui {
         // — Scrolling content —
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(activity, 20), dp(activity, 18), dp(activity, 20), dp(activity, 28))
+            setPadding(
+                dp(activity, if (narrow) 14 else 20),
+                dp(activity, 18),
+                dp(activity, if (narrow) 14 else 20),
+                dp(activity, 28)
+            )
         }
         val scroll = ScrollView(activity).apply {
             isFillViewport = true
@@ -137,17 +154,22 @@ object Ui {
             drawerLayout.addView(page, androidx.drawerlayout.widget.DrawerLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.MATCH_PARENT))
+            val sidePad = dp(activity, if (narrow) 18 else 24)
             val side = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(p.surface)
-                setPadding(dp(activity, 24), statusH + dp(activity, 24),
-                    dp(activity, 24), dp(activity, 24))
+                setPadding(sidePad, statusH + dp(activity, 20),
+                    sidePad, dp(activity, 20))
             }
             drawer(side, drawerLayout)
+            val sideScroll = ScrollView(activity).apply {
+                isFillViewport = true
+                setBackgroundColor(p.surface)
+                addView(side)
+            }
             val sideParams = androidx.drawerlayout.widget.DrawerLayout.LayoutParams(
-                dp(activity, 300), LinearLayout.LayoutParams.MATCH_PARENT)
+                drawerWidthPx(activity), LinearLayout.LayoutParams.MATCH_PARENT)
             sideParams.gravity = android.view.Gravity.START
-            drawerLayout.addView(side, sideParams)
+            drawerLayout.addView(sideScroll, sideParams)
             // hamburger at header left
             val burger = TextView(activity).apply {
                 text = "☰"
@@ -197,8 +219,12 @@ object Ui {
             input.setHintTextColor(p.textDim)
             card.addView(input)
         }
+        val scrollCard = ScrollView(ctx).apply {
+            isFillViewport = true
+            addView(card)
+        }
         val dlg = android.app.AlertDialog.Builder(ctx)
-            .setView(card).create()
+            .setView(scrollCard).create()
         dlg.window?.setBackgroundDrawable(
             android.graphics.drawable.ColorDrawable(
                 android.graphics.Color.TRANSPARENT))
@@ -221,8 +247,12 @@ object Ui {
                 "sans-serif-medium", android.graphics.Typeface.BOLD)
             setTextColor(p.onAccent)
             background = rounded(ctx, p.accent, 12, p.accent)
+            minHeight = dp(ctx, 44)
+            minimumHeight = dp(ctx, 44)
+            setPadding(dp(ctx, 14), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8))
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 46))
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { setMargins(dp(ctx, 10), dp(ctx, 8), 0, dp(ctx, 4)) }
             setOnClickListener { dlg.dismiss(); onPositive?.invoke() }
         }
@@ -301,8 +331,12 @@ object Ui {
             setTextColor(p.onAccent)
             background = bg
             elevation = dp(ctx, 4).toFloat()
+            minHeight = dp(ctx, 52)
+            minimumHeight = dp(ctx, 52)
+            setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10))
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 54)
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(0, dp(ctx, 6), 0, dp(ctx, 8)) }
             setOnClickListener { onClick() }
         }
@@ -320,8 +354,12 @@ object Ui {
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(p.accent)
             background = rounded(ctx, Color.TRANSPARENT, 14, p.accent)
+            minHeight = dp(ctx, 46)
+            minimumHeight = dp(ctx, 46)
+            setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 48)
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(0, dp(ctx, 6), 0, dp(ctx, 6)) }
             setOnClickListener { onClick() }
         }
