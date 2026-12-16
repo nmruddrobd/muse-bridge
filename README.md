@@ -103,7 +103,8 @@ Muse runs through accounts and pieces you own:
 
 | Data | Where it goes |
 |---|---|
-| Screen content, UI-tree, screenshots | Encrypted (AES-256-GCM, keyed by your token), through **your own** Firebase Realtime Database |
+| Screen content, UI-tree, screenshots | Encrypted (AES-256-GCM `enc1`, keyed by your token), through **your own** Firebase Realtime Database |
+| Large files (> 500 KB) | Encrypted (`enc2` 1 MB AEAD frames, 64 MB Wi-Fi / 32 MB metered chunks) via **your own** Google Drive (`drive.file` scope in your Apps Script — no OAuth in the phone app) and permanently deleted as soon as Muse acknowledges each chunk |
 | Commands from your Muse | The same road, back to your phone |
 | Your token (the pair you hand to a Muse) | Only to the caller you give it to. On the phone it stays encrypted with an Android KeyStore key; your bridge script stores a hash of it, not the token itself. Named per caller, 30-day sliding expiry, revoke anytime |
 | Setup and activity logs | A Sheet in **your** Google account, created by your own Apps Script; old log rows are trimmed automatically |
@@ -120,7 +121,7 @@ Nothing runs until you pick one and set it up.
 
 | Access | Why | Worst case if abused |
 |---|---|---|
-| Accessibility (UI control) | Read the screen's UI-tree, tap, swipe, take screenshots for your Muse. Password fields are masked, never read out | See and operate almost any app on screen |
+| Accessibility (UI control) | Read the screen's UI-tree, tap, swipe, take screenshots for your Muse, and show the floating bulk-transfer approval card (`TYPE_ACCESSIBILITY_OVERLAY`) without relying on system heads-up notifications. Password fields are masked, never read out | See and operate almost any app on screen |
 | ADB / Shizuku | Shell-level control: settings, app management, Termux setup help | Run shell commands with elevated rights |
 | Termux SSH | Your Muse runs commands in your Termux, key-authenticated | Full access to your Termux home and tools |
 | Notifications + full-screen intent | The always-on ON/OFF notice, approval prompts, update alerts | Show prompts that look urgent — check before tapping |
@@ -145,8 +146,9 @@ pair. [SECURITY.md](SECURITY.md) states the limits honestly.
 The phone app and the caller both stream Firebase chunks over SSE
 (push, not polling), with polling only as a fallback. The Sheet is
 used once, at first setup, for identity and logs — never as the
-daily road. Speed needs the caller setup too: the app's setup zip
-carries the caller tools, see `CONNECT.md`.
+daily road. Setup is 1-step and link-first: **Copy message for Muse**
+hands Muse the guide URL (`CONNECT.md`), one-command tools bootstrap,
+and your pair (no zip attachment required).
 
 ## How it works
 
@@ -173,23 +175,28 @@ and moves on by itself. One fixed name for everything
 
 ## What you get
 
-- 🗺️ **Live map** — Termux, Firebase, UI control, Shizuku/ADB at a glance
+- 🗺️ **Live map** — Termux, Google bridge, Firebase, UI control, Shizuku/ADB, and live request-speed pulses at a glance
 - 👆 **Phone control** — UI-tree reading, semantic taps, gestures,
   approval guard before sensitive taps (Pay / Send / Delete…)
-- 🔐 **Token safety** — named tokens, 30-day expiry, a “New token”
-  button that only appears when you actually need it
-- 📦 **Setup package** — download a zip from the app, hand it to a new
-  Muse, and it sets itself up (skill, guides, Shizuku commands)
-- 🪶 **Light** — native Kotlin, small APK, always-on foreground service
-- 🌍 **English UI**, picture guides for every manual step
+- 📦 **Encrypted Drive bulk lane (> 500 KB)** — streams large files in
+  1 MB AEAD frames through your own Google Drive (`drive.file`), deletes
+  chunks immediately after ACK, with an in-app floating approval card
+  (`Allow 15m` / `Once` / `Deny`) and a toggle in **Settings**
+- 🔐 **Token & SSH key safety** — named tokens, 30-day expiry,
+  1-step **Copy message for Muse**, and **SSH keys** inventory
+  (Termux `authorized_keys` sync + deduplication via Watcher v2)
+- 🪶 **Light** — native Kotlin, universal APK, multi-terminal discovery
+  (`TerminalApps`), always-on foreground service
+- 🌍 **English UI**, picture guides and Accessibility auto-setup for manual steps
 
 ## Layout
 
 | Path | What it is |
 |---|---|
 | `app/` | Android app (native Kotlin) |
-| `apps-script/` | The bridge script that runs in your Google account |
-| `setup-package/` | The downloadable setup zip for a new Muse |
+| `apps-script/` | Bridge script (`Code.gs`) + manifest (`appsscript.json` with `drive.file`) |
+| `tools/` | Caller-side Python tools (including `bulk_pull.py` with retry/backoff) |
+| `setup-package/` | One-command setup bundle (`muse-bridge-setup.zip`) fetched directly from GitHub |
 | `docs/` | Design, roadmap and plans |
 | `CONNECT.md` | How a Muse connects with a pair |
 | `SECURITY.md` | Security model, limits, and how to report a problem |
