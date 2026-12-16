@@ -67,6 +67,8 @@ class SetupActivity : Activity() {
     internal var lastCheckText: String =
         "waiting — watching the screen and clipboard for you"
     @Volatile internal var recoverUrl: String? = null
+    @Volatile internal var recoverRefused = false
+    @Volatile internal var pendingAutoReconnect = false
     internal var lastEnteredUrl: String? = null
     internal var dupWarning: String? = null
     @Volatile internal var lastFbError: String? = null
@@ -693,6 +695,15 @@ class SetupActivity : Activity() {
         }
         show()
         ensureCoachGuide()
+        if (pendingAutoReconnect && !netBusy) {
+            pendingAutoReconnect = false
+            recoverRefused = false
+            recoverUrl = null
+            lastFailedUrl = null
+            lastConnectError = null
+            val targetUrl = lastEnteredUrl ?: SetupState.load(this).scriptUrl
+            if (targetUrl != null) connectUrl(targetUrl, null)
+        }
         liveVerifySetup()
     }
 
@@ -1156,6 +1167,13 @@ class SetupActivity : Activity() {
                     Toast.LENGTH_LONG).show()
                 else input.setText(text.trim())
             }
+            if (recoverRefused) {
+                Ui.primaryButton(c4, "Auto-fix: open old Sheet in Drive") {
+                    pendingAutoReconnect = true
+                    EmailPicker.open(this,
+                        "https://drive.google.com/drive/search?q=Muse%20Bridge")
+                }
+            }
             if (recoverUrl != null) {
                 Ui.primaryButton(c4, "Recover my existing setup") {
                     Ui.dialog(this, "Recover existing setup?",
@@ -1168,8 +1186,10 @@ class SetupActivity : Activity() {
                         "Cancel", null)
                 }
             }
-            waitingRow(c4, "checking the link, claiming the " +
-                "bridge and testing ping")
+            if (netBusy || (recoverUrl == null && !recoverRefused)) {
+                waitingRow(c4, "checking the link, claiming the " +
+                    "bridge and testing ping")
+            }
             val status = Ui.text(c4, "", 14.5f)
             val connectBtn = Ui.primaryButton(c4, "Connect & test") {
                 connectUrl(input.text.toString(), status)

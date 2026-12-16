@@ -933,9 +933,10 @@ class MainActivity : Activity() {
         val signedIn = Store.hasEmail(this)
         val setUp = Store.isSetUp(this)
         val email = Store.get(this, Store.K_EMAIL)
+        val bridgePingOk = SetupState.load(this).done(SetupState.STEP_PING)
         primaryBtn.text = when {
             !signedIn -> "Pick my Gmail"
-            !setUp -> "Continue setup"
+            !setUp || !bridgePingOk -> "Continue setup"
             !SetupState.firebaseReady(this) ->
                 "Continue setup — step 6 · Firebase"
             else -> "Show my Muse token"

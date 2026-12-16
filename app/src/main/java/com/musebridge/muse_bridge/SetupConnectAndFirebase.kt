@@ -124,6 +124,7 @@ internal fun SetupActivity.connectUrl(raw: String, status: TextView?,
         return
     }
     netBusy = true
+    recoverRefused = false
     lastCheckText = "claim + ping running now"
     if (!auto && url == lastFailedUrl) {
         // Manual retry resets the auto-retry budget.
@@ -158,6 +159,9 @@ internal fun SetupActivity.connectUrl(raw: String, status: TextView?,
                     }
                     lastConnectError = null
                     lastFailedUrl = null
+                    recoverUrl = null
+                    recoverRefused = false
+                    pendingAutoReconnect = false
                     connectFailCount = 0
                     val s2 = SetupState.load(this)
                     s2.mark(SetupState.STEP_SCRIPT)
@@ -230,14 +234,25 @@ internal fun SetupActivity.recoverExisting() {
                     BridgeClient.recoverySecret(this))
                 if (res.optBoolean("ok"))
                     BridgeClient.checkBridge(url, token)
-                else BridgeClient.PingResult(
-                    BridgeClient.PingState.WRONG_URL,
-                    "Recover refused: " +
-                        res.optString("error", "unknown") +
-                        ". If the script code is old, paste the " +
-                        "new bridge code (step 3) and deploy a New " +
-                        "version on the same deployment, then tap " +
-                        "Recover again.")
+                else {
+                    val err = res.optString("error", "unknown")
+                    val msg = if (err == "bad_recovery_secret") {
+                        recoverRefused = true
+                        "This Google account already has an old \"Muse Bridge\" " +
+                            "Sheet with a previous token, so this new script cannot " +
+                            "recover it automatically.\n\n" +
+                            "Tap \"Auto-fix: open old Sheet in Drive\" below, delete the " +
+                            "old \"Muse Bridge\" Sheet (or Row 2 in its Tokens tab), " +
+                            "then come back — the app will reconnect automatically."
+                    } else {
+                        recoverRefused = false
+                        "Recover refused: $err. If the script code " +
+                            "is old, paste the new bridge code (step 3) and " +
+                            "deploy a New version on the same deployment, then " +
+                            "tap Recover again."
+                    }
+                    BridgeClient.PingResult(BridgeClient.PingState.WRONG_URL, msg)
+                }
             }
         } catch (e: Exception) {
             BridgeClient.PingResult(
@@ -248,6 +263,8 @@ internal fun SetupActivity.recoverExisting() {
         runOnUiThread {
             if (result.state == BridgeClient.PingState.LIVE) {
                 recoverUrl = null
+                recoverRefused = false
+                pendingAutoReconnect = false
                 lastConnectError = null
                 lastFailedUrl = null
                 lastCheckText = "recovered — bridge live ✓"
