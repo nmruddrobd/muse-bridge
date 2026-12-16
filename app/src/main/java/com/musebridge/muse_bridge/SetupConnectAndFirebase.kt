@@ -208,10 +208,10 @@ internal fun SetupActivity.recoverExisting() {
             val direct = if (existingToken != null) {
                 BridgeClient.checkBridge(url, existingToken)
             } else null
-            if (direct?.state == BridgeClient.PingState.LIVE) {
+            if (existingToken != null && direct?.state == BridgeClient.PingState.LIVE) {
                 st.museToken = existingToken; st.scriptUrl = url
                 SetupState.save(this, st)
-                Store.put(this, Store.K_MUSE_TOKEN, existingToken!!)
+                Store.put(this, Store.K_MUSE_TOKEN, existingToken)
                 Store.put(this, Store.K_SCRIPT_URL, url)
                 try {
                     BridgeClient.call(
