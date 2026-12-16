@@ -145,6 +145,8 @@ internal fun UiTreeService.runSetupSteps(
     // Step 3 — owner sequence (plan 2026-12-13): home
     // check first; neither project there -> Make-a-copy
     if (step3Active) {
+        if (renameConfirmedAt > 0L &&
+            System.currentTimeMillis() - renameConfirmedAt < 1_000L) return
         // Zoom-out rule (owner 2026-12-13):
         // - after signed-in OK / template overview: max 3
         // - copy editor (no dialog): zoom out until BOTH
@@ -245,7 +247,7 @@ internal fun UiTreeService.runSetupSteps(
                 renameSetAt = 0L; renameFailures = 0
                 if (confirm != null) {
                     if (autoClick("rename-confirm", confirm,
-                            gestureFirst = true)) {
+                            gestureFirst = true, durationMs = 250L)) {
                         renameConfirmedAt = System.currentTimeMillis()
                     }
                     return

@@ -638,9 +638,10 @@ class SetupActivity : Activity() {
     private fun ensureCoachGuide() {
         if (coachGuide == null) {
             coachGuide = CoachGuide(this, body, delayMs = 12_000L) {
+                val st = SetupState.load(this)
                 val museDone = Store.get(this, "celebrated") == "1" ||
                     Store.get(this, "muse_pair_copied") == "1"
-                if (SetupState.firebaseReady(this) && museDone) {
+                if (st.done(SetupState.STEP_SCRIPT) && SetupState.firebaseReady(this) && museDone) {
                     return@CoachGuide null
                 }
                 val btns = mutableListOf<android.widget.Button>()
@@ -659,10 +660,13 @@ class SetupActivity : Activity() {
                 } ?: avail.firstOrNull {
                     val t = it.text?.toString() ?: ""
                     t == "Next →" || t == "Finish ✓" || t.startsWith("Continue to Connect Muse")
+                } ?: avail.firstOrNull {
+                    it.text?.toString() == "Make a copy in my account"
                 } ?: avail.firstOrNull() ?: return@CoachGuide null
                 b to "Tap \"${b.text}\" to continue this step."
             }
         }
+        coachGuide?.reset()
         coachGuide?.start()
     }
 

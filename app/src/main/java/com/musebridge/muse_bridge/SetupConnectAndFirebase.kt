@@ -199,23 +199,44 @@ internal fun SetupActivity.recoverExisting() {
     lastCheckText = "recovering your existing setup…"
     thread {
         val st = SetupState.load(this)
-        val token = st.museToken ?: BridgeClient.newToken().also {
+        val existingToken = Store.get(this, Store.K_MUSE_TOKEN) ?: st.museToken
+        val token = existingToken ?: BridgeClient.newToken().also {
             st.museToken = it; st.scriptUrl = url
             SetupState.save(this, st)
         }
         val result = try {
-            val res = BridgeClient.claimRecover(url, token,
-                BridgeClient.recoverySecret(this))
-            if (res.optBoolean("ok"))
-                BridgeClient.checkBridge(url, token)
-            else BridgeClient.PingResult(
-                BridgeClient.PingState.WRONG_URL,
-                "Recover refused: " +
-                    res.optString("error", "unknown") +
-                    ". If the script code is old, paste the " +
-                    "new bridge code (step 3) and deploy a New " +
-                    "version on the same deployment, then tap " +
-                    "Recover again.")
+            val direct = if (existingToken != null) {
+                BridgeClient.checkBridge(url, existingToken)
+            } else null
+            if (direct?.state == BridgeClient.PingState.LIVE) {
+                st.museToken = existingToken; st.scriptUrl = url
+                SetupState.save(this, st)
+                Store.put(this, Store.K_MUSE_TOKEN, existingToken!!)
+                Store.put(this, Store.K_SCRIPT_URL, url)
+                try {
+                    BridgeClient.call(
+                        url, existingToken, "set_recovery",
+                        org.json.JSONObject().put(
+                            "recovery_hash",
+                            BridgeClient.sha256Hex(BridgeClient.recoverySecret(this))
+                        )
+                    )
+                } catch (_: Exception) {}
+                direct
+            } else {
+                val res = BridgeClient.claimRecover(url, token,
+                    BridgeClient.recoverySecret(this))
+                if (res.optBoolean("ok"))
+                    BridgeClient.checkBridge(url, token)
+                else BridgeClient.PingResult(
+                    BridgeClient.PingState.WRONG_URL,
+                    "Recover refused: " +
+                        res.optString("error", "unknown") +
+                        ". If the script code is old, paste the " +
+                        "new bridge code (step 3) and deploy a New " +
+                        "version on the same deployment, then tap " +
+                        "Recover again.")
+            }
         } catch (e: Exception) {
             BridgeClient.PingResult(
                 BridgeClient.PingState.UNREACHABLE,
