@@ -1,0 +1,409 @@
+package com.musebridge.muse_bridge
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.net.ConnectivityManager
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** Bulk file transfer engine (Phone -> Muse via OAuth-free Drive lane).
+ *  Uses 64 MB chunks on Wi-Fi (32 MB on metered networks), 1 MB enc2
+ *  AEAD frames, 3-chunk sliding window (~192 MB max Drive quota), and
+ *  permanent deletion as soon as Muse writes Firebase ack/<n>. */
+object BulkTransfer {
+
+    private const val CHUNK_UNMETERED = 64 * 1024 * 1024 // 64 MB
+    private const val CHUNK_METERED = 32 * 1024 * 1024   // 32 MB
+    private const val MAX_IN_FLIGHT = 3
+    private const val APPROVAL_CHANNEL = "bulk_approval"
+    private const val APPROVAL_NOTIF_BASE = 8100
+
+    private class PendingApproval(
+        val latch: CountDownLatch = CountDownLatch(1),
+        @Volatile var approved: Boolean = false
+    )
+
+    private val approvals = ConcurrentHashMap<String, PendingApproval>()
+    private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
+
+    @Volatile var activeProgress: String? = null
+        private set
+
+    fun resolveApproval(ctx: Context, transferId: String, approved: Boolean) {
+        approvals[transferId]?.let { p ->
+            p.approved = approved
+            p.latch.countDown()
+        }
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.cancel(APPROVAL_NOTIF_BASE + (transferId.hashCode() and 0xFF))
+    }
+
+    fun cancel(transferId: String) {
+        cancelledIds.add(transferId)
+        approvals[transferId]?.let { p ->
+            p.approved = false
+            p.latch.countDown()
+        }
+    }
+
+    /** Deletes any leftover Drive fileIds persisted before a crash/kill. */
+    fun cleanupOrphans(ctx: Context) {
+        val raw = Store.get(ctx, Store.K_BULK_STATE) ?: return
+        val scriptUrl = Store.get(ctx, Store.K_SCRIPT_URL) ?: return
+        val token = Store.get(ctx, Store.K_MUSE_TOKEN) ?: return
+        try {
+            val obj = JSONObject(raw)
+            val ids = obj.optJSONArray("fileIds") ?: return
+            for (i in 0 until ids.length()) {
+                val fid = ids.optString(i)
+                if (fid.isNotEmpty()) DriveClient.deletePermanent(scriptUrl, token, fid)
+            }
+            Store.remove(ctx, Store.K_BULK_STATE)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Streams [totalSize] bytes from [rawStream] (e.g. 127.0.0.1:8766/bulk/feed)
+     *  into encrypted Drive chunks with user approval and Firebase signaling. */
+    fun handleFeed(
+        ctx: Context,
+        transferId: String,
+        fileName: String,
+        totalSize: Long,
+        totalSha256: String,
+        rawStream: InputStream,
+        onStatus: ((String) -> Unit)? = null
+    ): String {
+        val fbUrl = Store.get(ctx, Store.K_FB_URL)?.trimEnd('/')
+            ?: return "ERROR Firebase not ready"
+        val scriptUrl = Store.get(ctx, Store.K_SCRIPT_URL)
+            ?: return "ERROR Bridge script not set up"
+        val token = Store.get(ctx, Store.K_MUSE_TOKEN)
+            ?: return "ERROR Muse token missing"
+        if (totalSize <= 0L) return "ERROR empty transfer"
+
+        val space = sha256Hex(token.toByteArray(Charsets.UTF_8))
+        val base = "$fbUrl/s/$space/bulk/$transferId"
+        val metered = isMetered(ctx)
+        val chunkSize = if (metered) CHUNK_METERED else CHUNK_UNMETERED
+        val totalChunks = ((totalSize + chunkSize - 1L) / chunkSize).toInt()
+
+        fbPut("$base/state.json", "\"pending\"")
+        val approved = awaitUserApproval(ctx, transferId, fileName, totalSize, metered)
+        if (!approved) {
+            fbPut("$base/state.json", "\"cancelled\"")
+            return "ERROR transfer denied or timed out"
+        }
+        fbPut("$base/state.json", "\"approved\"")
+
+        val metaJson = JSONObject()
+            .put("name", File(fileName).name)
+            .put("size", totalSize)
+            .put("chunks", totalChunks)
+            .put("sha256", totalSha256)
+            .put("dir", "pull")
+            .put("chunkSize", chunkSize)
+            .toString()
+        fbPut("$base/meta.json", jsonStr(BridgeCrypto.encrypt(token, metaJson.toByteArray(Charsets.UTF_8))))
+        fbPut("$base/state.json", "\"running\"")
+
+        val inFlight = LinkedHashMap<Int, String>() // chunkIdx -> Drive fileId
+        val tmpEnc = File(ctx.cacheDir, "bulk_${transferId.take(12)}.enc2")
+        var bytesDone = 0L
+        val startedAt = System.currentTimeMillis()
+
+        try {
+            for (idx in 0 until totalChunks) {
+                if (isCancelled(base, transferId)) {
+                    throw InterruptedException("Cancelled")
+                }
+                while (inFlight.size >= MAX_IN_FLIGHT) {
+                    val oldest = inFlight.entries.first()
+                    waitAndDeleteAck(base, scriptUrl, token, oldest.key, oldest.value, transferId)
+                    inFlight.remove(oldest.key)
+                    persistInFlight(ctx, inFlight.values)
+                }
+
+                val thisPlainLen = minOf(chunkSize.toLong(), totalSize - bytesDone)
+                val chunkDigest = MessageDigest.getInstance("SHA-256")
+                val bounded = ChunkInputStream(rawStream, thisPlainLen, chunkDigest)
+                FileOutputStream(tmpEnc).use { out ->
+                    BridgeCrypto.encryptStream(token, transferId, idx, bounded, out)
+                }
+                if (bounded.bytesRead != thisPlainLen) {
+                    throw IllegalStateException("Short read on chunk $idx: ${bounded.bytesRead}/$thisPlainLen")
+                }
+                val chunkSha = toHex(chunkDigest.digest())
+
+                val uploadUrl = DriveClient.initResumable(
+                    scriptUrl, token, "${transferId.take(16)}_$idx.bin"
+                )
+                val baseDone = bytesDone
+                val fileId = DriveClient.uploadFileResumable(
+                    uploadUrl,
+                    tmpEnc,
+                    onProgress = { up, tot ->
+                        val ratio = if (tot > 0L) up.toDouble() / tot else 1.0
+                        val overall = baseDone + (thisPlainLen * ratio).toLong()
+                        val elapsedS = maxOf(1.0, (System.currentTimeMillis() - startedAt) / 1000.0)
+                        val mbps = (overall / (1024.0 * 1024.0)) / elapsedS
+                        val msg = String.format(
+                            "Bulk: %d / %d MB (%.1f MB/s)",
+                            overall / (1024 * 1024), totalSize / (1024 * 1024), mbps
+                        )
+                        activeProgress = msg
+                        onStatus?.invoke(msg)
+                    },
+                    isCancelled = { isCancelled(base, transferId) }
+                )
+                tmpEnc.delete()
+
+                inFlight[idx] = fileId
+                persistInFlight(ctx, inFlight.values)
+
+                val dlUrl = DriveClient.shareAnyone(scriptUrl, token, fileId)
+                val chunkMeta = JSONObject()
+                    .put("fileId", fileId)
+                    .put("url", dlUrl)
+                    .put("sha256", chunkSha)
+                    .put("bytes", thisPlainLen)
+                    .put("state", "ready")
+                    .toString()
+                fbPut(
+                    "$base/chunk/$idx.json",
+                    jsonStr(BridgeCrypto.encrypt(token, chunkMeta.toByteArray(Charsets.UTF_8)))
+                )
+                bytesDone += thisPlainLen
+            }
+
+            // Drain remaining ACKs and permanently delete from Drive
+            for ((idx, fid) in inFlight.entries.toList()) {
+                waitAndDeleteAck(base, scriptUrl, token, idx, fid, transferId)
+                inFlight.remove(idx)
+                persistInFlight(ctx, inFlight.values)
+            }
+
+            fbPut("$base/state.json", "\"done\"")
+            Store.remove(ctx, Store.K_BULK_STATE)
+            BridgeLog.add(ctx, "Bulk transfer done: $fileName ($totalChunks chunks)")
+            return "OK transfer=$transferId chunks=$totalChunks"
+        } catch (e: Exception) {
+            for (fid in inFlight.values) {
+                DriveClient.deletePermanent(scriptUrl, token, fid)
+            }
+            Store.remove(ctx, Store.K_BULK_STATE)
+            val endState = if (cancelledIds.remove(transferId)) "cancelled" else "failed"
+            fbPut("$base/state.json", "\"$endState\"")
+            BridgeLog.add(ctx, "Bulk transfer $endState: ${e.message}")
+            return "ERROR ${e.message}"
+        } finally {
+            tmpEnc.delete()
+            activeProgress = null
+            onStatus?.invoke("Waiting for callers")
+        }
+    }
+
+    private fun awaitUserApproval(
+        ctx: Context,
+        transferId: String,
+        fileName: String,
+        totalSize: Long,
+        metered: Boolean
+    ): Boolean {
+        val pending = PendingApproval()
+        approvals[transferId] = pending
+        try {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            if (nm.getNotificationChannel(APPROVAL_CHANNEL) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        APPROVAL_CHANNEL,
+                        "Bulk file approvals",
+                        NotificationManager.IMPORTANCE_HIGH
+                    )
+                )
+            }
+            val sizeLabel = formatSize(totalSize)
+            val note = if (metered) " (Mobile/metered data)" else ""
+            val reqId = APPROVAL_NOTIF_BASE + (transferId.hashCode() and 0xFF)
+            val approvePi = PendingIntent.getService(
+                ctx, reqId * 2,
+                Intent(ctx, BridgeService::class.java)
+                    .setAction(BridgeService.ACTION_BULK_APPROVE)
+                    .putExtra("transfer_id", transferId),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val denyPi = PendingIntent.getService(
+                ctx, reqId * 2 + 1,
+                Intent(ctx, BridgeService::class.java)
+                    .setAction(BridgeService.ACTION_BULK_DENY)
+                    .putExtra("transfer_id", transferId),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = Notification.Builder(ctx, APPROVAL_CHANNEL)
+                .setSmallIcon(R.drawable.ic_bridge_notif)
+                .setColor(Color.rgb(45, 212, 191))
+                .setContentTitle("Muse wants $fileName ($sizeLabel)")
+                .setContentText("Allow encrypted upload via your Drive?$note")
+                .setOngoing(true)
+                .addAction(Notification.Action.Builder(null, "Approve", approvePi).build())
+                .addAction(Notification.Action.Builder(null, "Deny", denyPi).build())
+                .build()
+            nm.notify(reqId, notif)
+
+            pending.latch.await(120, TimeUnit.SECONDS)
+            nm.cancel(reqId)
+            return pending.approved
+        } finally {
+            approvals.remove(transferId)
+        }
+    }
+
+    private fun waitAndDeleteAck(
+        base: String,
+        scriptUrl: String,
+        token: String,
+        idx: Int,
+        fileId: String,
+        transferId: String
+    ) {
+        val deadline = System.currentTimeMillis() + 10 * 60_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (isCancelled(base, transferId)) throw InterruptedException("Cancelled")
+            val raw = fbGet("$base/ack/$idx.json")
+            if (!raw.isNullOrBlank() && raw != "null") {
+                val decoded = try {
+                    val str = raw.trim().removeSurrounding("\"")
+                    JSONObject(String(BridgeCrypto.decrypt(token, str), Charsets.UTF_8))
+                } catch (_: Exception) {
+                    null
+                }
+                if (decoded?.optBoolean("ok") == true) {
+                    DriveClient.deletePermanent(scriptUrl, token, fileId)
+                    return
+                }
+            }
+            Thread.sleep(1000)
+        }
+        throw IllegalStateException("Timed out waiting for Muse ack/$idx")
+    }
+
+    private fun isCancelled(base: String, transferId: String): Boolean {
+        if (transferId in cancelledIds) return true
+        val c = fbGet("$base/cancel.json")
+        if (c == "\"1\"" || c == "1" || c == "true") {
+            cancelledIds.add(transferId)
+            return true
+        }
+        return false
+    }
+
+    private fun persistInFlight(ctx: Context, fileIds: Collection<String>) {
+        val arr = JSONArray()
+        for (id in fileIds) arr.put(id)
+        Store.put(ctx, Store.K_BULK_STATE, JSONObject().put("fileIds", arr).toString())
+    }
+
+    private fun isMetered(ctx: Context): Boolean {
+        return try {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java)
+            cm.isActiveNetworkMetered
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun formatSize(bytes: Long): String {
+        val mb = bytes / (1024.0 * 1024.0)
+        return if (mb >= 1024.0) String.format("%.2f GB", mb / 1024.0)
+        else String.format("%.1f MB", mb)
+    }
+
+    private fun fbPut(url: String, jsonBody: String): Boolean {
+        return try {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            conn.disconnect()
+            code in 200..299
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun fbGet(url: String): String? {
+        return try {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+            }
+            val res = if (conn.responseCode in 200..299) {
+                conn.inputStream.bufferedReader().readText().trim()
+            } else null
+            conn.disconnect()
+            res
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun jsonStr(s: String): String = JSONObject.quote(s)
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        toHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    private fun toHex(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(it) }
+
+    /** Reads at most [limit] bytes from [delegate] while updating [digest]. */
+    private class ChunkInputStream(
+        private val delegate: InputStream,
+        private val limit: Long,
+        private val digest: MessageDigest
+    ) : InputStream() {
+        var bytesRead: Long = 0L
+            private set
+
+        override fun read(): Int {
+            if (bytesRead >= limit) return -1
+            val b = delegate.read()
+            if (b >= 0) {
+                digest.update(b.toByte())
+                bytesRead++
+            }
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (bytesRead >= limit) return -1
+            val allowed = minOf(len.toLong(), limit - bytesRead).toInt()
+            val n = delegate.read(b, off, allowed)
+            if (n > 0) {
+                digest.update(b, off, n)
+                bytesRead += n
+            }
+            return n
+        }
+    }
+}

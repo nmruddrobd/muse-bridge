@@ -191,6 +191,7 @@ object UpdateChecker {
                 android.app.Notification.Builder(ctx, CHANNEL_ID)
             else @Suppress("DEPRECATION") android.app.Notification.Builder(ctx)
             val n = b.setSmallIcon(R.drawable.ic_bridge_notif)
+                .setColor(android.graphics.Color.rgb(45, 212, 191))
                 .setContentTitle("Muse Bridge $label available")
                 .setContentText("Tap to download and install the update.")
                 .setContentIntent(pi)

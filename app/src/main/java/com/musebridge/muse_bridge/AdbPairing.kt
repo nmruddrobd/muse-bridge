@@ -40,6 +40,7 @@ object AdbPairing {
             .addRemoteInput(remoteInput).build()
         val notif = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_bridge_notif)
+            .setColor(android.graphics.Color.rgb(45, 212, 191))
             .setContentTitle("ADB pairing — code dao")
             .setContentText("Wireless debugging → Pair device with pairing " +
                 "open it and enter the 6-digit code here")
@@ -75,6 +76,7 @@ object AdbPairing {
             fun update(text: String) {
                 nm.notify(NOTIF_ID, Notification.Builder(ctx, CHANNEL)
                     .setSmallIcon(R.drawable.ic_bridge_notif)
+                    .setColor(android.graphics.Color.rgb(45, 212, 191))
                     .setContentTitle("ADB pairing")
                     .setContentText(text).build())
             }

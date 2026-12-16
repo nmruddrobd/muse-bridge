@@ -168,7 +168,7 @@ function doPost(e) {
     // token list / usage log. Only the app's own Muse token can.
     var OWNER_ONLY = ['set_info', 'phone_status', 'tokens_list',
       'token_add', 'token_revoke', 'token_remove', 'usage_log',
-      'set_recovery'];
+      'set_recovery', 'drive_init', 'drive_share', 'drive_delete'];
     if (OWNER_ONLY.indexOf(body.action) >= 0 &&
         auth.label !== 'Muse') {
       log_(auth.label, body.action, 'rejected: owner_only');
@@ -320,6 +320,86 @@ function doPost(e) {
           });
         }
         return json_({ ok: true, entries: entries.slice(-200) });
+      }
+
+      case 'drive_init': {
+        var rawName = String(body.name || 'chunk.bin')
+          .replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+        var initRes = UrlFetchApp.fetch(
+          'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',
+          {
+            method: 'post',
+            contentType: 'application/json',
+            headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+            payload: JSON.stringify({
+              name: rawName,
+              mimeType: 'application/octet-stream'
+            }),
+            muteHttpExceptions: true
+          }
+        );
+        var initCode = initRes.getResponseCode();
+        if (initCode < 200 || initCode >= 300) {
+          log_(auth.label, 'drive_init', 'http_' + initCode);
+          return json_({ ok: false, error: 'drive_init_' + initCode,
+            detail: initRes.getContentText().slice(0, 200) });
+        }
+        var hdrs = initRes.getAllHeaders();
+        var loc = hdrs.Location || hdrs.location || '';
+        if (!loc) return json_({ ok: false, error: 'no_upload_location' });
+        log_(auth.label, 'drive_init', 'ok');
+        return json_({ ok: true, upload_url: String(loc) });
+      }
+
+      case 'drive_share': {
+        var fidShare = String(body.file_id || '');
+        if (!/^[a-zA-Z0-9_-]{8,120}$/.test(fidShare)) {
+          return json_({ ok: false, error: 'bad_file_id' });
+        }
+        var shareRes = UrlFetchApp.fetch(
+          'https://www.googleapis.com/drive/v3/files/' + fidShare + '/permissions',
+          {
+            method: 'post',
+            contentType: 'application/json',
+            headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+            payload: JSON.stringify({ role: 'reader', type: 'anyone' }),
+            muteHttpExceptions: true
+          }
+        );
+        var shareCode = shareRes.getResponseCode();
+        if (shareCode < 200 || shareCode >= 300) {
+          log_(auth.label, 'drive_share', 'http_' + shareCode);
+          return json_({ ok: false, error: 'drive_share_' + shareCode });
+        }
+        log_(auth.label, 'drive_share', 'ok');
+        return json_({
+          ok: true,
+          file_id: fidShare,
+          download_url: 'https://drive.usercontent.google.com/download?id=' +
+            fidShare + '&export=download&confirm=t'
+        });
+      }
+
+      case 'drive_delete': {
+        var fidDel = String(body.file_id || '');
+        if (!/^[a-zA-Z0-9_-]{8,120}$/.test(fidDel)) {
+          return json_({ ok: false, error: 'bad_file_id' });
+        }
+        var delRes = UrlFetchApp.fetch(
+          'https://www.googleapis.com/drive/v3/files/' + fidDel,
+          {
+            method: 'delete',
+            headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+            muteHttpExceptions: true
+          }
+        );
+        var delCode = delRes.getResponseCode();
+        if (delCode !== 200 && delCode !== 204 && delCode !== 404) {
+          log_(auth.label, 'drive_delete', 'http_' + delCode);
+          return json_({ ok: false, error: 'drive_delete_' + delCode });
+        }
+        log_(auth.label, 'drive_delete', 'ok');
+        return json_({ ok: true });
       }
 
       default:

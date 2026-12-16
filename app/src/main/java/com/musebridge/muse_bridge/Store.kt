@@ -49,6 +49,7 @@ object Store {
     const val K_CALLER_KEYS = "caller_keys" // JSON label -> public key, app keeps every account key
     const val K_WATCHER_SECRET = "watcher_secret" // local 127.0.0.1 auth for Termux watcher
     const val K_TERMUX_KEYS_JSON = "termux_keys_json" // last synced Termux authorized_keys inventory
+    const val K_BULK_STATE = "bulk_transfer_state" // active/orphan Drive chunk IDs for resume/cleanup
     const val K_BETA_UPDATES = "beta_updates" // "1" = include prerelease builds
     const val K_DISMISSED_UPDATE = "dismissed_update_tag" // tag dismissed with checkbox
     const val K_UPDATE_LAST_CHECK = "update_last_check_at"

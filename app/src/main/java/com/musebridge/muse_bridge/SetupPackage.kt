@@ -60,6 +60,7 @@ object SetupPackage {
             val n = android.app.Notification.Builder(
                 ctx, "downloads")
                 .setSmallIcon(R.drawable.ic_bridge_notif)
+                .setColor(android.graphics.Color.rgb(45, 212, 191))
                 .setContentTitle("✅ Setup zip downloaded")
                 .setContentText(
                     "$ASSET_NAME is in your Downloads folder. " +

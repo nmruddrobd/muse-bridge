@@ -92,7 +92,25 @@ approve_tap <code> <label>. The code expires in 2 minutes,
 allows 3 tries, and approves only that exact tap.
 Password fields refuse plain text. Bridge OFF disables everything.
 
-## 5. Rules
+## 5. Bulk file transfer (> 500 KB — Google Drive lane)
+To protect Firebase's 10 GB/month free quota, any file **larger than 500 KB**
+must use the encrypted Google Drive bulk lane instead of streaming bytes
+through SSH/Firebase:
+1. On the phone (via `bridge_warm.py`), compute size + SHA-256 and stream
+   the file to `http://127.0.0.1:8766/bulk/feed` with headers
+   `X-Bridge-Token`, `X-Bulk-Id`, `X-Bulk-Name`, `X-Bulk-Sha256`, and
+   `Content-Length`.
+2. The app asks the user to Approve/Deny via notification, encrypts in 1 MB
+   `enc2` AEAD frames (64 MB chunks on Wi-Fi, 32 MB on metered data, max 3
+   chunks in Drive at once), and writes `enc1`-encrypted metadata/chunk links
+   under `{fb_url}/s/{sha256(token)}/bulk/{transfer_id}/`.
+3. On the caller side, run:
+   `caller-venv/bin/python tools/bulk_pull.py --transfer-id <id> --out-dir .`
+   It downloads each chunk, verifies SHA-256, writes `ack/{n}.json` (so the
+   app permanently deletes the chunk from Drive), and verifies the final
+   file's SHA-256.
+
+## 6. Rules
 - Never print or commit the token. It is revocable in the app.
 - Every use is logged in the user's Usage page under your label.
 - Guide the user through Termux setup if SSH is asleep: the app's
