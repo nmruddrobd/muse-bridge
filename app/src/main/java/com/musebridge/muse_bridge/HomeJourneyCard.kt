@@ -92,7 +92,9 @@ object HomeJourneyCard {
         val p = Ui.palette(activity)
         val bridgeDone = Store.isSetUp(activity) && SetupState.firebaseReady(activity)
         val termuxDone = sshAwake == true
-        val museDone = callerAlive == true && bridgeDone
+        val hasKey = Store.get(activity, Store.K_CALLER_KEY) != null ||
+            (Store.get(activity, Store.K_CALLER_KEYS)?.contains("ssh-") == true)
+        val museDone = callerAlive == true && bridgeDone && hasKey
         val states = listOf(termuxDone, bridgeDone, museDone)
         val cur = states.indexOfFirst { !it }
         val names = listOf("Termux", "Bridge", "Muse")

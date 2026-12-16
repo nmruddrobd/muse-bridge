@@ -124,10 +124,14 @@ class MainActivity : Activity() {
      *  Own server (Firebase, private) or Other server (free
      *  public MQTT broker HiveMQ/EMQX, one click, encrypted).
      *  Choose, then setup proceeds following that choice. */
+    private fun hasMuseKey(): Boolean =
+        Store.get(this, Store.K_CALLER_KEY) != null ||
+            (Store.get(this, Store.K_CALLER_KEYS)?.contains("ssh-") == true)
+
     private fun maybeShowTermuxPopup() {
         if (termuxPopupShown) return
         if (Store.get(this, "termux_prompt_done") == "1") return
-        if (sshAwake == true || Store.get(this, Store.K_CALLER_KEY) != null) return
+        if (sshAwake == null || sshAwake == true || hasMuseKey()) return
         val termuxInstalled = try {
             packageManager.getPackageInfo("com.termux", 0); true
         } catch (_: Exception) { false }
@@ -424,7 +428,7 @@ class MainActivity : Activity() {
                     BridgeMapView.State.BROKEN
                 !BridgeService.isRunning() ->
                     BridgeMapView.State.SLEEPING
-                callerAlive == true -> D
+                callerAlive == true && hasMuseKey() -> D
                 else -> BridgeMapView.State.SLEEPING
             },
             BridgeMapView.Node.FIREBASE to
@@ -615,6 +619,13 @@ class MainActivity : Activity() {
                         "can turn green.", "Open setup",
                         { startActivity(Intent(this,
                             SetupActivity::class.java)) }, "Later", {})
+                mapView.states[node] == BridgeMapView.State.SLEEPING &&
+                    !hasMuseKey() ->
+                    Ui.dialog(this, "Muse key missing",
+                        "Setup is complete, but Muse has no SSH key yet. " +
+                        "Add Muse's public key in Connect Muse so it can " +
+                        "log in to Termux.", "Add key", { showToken() },
+                        "OK", {})
                 mapView.states[node] == BridgeMapView.State.SLEEPING ->
                     Ui.dialog(this, "Muse is sleeping",
                         "Setup is complete, but Muse has not answered " +
@@ -1047,6 +1058,7 @@ class MainActivity : Activity() {
                 try { HealthCheck.checkTransitions(this) }
                 catch (e: Exception) { }
                 refreshMap()
+                if (banner == null) maybeShowTermuxPopup()
             }
         }
         thread {
@@ -1080,6 +1092,7 @@ class MainActivity : Activity() {
                 try { HealthCheck.checkTransitions(this) }
                 catch (e: Exception) { }
                 refreshMap()
+                if (banner == null) maybeShowTermuxPopup()
             }
         }
         thread {

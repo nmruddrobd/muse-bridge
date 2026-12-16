@@ -688,7 +688,8 @@ class TokensActivity : Activity() {
                 "This account is connected and working. " else "") +
                 "Expires $expires ($expiryState day(s) left)",
                 12.5f, if (expired) p.error else p.textDim)
-            val hasKey = callerKey(label) != null
+            val hasKey = callerKey(label) != null ||
+                (isActive && Store.get(this, Store.K_CALLER_KEY) != null)
             Ui.text(details, if (hasKey)
                 "🎫 Token ✓   🔑 Key saved ✓"
             else "🎫 Token ✓   🔑 No key yet — add it " +
