@@ -1323,7 +1323,7 @@ class MainActivity : Activity() {
                     android.widget.Toast.makeText(
                         this,
                         "Paste a valid SSH public key (e.g. ssh-ed25519 ...)",
-                        Toast.LENGTH_LONG
+                        android.widget.Toast.LENGTH_LONG
                     ).show()
                     awaitMuseKeyDialog(raw)
                     return@dialog
@@ -1345,7 +1345,7 @@ class MainActivity : Activity() {
                     android.widget.Toast.makeText(
                         this,
                         "Key saved & synced to terminal ✓",
-                        Toast.LENGTH_SHORT
+                        android.widget.Toast.LENGTH_SHORT
                     ).show()
                     onResume()
                 } else {
