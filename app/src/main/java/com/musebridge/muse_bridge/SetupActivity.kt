@@ -1170,7 +1170,7 @@ class SetupActivity : Activity() {
             if (recoverRefused) {
                 Ui.primaryButton(c4, "Auto-fix: open old Sheet in Drive") {
                     pendingAutoReconnect = true
-                    EmailPicker.open(this,
+                    EmailPicker.openInBrowser(this,
                         "https://drive.google.com/drive/search?q=Muse%20Bridge")
                 }
             }

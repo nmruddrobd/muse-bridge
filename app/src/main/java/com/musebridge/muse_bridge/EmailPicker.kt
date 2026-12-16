@@ -111,4 +111,26 @@ object EmailPicker {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.startActivity(intent)
     }
+
+    /** Open in the user's web browser (never intercepted by native
+     *  Drive/Sheets apps, which ignore ?authuser= and show an
+     *  account picker dialog). */
+    fun openInBrowser(ctx: android.content.Context, base: String) {
+        val intent = Intent(Intent.ACTION_VIEW,
+            Uri.parse(authUserUrl(ctx, base)))
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+        val resolved = ctx.packageManager.resolveActivity(probe,
+            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+        val pkg = resolved?.activityInfo?.packageName
+        if (!pkg.isNullOrBlank() && pkg != "android" && pkg != ctx.packageName) {
+            intent.setPackage(pkg)
+        }
+        if (ctx !is Activity)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            ctx.startActivity(intent)
+        } catch (_: Exception) {
+            open(ctx, base)
+        }
+    }
 }
