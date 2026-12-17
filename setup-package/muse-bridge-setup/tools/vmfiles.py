@@ -216,7 +216,7 @@ class Watcher:
                     sub = self._list_entries(target / e["name"], sub_path)
                 except OSError:
                     continue
-                children[e["name"]] = sub[:LIST_CAP]
+                children[e["name"]] = sub[:200]
             result["children"] = children
         return result
 

@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -48,6 +49,8 @@ class FilesActivity : Activity() {
     private var online: Boolean? = null
     private var statusLine = ""
     private var busy = false
+    private var loading = false
+    private var refreshGen = 0
     private var listError: String? = null
     private var sortMode = "name"          // name | date | size
 
@@ -79,25 +82,42 @@ class FilesActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        root = Ui.screen(this, "MUSE BRIDGE", "📁 Muse manager")
+        root = Ui.screen(this, "MUSE BRIDGE", "📁 Muse manager",
+            onBack = { handleBack() })
+        registerBackCallback()
         render()
         refresh()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    /** Back = selection/search first, then one folder up, then exit.
+     *  targetSdk 36 predictive back bypasses onBackPressed, so the
+     *  OnBackInvokedCallback below is the real path on Android 13+;
+     *  the ← arrow routes here too. */
+    private fun handleBack() {
         when {
             selecting -> { selecting = false; selected.clear(); render() }
-            searchResults != null -> {
-                searchResults = null; searchQuery = ""; render()
+            searchResults != null || searchQuery.isNotEmpty() -> {
+                searchResults = null; searchQuery = ""
+                searchError = null; render()
             }
             path.isNotEmpty() -> {
                 path = path.substringBeforeLast('/', "")
                 showCachedOrRefresh()
             }
-            else -> @Suppress("DEPRECATION") super.onBackPressed()
+            else -> finish()
         }
     }
+
+    private fun registerBackCallback() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { handleBack() }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() = handleBack()
 
     // ------------------------------------------------------------ helpers --
 
@@ -361,7 +381,9 @@ class FilesActivity : Activity() {
                     friendly(listError!!), 14f, p.error)
                 Ui.ghostButton(list, "Retry") { refresh() }
             }
-            showing.isEmpty() && !busy && !searchBusy -> Ui.text(list,
+            showing.isEmpty() && (loading || busy || searchBusy) ->
+                Ui.text(list, "Loading…", 14f, p.accent)
+            showing.isEmpty() -> Ui.text(list,
                 if (searchResults != null)
                     "Nothing matches “$searchQuery”."
                 else "This folder is empty.")
@@ -525,12 +547,18 @@ class FilesActivity : Activity() {
     // -------------------------------------------------------------- loading --
 
     private fun showCachedOrRefresh() {
-        cache[path]?.let {
-            entries = sorted(it)
+        val cached = cache[path]
+        if (cached != null) {
+            entries = sorted(cached)
             listError = null
             render()
+        } else {
+            // Never show the previous folder's list as this one.
+            entries = emptyList()
+            loading = true
+            render()
         }
-        refresh(background = cache[path] != null)
+        refresh(background = cached != null)
     }
 
     private fun refresh(background: Boolean = false) {
@@ -539,18 +567,39 @@ class FilesActivity : Activity() {
             return
         }
         val forPath = path
+        val gen = ++refreshGen
         if (!background) {
             online = null
+            loading = true
             render()
         }
         Thread {
             var error: String? = null
             try {
                 val fresh = VmFilesClient.presenceFresh(this)
-                handler.post { online = fresh; render() }
+                handler.post {
+                    if (gen == refreshGen) { online = fresh; render() }
+                }
                 if (fresh) {
-                    val r = VmFilesClient.request(this, "list", forPath,
-                        JSONObject().put("depth", 2))
+                    // Depth-2 preload payload can be huge at VM home
+                    // (20 subfolders x up to 1000 entries): give it
+                    // longer, and if it fails or comes back empty,
+                    // retry once at depth 1 before believing empty.
+                    var r: JSONObject? = null
+                    var depthError: String? = null
+                    try {
+                        r = VmFilesClient.request(this, "list", forPath,
+                            JSONObject().put("depth", 2), timeoutMs = 45_000)
+                        if ((r.optJSONArray("entries")?.length() ?: 0) == 0 &&
+                            !r.optBoolean("truncated")) {
+                            r = VmFilesClient.request(this, "list", forPath,
+                                JSONObject(), timeoutMs = 30_000)
+                        }
+                    } catch (e: Exception) {
+                        depthError = e.message
+                        r = VmFilesClient.request(this, "list", forPath,
+                            JSONObject(), timeoutMs = 30_000)
+                    }
                     val list = parseEntries(
                         r.optJSONArray("entries"), forPath)
                     cache[forPath] = list
@@ -566,21 +615,31 @@ class FilesActivity : Activity() {
                         }
                     }
                     handler.post {
-                        if (path == forPath) {
-                            entries = list
-                            listError = null
-                            statusLine = if (r.optBoolean("truncated"))
-                                "Showing the first 1000 entries." else ""
+                        if (gen == refreshGen) {
+                            loading = false
+                            if (path == forPath) {
+                                entries = list
+                                listError = null
+                                statusLine = if (r.optBoolean("truncated"))
+                                    "Showing the first 1000 entries." else ""
+                            }
+                            render()
                         }
-                        render()
+                    }
+                } else {
+                    handler.post {
+                        if (gen == refreshGen) { loading = false; render() }
                     }
                 }
             } catch (e: Exception) {
                 error = e.message ?: "watcher_error"
             }
             if (error != null) handler.post {
-                if (path == forPath) listError = error
-                render()
+                if (gen == refreshGen) {
+                    loading = false
+                    if (path == forPath) listError = error
+                    render()
+                }
             }
         }.start()
     }

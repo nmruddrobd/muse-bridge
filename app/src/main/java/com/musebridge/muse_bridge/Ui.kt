@@ -90,7 +90,8 @@ object Ui {
      *  the header begins below the status bar, with its height added. */
     fun screen(activity: Activity, eyebrow: String, title: String,
                headerRight: ((LinearLayout) -> Unit)? = null,
-               drawer: ((LinearLayout, androidx.drawerlayout.widget.DrawerLayout) -> Unit)? = null): LinearLayout {
+               drawer: ((LinearLayout, androidx.drawerlayout.widget.DrawerLayout) -> Unit)? = null,
+               onBack: (() -> Unit)? = null): LinearLayout {
         val p = palette(activity)
         activity.window.statusBarColor = p.bgTop
         activity.window.navigationBarColor = p.bgBottom
@@ -204,7 +205,7 @@ object Ui {
                     contentDescription = "Back"
                     setTextColor(p.accent)
                     setPadding(0, 0, dp(activity, 16), 0)
-                    setOnClickListener { activity.finish() }
+                    setOnClickListener { if (onBack != null) onBack() else activity.finish() }
                 }
                 header.addView(back, 0)
             }

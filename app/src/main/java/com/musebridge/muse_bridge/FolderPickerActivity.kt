@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -96,13 +97,17 @@ class FolderPickerActivity : Activity() {
             ?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
         root = Ui.screen(this, "MUSE BRIDGE",
             if (pickingSource) "📱 Pick from phone"
-            else if (move) "📦 Move to…" else "📋 Copy to…")
+            else if (move) "📦 Move to…" else "📋 Copy to…",
+            onBack = { handleBack() })
+        registerBackCallback()
         render()
         if (tab == "vm") loadVm(vmPath) else loadPhone()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    /** Back = one folder up in the active tab, then exit.
+     *  Predictive back (targetSdk 36) bypasses onBackPressed,
+     *  so register the callback on Android 13+; ← routes here. */
+    private fun handleBack() {
         when {
             tab == "vm" && vmPath.isNotEmpty() -> {
                 vmPath = vmPath.substringBeforeLast('/', "")
@@ -112,9 +117,20 @@ class FolderPickerActivity : Activity() {
                 phoneStack.removeAt(phoneStack.lastIndex)
                 loadPhone()
             }
-            else -> @Suppress("DEPRECATION") super.onBackPressed()
+            else -> finish()
         }
     }
+
+    private fun registerBackCallback() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { handleBack() }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() = handleBack()
 
     // ------------------------------------------------------------- render --
 

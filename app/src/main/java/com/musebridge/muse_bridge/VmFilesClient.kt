@@ -200,7 +200,8 @@ object VmFilesClient {
      *  Returns the result object; throws VmFilesException with the
      *  watcher's own error text (secret_read_only, exists, …). */
     fun request(ctx: Context, op: String, path: String,
-                params: JSONObject = JSONObject()): JSONObject {
+                params: JSONObject = JSONObject(),
+                timeoutMs: Long = REQUEST_TIMEOUT_MS): JSONObject {
         val key = keyFor(ctx)
             ?: throw VmFilesException("No VM files key yet.")
         val nonce = randomHex(8)
@@ -219,7 +220,7 @@ object VmFilesClient {
             BridgeCrypto.encrypt(token(ctx), req.toString().toByteArray(Charsets.UTF_8)))
         try {
             http("PUT", vmUrl(ctx, "req/$id"), body)
-            val deadline = System.currentTimeMillis() + REQUEST_TIMEOUT_MS
+            val deadline = System.currentTimeMillis() + timeoutMs
             while (System.currentTimeMillis() < deadline) {
                 Thread.sleep(POLL_MS)
                 val raw = try {

@@ -290,6 +290,29 @@ class MainActivity : Activity() {
         if (PowerMode.controlReady(this)) {
             controlPopup?.dismiss(); controlPopup = null; return
         }
+        if (PowerMode.accessibilityEnabledInSettings(this)) {
+            // Enabled in Settings but not yet rebound (app update):
+            // rescue-toggle via Shizuku/ADB if available and give
+            // Android a moment before blocking with the gate.
+            autoEnableUiControl()
+            android.os.Handler(android.os.Looper.getMainLooper())
+                .postDelayed({
+                    if (!isFinishing &&
+                        !PowerMode.controlReady(this)) {
+                        showControlGatePopupNow()
+                    } else {
+                        controlPopup?.dismiss(); controlPopup = null
+                    }
+                }, 3000)
+            return
+        }
+        showControlGatePopupNow()
+    }
+
+    private fun showControlGatePopupNow() {
+        if (PowerMode.controlReady(this)) {
+            controlPopup?.dismiss(); controlPopup = null; return
+        }
         if (controlPopup?.isShowing == true) return
         val p = Ui.palette(this)
         val card = LinearLayout(this).apply {

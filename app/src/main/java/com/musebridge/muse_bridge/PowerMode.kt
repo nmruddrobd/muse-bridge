@@ -18,6 +18,21 @@ object PowerMode {
 
     fun accessibilityOn(): Boolean = UiTreeService.instance != null
 
+    /** Enabled in Settings, even if the service process has not
+     *  (re)bound yet — the state right after an app update. The
+     *  gate must not treat this as "never set up". */
+    fun accessibilityEnabledInSettings(ctx: Context): Boolean = try {
+        val enabled = android.provider.Settings.Secure.getString(
+            ctx.contentResolver,
+            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?: ""
+        enabled.split(':').any {
+            it.equals("com.musebridge.muse_bridge/.UiTreeService", true) ||
+            it.equals("com.musebridge.muse_bridge/" +
+                "com.musebridge.muse_bridge.UiTreeService", true)
+        }
+    } catch (_: Exception) { false }
+
     /** Auto-enable UiTreeService via Shizuku or ADB if connected.
      *  Rescue mode (force=false, the background loop): only when
      *  the service is still listed as enabled in Settings but its
@@ -35,7 +50,18 @@ object PowerMode {
         val current = run("settings get secure enabled_accessibility_services").trim()
         val mine = "com.musebridge.muse_bridge/.UiTreeService"
         if (!force && !current.contains(mine)) return false
-        if (!current.contains(mine)) {
+        if (current.contains(mine)) {
+            // Listed as enabled but the service is not running
+            // (typical right after an update): toggle it off and
+            // back on so Android rebinds it. Other services kept.
+            val others = current.split(':')
+                .filter { it.isNotBlank() && it != mine }
+            run("settings put secure enabled_accessibility_services " +
+                "'" + others.joinToString(":") + "'")
+            Thread.sleep(600)
+            run("settings put secure enabled_accessibility_services " +
+                "'" + (others + mine).joinToString(":") + "'")
+        } else {
             val next = if (current.isEmpty() || current == "null") mine
                 else "$current:$mine"
             run("settings put secure enabled_accessibility_services '$next'")
