@@ -262,6 +262,10 @@ class FilesActivity : Activity() {
             .let { if (it > 0) resources.getDimensionPixelSize(it) else 0 }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT)
+            weightSum = 1f
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(p.bgTop, p.bgBottom))
@@ -438,7 +442,8 @@ class FilesActivity : Activity() {
         messageScroll = ScrollView(this).apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f)
             addView(messageBox)
         }
         page.addView(messageScroll)
@@ -456,7 +461,8 @@ class FilesActivity : Activity() {
                 Ui.cdp(this@FilesActivity, 16))
             clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f)
             setOnItemClickListener { _, _, position, _ ->
                 val entry = this@FilesActivity.adapter.entryAt(position) ?: return@setOnItemClickListener
                 if (selecting) toggleSelect(entry) else openEntry(entry)
@@ -584,6 +590,12 @@ class FilesActivity : Activity() {
         }
         infoLine.setTextColor(p.textDim)
 
+        // Defensive: an empty search result with no query must never
+        // mask loaded entries (blank list with a correct count line).
+        if (searchResults != null && searchResults!!.isEmpty() &&
+            searchQuery.isEmpty() && entries.isNotEmpty()) {
+            searchResults = null
+        }
         val blocked = !bridgeOn()
         val setup = !blocked && !VmFilesClient.hasKey(this)
         val offline = !blocked && !setup && online == false &&
@@ -619,7 +631,15 @@ class FilesActivity : Activity() {
             else -> {
                 messageScroll.visibility = View.GONE
                 listView.visibility = View.VISIBLE
+                if (listView.adapter !== adapter) listView.adapter = adapter
                 adapter.notifyDataSetChanged()
+                // Rows exist but viewport may sit past the end after a
+                // window trim/refresh: pull it back into range.
+                if (adapter.count > 0 &&
+                    listView.firstVisiblePosition >= adapter.count) {
+                    listView.setSelection(0)
+                }
+                listView.requestLayout()
             }
         }
         // Soft error / status share the count line's neighbour: put
@@ -745,13 +765,17 @@ class FilesActivity : Activity() {
 
     private inner class EntryAdapter : BaseAdapter() {
         private val skeleton: Boolean
-            get() = searchResults == null && entries.isEmpty() && loading
+            get() = showingEntries().isEmpty() && loading
 
         fun entryAt(position: Int): Entry? =
             if (skeleton) null else showingEntries().getOrNull(position)
 
-        override fun getCount(): Int =
-            if (skeleton) 8 else showingEntries().size
+        override fun getCount(): Int {
+            val showing = showingEntries().size
+            // Defensive: loaded entries must always produce rows.
+            if (showing > 0) return showing
+            return if (skeleton) 8 else 0
+        }
 
         override fun getItem(position: Int): Any? = entryAt(position)
 
@@ -772,6 +796,9 @@ class FilesActivity : Activity() {
             val metaView = texts.getChildAt(1) as TextView
             val dots = row.getChildAt(4) as TextView
             row.animate().cancel()
+            row.animate().withEndAction(null)
+            row.clearAnimation()
+            row.visibility = View.VISIBLE
             if (skeleton) {
                 // Pulsing placeholder rows while the first page loads.
                 check.visibility = View.GONE
@@ -793,6 +820,9 @@ class FilesActivity : Activity() {
                 return row
             }
             row.alpha = 1f
+            nameView.visibility = View.VISIBLE
+            metaView.visibility = View.VISIBLE
+            dots.visibility = View.VISIBLE
             val entry = showingEntries()[position]
             check.visibility = if (selecting) View.VISIBLE else View.GONE
             check.isChecked = entry.fullPath in selected
