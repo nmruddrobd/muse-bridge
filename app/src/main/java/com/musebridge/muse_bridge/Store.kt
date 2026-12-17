@@ -58,6 +58,8 @@ object Store {
     const val K_ADB_KEY = "adb_key_enc" // ADB private key, Store-encrypted
     const val K_ADB_CERT = "adb_cert_enc"
     const val K_VMFILES_KEYS = "vmfiles_keys" // JSON label -> VM files key
+    const val K_PHONE_TREE_URI = "phone_tree_uri" // SAF tree the owner picked for Muse manager
+    const val K_PHONE_TREE_DOC = "phone_tree_doc" // last phone folder (document id) in that tree
 
     // Speed (owner, 2026-12-13: settings tabs were slow):
     // every get() used to reload the KeyStore and decrypt

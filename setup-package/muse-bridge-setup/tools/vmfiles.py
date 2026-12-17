@@ -50,7 +50,10 @@ SECRET_PATTERNS = (
     "*.env", "*secret*", "*token*", "*credential*",
     "*.key", "*.pem", "*.keystore", "*.jks",
 )
-READ_OPS = {"list", "stat", "read", "download_chunk"}
+READ_OPS = {"list", "stat", "read", "download_chunk", "search"}
+SEARCH_SKIP_DIRS = {".venv", "node_modules", ".git", "__pycache__", ".cache"}
+SEARCH_TIME_BUDGET = 20  # seconds per search walk
+PRELOAD_SUBDIRS = 20
 WRITE_OPS = {
     "upload_begin", "upload_chunk", "upload_commit", "upload_abort",
     "mkdir", "rename", "copy", "move", "edit", "delete",
@@ -176,10 +179,7 @@ class Watcher:
             shutil.copy2(target, dest)
 
     # -------------------------------------------------------------- ops --
-    def op_list(self, path: str, params: dict) -> dict:
-        target = self.resolve(path)
-        if not target.is_dir():
-            raise OpError("not_a_directory")
+    def _list_entries(self, target: pathlib.Path, path: str) -> list:
         entries = []
         for child in target.iterdir():
             try:
@@ -196,8 +196,77 @@ class Watcher:
                     (path.rstrip("/") + "/" + child.name).lstrip("/")),
             })
         entries.sort(key=lambda e: (not e["dir"], e["name"].lower()))
-        return {"path": path, "entries": entries[:LIST_CAP],
-                "truncated": len(entries) > LIST_CAP}
+        return entries
+
+    def op_list(self, path: str, params: dict) -> dict:
+        target = self.resolve(path)
+        if not target.is_dir():
+            raise OpError("not_a_directory")
+        entries = self._list_entries(target, path)
+        result = {"path": path, "entries": entries[:LIST_CAP],
+                  "truncated": len(entries) > LIST_CAP}
+        if int(params.get("depth") or 1) >= 2:
+            # Preload: first-level subfolder lists in the same round trip,
+            # so tapping into a subfolder opens instantly from app cache.
+            children = {}
+            subdirs = [e for e in entries if e["dir"]][:PRELOAD_SUBDIRS]
+            for e in subdirs:
+                sub_path = (path.rstrip("/") + "/" + e["name"]).lstrip("/")
+                try:
+                    sub = self._list_entries(target / e["name"], sub_path)
+                except OSError:
+                    continue
+                children[e["name"]] = sub[:LIST_CAP]
+            result["children"] = children
+        return result
+
+    def op_search(self, path: str, params: dict) -> dict:
+        query = str(params.get("query") or "").strip().lower()
+        if not query:
+            raise OpError("bad_query")
+        cap = max(1, min(int(params.get("max") or 200), 500))
+        root = self.resolve(path)
+        if not root.is_dir():
+            raise OpError("not_a_directory")
+        deadline = time.time() + SEARCH_TIME_BUDGET
+        results = []
+        truncated = False
+        stack = [root]
+        while stack and not truncated:
+            if time.time() > deadline:
+                truncated = True
+                break
+            current = stack.pop()
+            try:
+                children = list(current.iterdir())
+            except OSError:
+                continue
+            for child in children:
+                if child.is_symlink():
+                    is_dir = False
+                else:
+                    is_dir = child.is_dir()
+                if is_dir and child.name in SEARCH_SKIP_DIRS:
+                    continue
+                rel = self.rel(child)
+                if query in child.name.lower():
+                    try:
+                        st = child.stat()
+                        size = 0 if is_dir else st.st_size
+                        mtime = int(st.st_mtime)
+                    except OSError:
+                        size, mtime = 0, 0
+                    results.append({"name": child.name, "path": rel,
+                                    "dir": is_dir, "size": size,
+                                    "mtime": mtime,
+                                    "secret": is_secret(rel)})
+                    if len(results) >= cap:
+                        truncated = True
+                        break
+                if is_dir:
+                    stack.append(child)
+        results.sort(key=lambda e: (not e["dir"], e["path"].lower()))
+        return {"results": results, "truncated": truncated}
 
     def op_stat(self, path: str, params: dict) -> dict:
         target = self.resolve(path)
