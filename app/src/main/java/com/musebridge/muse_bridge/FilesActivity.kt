@@ -340,7 +340,7 @@ class FilesActivity : Activity() {
         row1.addView(smallAction("📱 Phone") { openPicker(emptyList(), false) })
         val row2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, Ui.dp(this, 6), 0, 0)
+            setPadding(0, Ui.dp(this@FilesActivity, 6), 0, 0)
         }
         actions.addView(row2)
         row2.addView(smallAction("↻ Refresh") {
@@ -391,7 +391,7 @@ class FilesActivity : Activity() {
         row.addView(smallAction("📦 Move") { batchCopyMove(move = true) })
         val row2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, Ui.dp(this, 6), 0, 0)
+            setPadding(0, Ui.dp(this@FilesActivity, 6), 0, 0)
         }
         card.addView(row2)
         row2.addView(smallAction("🗑 Delete") { batchDelete() })
