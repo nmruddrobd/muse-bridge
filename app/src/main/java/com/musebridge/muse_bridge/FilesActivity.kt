@@ -458,11 +458,11 @@ class FilesActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             setOnItemClickListener { _, _, position, _ ->
-                val entry = adapter.entryAt(position) ?: return@setOnItemClickListener
+                val entry = this@FilesActivity.adapter.entryAt(position) ?: return@setOnItemClickListener
                 if (selecting) toggleSelect(entry) else openEntry(entry)
             }
             setOnItemLongClickListener { _, _, position, _ ->
-                val entry = adapter.entryAt(position)
+                val entry = this@FilesActivity.adapter.entryAt(position)
                     ?: return@setOnItemLongClickListener true
                 if (!selecting) {
                     selecting = true
