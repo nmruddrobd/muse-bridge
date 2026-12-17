@@ -43,6 +43,7 @@
 
         <activity android:name=".TokensActivity" android:exported="false" />
         <activity android:name=".KeyListActivity" android:exported="false" />
+        <activity android:name=".FilesActivity" android:exported="false" />
         <activity android:name=".UsageActivity" android:exported="false" />
         <activity android:name=".GuideActivity" android:exported="false" />
         <activity android:name=".SetupActivity" android:exported="false" />

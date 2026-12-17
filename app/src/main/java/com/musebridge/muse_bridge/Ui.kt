@@ -218,7 +218,8 @@ object Ui {
         ctx: android.content.Context, title: String, message: String,
         positive: String, onPositive: (() -> Unit)?,
         negative: String? = null, onNegative: (() -> Unit)? = null,
-        input: android.widget.EditText? = null
+        input: android.widget.EditText? = null,
+        neutral: String? = null, onNeutral: (() -> Unit)? = null
     ) {
         val p = palette(ctx)
         val card = LinearLayout(ctx).apply {
@@ -244,8 +245,29 @@ object Ui {
                 android.graphics.Color.TRANSPARENT))
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.END
+            gravity = android.view.Gravity.CENTER_VERTICAL
         }
+        if (neutral != null) {
+            val b = android.widget.Button(ctx).apply {
+                text = neutral; isAllCaps = false
+                textSize = sp(ctx, 13.5f)
+                setTextColor(p.accent)
+                background = rounded(ctx, android.graphics.Color.TRANSPARENT, 12, p.accent)
+                minHeight = dp(ctx, 44)
+                minimumHeight = dp(ctx, 44)
+                setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { setMargins(0, dp(ctx, 8), 0, dp(ctx, 4)) }
+                setOnClickListener { dlg.dismiss(); onNeutral?.invoke() }
+            }
+            row.addView(b)
+        }
+        // Weighted spacer pins neutral left, negative/positive right.
+        row.addView(android.view.View(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
         if (negative != null) {
             val b = android.widget.Button(ctx).apply {
                 text = negative; isAllCaps = false

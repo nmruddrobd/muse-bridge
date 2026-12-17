@@ -116,7 +116,24 @@ through SSH/Firebase:
    app permanently deletes the chunk from Drive), and verifies the final
    file's SHA-256.
 
-## 6. Rules
+## 6. VM files (📁 Muse manager)
+The app can browse and manage files in your VM through a watcher you keep
+running there. When the owner gives you the setup message from the app:
+1. Take `tools/vmfiles.py` from the setup package.
+2. Save `~/workspace/vmfiles/config.json` with mode 600, holding `fb_url`
+   and `token` from the pair plus the `key` from the owner's message.
+3. Run `python3 tools/vmfiles.py --install` and keep the watcher running
+   under the guest service manager so it survives restarts.
+4. Confirm the heartbeat is fresh, then tell the owner it is ready.
+Requests arrive signed with that key under `s/{sha256(token)}/vmfiles/`;
+the pair alone cannot use them. Secret files (keys, tokens, credentials,
+memory/identity files, the watcher config) are view/download only — the
+watcher refuses every write to them. Delete from the app always moves the
+file to the quarantine delete folder in the VM, never permanent. If the
+owner generates a new key in the app, save it in the config and restart
+the watcher; the old key then stops working.
+
+## 7. Rules
 - Never print or commit the token. It is revocable in the app.
 - Every use is logged in the user's Usage page under your label.
 - Guide the user through Termux setup if SSH is asleep: the app's

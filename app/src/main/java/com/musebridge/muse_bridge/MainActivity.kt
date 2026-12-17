@@ -637,12 +637,19 @@ class MainActivity : Activity() {
                         "Setup is complete, but Muse has not answered " +
                         "the last ping. The pair is ready whenever " +
                         "Muse wakes.", "Show my pair", { showToken() },
-                        "OK", {})
+                        "OK", {}, null, "📁 Muse manager", {
+                            startActivity(Intent(this,
+                                FilesActivity::class.java))
+                        })
                 done -> Ui.dialog(this, "Muse connected ✓",
                     "Last session: " +
                         (Store.get(this, "last_session") ?: "none yet") +
                         "\nThe pair stays in Connect Muse, always.",
-                    "Show my pair", { showToken() }, "OK", {})
+                    "Show my pair", { showToken() }, "OK", {}, null,
+                    "📁 Muse manager", {
+                        startActivity(Intent(this,
+                            FilesActivity::class.java))
+                    })
                 Store.hasEmail(this) ->
                     startActivity(Intent(this, SetupActivity::class.java))
                 else -> EmailPicker.pick(this)
