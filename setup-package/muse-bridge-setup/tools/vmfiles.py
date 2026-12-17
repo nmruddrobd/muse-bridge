@@ -203,13 +203,34 @@ class Watcher:
         if not target.is_dir():
             raise OpError("not_a_directory")
         entries = self._list_entries(target, path)
-        result = {"path": path, "entries": entries[:LIST_CAP],
-                  "truncated": len(entries) > LIST_CAP}
-        if int(params.get("depth") or 1) >= 2:
+        sort = str(params.get("sort") or "name")
+        if sort == "date":
+            entries.sort(key=lambda e: (not e["dir"], -e["mtime"],
+                                        e["name"].lower()))
+        elif sort == "size":
+            entries.sort(key=lambda e: (not e["dir"], -e["size"],
+                                        e["name"].lower()))
+        # Pagination: never ship a whole huge folder at once. The app
+        # shows the first page and fetches more as the user scrolls.
+        try:
+            offset = max(0, int(params.get("offset") or 0))
+        except (TypeError, ValueError):
+            offset = 0
+        try:
+            limit = int(params.get("limit") or 100)
+        except (TypeError, ValueError):
+            limit = 100
+        limit = max(1, min(limit, 500))
+        total = len(entries)
+        page = entries[offset:offset + limit]
+        result = {"path": path, "entries": page, "total": total,
+                  "offset": offset, "limit": limit,
+                  "truncated": offset + len(page) < total}
+        if int(params.get("depth") or 1) >= 2 and offset == 0:
             # Preload: first-level subfolder lists in the same round trip,
             # so tapping into a subfolder opens instantly from app cache.
             children = {}
-            subdirs = [e for e in entries if e["dir"]][:PRELOAD_SUBDIRS]
+            subdirs = [e for e in page if e["dir"]][:PRELOAD_SUBDIRS]
             for e in subdirs:
                 sub_path = (path.rstrip("/") + "/" + e["name"]).lstrip("/")
                 try:

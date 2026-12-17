@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,21 +21,36 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.AbsListView
+import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.MessageDigest
 
 /** 📁 Muse manager — browse and manage the connected Muse account's VM
  *  files through the watcher (tools/vmfiles.py) in that VM. Secret files
  *  are view/download only (watcher enforces it); delete is quarantine.
- *  Lists preload one level of subfolders for instant navigation. */
+ *
+ *  v3: compact chrome (slim top bar, sticky clickable breadcrumb,
+ *  icon-only actions), server-side pagination (100/page, ListView row
+ *  recycling — no RecyclerView dependency in this app), persisted
+ *  snapshot for instant re-entry with background refresh diffing rows
+ *  in place, skeleton/spinner loading that always stops on error. */
 class FilesActivity : Activity() {
 
     private data class Entry(
@@ -41,18 +58,41 @@ class FilesActivity : Activity() {
         val mtime: Long, val secret: Boolean, val fullPath: String
     )
 
-    private lateinit var root: LinearLayout
+    private data class PageData(val entries: List<Entry>, val total: Int)
+
+    // Views (built once; render() updates in place, never rebuilds the
+    // list, so scroll position survives refreshes).
+    private lateinit var statusDot: TextView
+    private lateinit var accountLabel: TextView
+    private lateinit var spinner: ProgressBar
+    private lateinit var crumbScroll: HorizontalScrollView
+    private lateinit var crumbRow: LinearLayout
+    private lateinit var searchRow: LinearLayout
+    private lateinit var searchBox: EditText
+    private lateinit var selectionBar: LinearLayout
+    private lateinit var infoLine: TextView
+    private lateinit var listView: ListView
+    private lateinit var messageScroll: ScrollView
+    private lateinit var messageBox: LinearLayout
+    private lateinit var adapter: EntryAdapter
+
     private val handler = Handler(Looper.getMainLooper())
     private var path = ""
-    private var entries: List<Entry> = emptyList()
-    private val cache = mutableMapOf<String, List<Entry>>()
+    private val entries = mutableListOf<Entry>()
+    private var total = -1                 // -1 = unknown yet
+    private var baseOffset = 0             // entries dropped from window head
+    private val cache = mutableMapOf<String, PageData>()
     private var online: Boolean? = null
     private var statusLine = ""
     private var busy = false
-    private var loading = false
+    private var loading = false            // first-page load / refresh
+    private var pageLoading = false
+    private var pageError: String? = null
     private var refreshGen = 0
     private var listError: String? = null
     private var sortMode = "name"          // name | date | size
+    private var searchOpen = false
+    private val changedPaths = mutableSetOf<String>()
 
     private var searchQuery = ""
     private var searchResults: List<Entry>? = null
@@ -78,15 +118,24 @@ class FilesActivity : Activity() {
         private const val REQ_BATCH_TREE = 74
         private const val TEXT_CAP = 262144
         private const val IMAGE_CAP = 2 * 1024 * 1024
+        private const val PAGE = 100
+        private const val MAX_PAGES_IN_MEMORY = 20
+        private const val SNAPSHOT_CAP_BYTES = 20L * 1024 * 1024
+        private const val SNAPSHOT_MAX_ENTRIES = 5000
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        root = Ui.screen(this, "MUSE BRIDGE", "📁 Muse manager",
-            onBack = { handleBack() })
+        buildChrome()
         registerBackCallback()
+        // Instant re-entry: show the persisted snapshot (if any) right
+        // away, then refresh in the background.
+        loadSnapshot(path)?.let { snap ->
+            entries.addAll(snap.entries)
+            total = snap.total
+        }
         render()
-        refresh()
+        refresh(background = entries.isNotEmpty())
     }
 
     /** Back = selection/search first, then one folder up, then exit.
@@ -96,14 +145,13 @@ class FilesActivity : Activity() {
     private fun handleBack() {
         when {
             selecting -> { selecting = false; selected.clear(); render() }
-            searchResults != null || searchQuery.isNotEmpty() -> {
+            searchResults != null || searchQuery.isNotEmpty() || searchOpen -> {
                 searchResults = null; searchQuery = ""
-                searchError = null; render()
+                searchError = null; searchOpen = false
+                if (::searchBox.isInitialized) searchBox.setText("")
+                render()
             }
-            path.isNotEmpty() -> {
-                path = path.substringBeforeLast('/', "")
-                showCachedOrRefresh()
-            }
+            path.isNotEmpty() -> navigateTo(path.substringBeforeLast('/', ""))
             else -> finish()
         }
     }
@@ -125,6 +173,8 @@ class FilesActivity : Activity() {
 
     private fun childPath(name: String): String =
         if (path.isEmpty()) name else "$path/$name"
+
+    private fun showingEntries(): List<Entry> = searchResults ?: entries
 
     private fun runAsync(work: () -> Unit, done: () -> Unit = {},
                          onError: ((String) -> Unit)? = null) {
@@ -179,19 +229,9 @@ class FilesActivity : Activity() {
         "running under the guest service manager.\n" +
         "4. Confirm the heartbeat is fresh, then tell me it is ready."
 
-    private fun sorted(list: List<Entry>): List<Entry> {
-        val byName = compareBy<Entry> { it.name.lowercase() }
-        val cmp = when (sortMode) {
-            "date" -> compareByDescending<Entry> { it.mtime }.then(byName)
-            "size" -> compareByDescending<Entry> { it.size }.then(byName)
-            else -> byName
-        }
-        return list.sortedWith(
-            compareByDescending<Entry> { it.dir }.then(cmp))
-    }
-
-    private fun parseEntries(arr: org.json.JSONArray?,
-                             parent: String): List<Entry> {
+    private fun parseEntries(arr: JSONArray?, parent: String): List<Entry> {
+        // Order is the watcher's (dirs first, then the chosen sort);
+        // pages must keep it exactly, so no local re-sorting.
         val list = mutableListOf<Entry>()
         if (arr != null) for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -200,43 +240,427 @@ class FilesActivity : Activity() {
                 o.optLong("mtime"), o.optBoolean("secret"),
                 if (parent.isEmpty()) name else "$parent/$name"))
         }
-        return sorted(list)
+        return list
+    }
+
+    private fun invalidateCache() {
+        cache.clear()
+        // Snapshots of other folders may now be stale; the background
+        // refresh on entry corrects them, but drop the current one so
+        // a write is never masked by our own snapshot.
+        snapshotFile(path).delete()
+    }
+
+    // ------------------------------------------------------------- chrome --
+
+    private fun buildChrome() {
+        val p = Ui.palette(this)
+        window.statusBarColor = p.bgTop
+        window.navigationBarColor = p.bgBottom
+        val statusH = resources.getIdentifier(
+            "status_bar_height", "dimen", "android")
+            .let { if (it > 0) resources.getDimensionPixelSize(it) else 0 }
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(p.bgTop, p.bgBottom))
+            setPadding(0, statusH, 0, 0)
+        }
+
+        // Slim top bar: ← 📁 Muse manager · ● account   (spinner)
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(p.bgTop)
+            setPadding(Ui.cdp(this@FilesActivity, 10),
+                Ui.cdp(this@FilesActivity, 6),
+                Ui.cdp(this@FilesActivity, 12),
+                Ui.cdp(this@FilesActivity, 2))
+        }
+        top.addView(TextView(this).apply {
+            text = "←"
+            textSize = Ui.sp(this@FilesActivity, 22f)
+            contentDescription = "Back"
+            setTextColor(p.accent)
+            setPadding(Ui.cdp(this@FilesActivity, 4), 0,
+                Ui.cdp(this@FilesActivity, 8), 0)
+            isClickable = true
+            setOnClickListener { handleBack() }
+        })
+        top.addView(TextView(this).apply {
+            text = "📁 Muse manager"
+            textSize = Ui.sp(this@FilesActivity, 17f)
+            setTextColor(p.text)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        })
+        statusDot = TextView(this).apply {
+            text = "  ⚪"
+            textSize = Ui.sp(this@FilesActivity, 12f)
+        }
+        top.addView(statusDot)
+        accountLabel = TextView(this).apply {
+            text = VmFilesClient.displayName(this@FilesActivity)
+            textSize = Ui.sp(this@FilesActivity, 12.5f)
+            setTextColor(p.textDim)
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        top.addView(accountLabel)
+        spinner = ProgressBar(this).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.cdp(this@FilesActivity, 20),
+                Ui.cdp(this@FilesActivity, 20))
+        }
+        top.addView(spinner)
+        page.addView(top)
+
+        // Sticky clickable breadcrumb.
+        crumbRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.cdp(this@FilesActivity, 14),
+                Ui.cdp(this@FilesActivity, 2),
+                Ui.cdp(this@FilesActivity, 14),
+                Ui.cdp(this@FilesActivity, 4))
+        }
+        crumbScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setBackgroundColor(p.bgTop)
+            addView(crumbRow)
+        }
+        page.addView(crumbScroll)
+
+        // Icon-only action row.
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.cdp(this@FilesActivity, 10), 0,
+                Ui.cdp(this@FilesActivity, 10), 0)
+        }
+        actions.addView(iconAction("🔍", "Search") {
+            searchOpen = !searchOpen
+            if (!searchOpen) {
+                searchResults = null; searchQuery = ""; searchError = null
+                searchBox.setText("")
+            }
+            render()
+            if (searchOpen) searchBox.requestFocus()
+        })
+        actions.addView(iconAction("＋", "New folder") { newFolder() })
+        actions.addView(iconAction("⬆", "Upload") { pickUpload() })
+        actions.addView(iconAction("📱", "Phone folders") {
+            openPicker(emptyList(), false)
+        })
+        actions.addView(iconAction("↻", "Refresh") {
+            cache.remove(path); refresh()
+        })
+        actions.addView(iconAction("⇅", "Sort: $sortMode") { sortMenu() })
+        // Count line sits at the right of the icon row.
+        infoLine = TextView(this).apply {
+            textSize = Ui.sp(this@FilesActivity, 12f)
+            setTextColor(p.textDim)
+            gravity = Gravity.END
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        actions.addView(infoLine)
+        page.addView(actions)
+
+        // Expanding search field.
+        searchBox = EditText(this).apply {
+            hint = "Search files and folders…"
+            inputType = InputType.TYPE_CLASS_TEXT
+            textSize = Ui.sp(this@FilesActivity, 14f)
+            setTextColor(p.text)
+            setHintTextColor(p.textDim)
+            background = Ui.rounded(this@FilesActivity,
+                Color.TRANSPARENT, 12, p.surfaceStroke)
+            setPadding(Ui.cdp(this@FilesActivity, 12),
+                Ui.cdp(this@FilesActivity, 7),
+                Ui.cdp(this@FilesActivity, 12),
+                Ui.cdp(this@FilesActivity, 7))
+            layoutParams = LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int,
+                                               b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int,
+                                           b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val q = s?.toString()?.trim() ?: ""
+                    if (q == searchQuery) return
+                    searchQuery = q
+                    scheduleSearch()
+                }
+            })
+        }
+        searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(Ui.cdp(this@FilesActivity, 12),
+                Ui.cdp(this@FilesActivity, 4),
+                Ui.cdp(this@FilesActivity, 12),
+                Ui.cdp(this@FilesActivity, 4))
+            addView(searchBox)
+            addView(iconAction("✕", "Clear search") {
+                searchResults = null; searchQuery = ""; searchError = null
+                searchOpen = false; searchBox.setText(""); render()
+            })
+        }
+        page.addView(searchRow)
+
+        // Compact selection bar (hidden unless selecting).
+        selectionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(Ui.cdp(this@FilesActivity, 12),
+                Ui.cdp(this@FilesActivity, 2),
+                Ui.cdp(this@FilesActivity, 12),
+                Ui.cdp(this@FilesActivity, 2))
+        }
+        page.addView(selectionBar)
+
+        // Message area (blocked / setup / offline / error / empty).
+        messageBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.cdp(this@FilesActivity, 16),
+                Ui.cdp(this@FilesActivity, 14),
+                Ui.cdp(this@FilesActivity, 16),
+                Ui.cdp(this@FilesActivity, 14))
+        }
+        messageScroll = ScrollView(this).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            addView(messageBox)
+        }
+        page.addView(messageScroll)
+
+        // The list itself: framework ListView recycles row views, so a
+        // folder with crores of entries only ever draws ~15 rows.
+        adapter = EntryAdapter()
+        listView = ListView(this).apply {
+            setAdapter(adapter)
+            divider = null
+            dividerHeight = 0
+            isFastScrollEnabled = true
+            setPadding(Ui.cdp(this@FilesActivity, 8), 0,
+                Ui.cdp(this@FilesActivity, 8),
+                Ui.cdp(this@FilesActivity, 16))
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            setOnItemClickListener { _, _, position, _ ->
+                val entry = adapter.entryAt(position) ?: return@setOnItemClickListener
+                if (selecting) toggleSelect(entry) else openEntry(entry)
+            }
+            setOnItemLongClickListener { _, _, position, _ ->
+                val entry = adapter.entryAt(position)
+                    ?: return@setOnItemLongClickListener true
+                if (!selecting) {
+                    selecting = true
+                    selected.add(entry.fullPath)
+                    render()
+                } else entryMenu(entry)
+                true
+            }
+            setOnScrollListener(object : AbsListView.OnScrollListener {
+                override fun onScrollStateChanged(
+                    view: AbsListView?, state: Int) {}
+                override fun onScroll(view: AbsListView?, first: Int,
+                                      visible: Int, count: Int) {
+                    if (searchResults != null) return
+                    // Near the end: fetch the next page.
+                    if (first + visible >= count - 20) maybeLoadNextPage()
+                    // Scrolled back near the top after window drops:
+                    // restore the head from the snapshot.
+                    if (first <= 5 && baseOffset > 0) restoreWindowHead()
+                    trimWindow(first)
+                }
+            })
+        }
+        page.addView(listView)
+        setContentView(page)
+    }
+
+    private fun iconAction(icon: String, description: String,
+                           onClick: () -> Unit): TextView {
+        val p = Ui.palette(this)
+        return TextView(this).apply {
+            text = icon
+            textSize = Ui.sp(this@FilesActivity, 18f)
+            gravity = Gravity.CENTER
+            contentDescription = description
+            setTextColor(p.accent)
+            minWidth = Ui.cdp(this@FilesActivity, 42)
+            minHeight = Ui.cdp(this@FilesActivity, 40)
+            setPadding(Ui.cdp(this@FilesActivity, 6),
+                Ui.cdp(this@FilesActivity, 6),
+                Ui.cdp(this@FilesActivity, 6),
+                Ui.cdp(this@FilesActivity, 6))
+            isClickable = true
+            setOnClickListener { onClick() }
+            setOnLongClickListener {
+                Toast.makeText(this@FilesActivity, description,
+                    Toast.LENGTH_SHORT).show()
+                true
+            }
+        }
+    }
+
+    private fun renderBreadcrumb() {
+        val p = Ui.palette(this)
+        crumbRow.removeAllViews()
+        val segments = if (path.isEmpty()) emptyList() else path.split('/')
+        fun crumb(label: String, target: String, current: Boolean) {
+            crumbRow.addView(TextView(this).apply {
+                text = label
+                textSize = Ui.sp(this@FilesActivity, 13.5f)
+                maxLines = 1
+                setTextColor(if (current) p.accent else p.textDim)
+                if (current) typeface =
+                    Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setPadding(Ui.cdp(this@FilesActivity, 3),
+                    Ui.cdp(this@FilesActivity, 4),
+                    Ui.cdp(this@FilesActivity, 3),
+                    Ui.cdp(this@FilesActivity, 4))
+                isClickable = true
+                setOnClickListener { if (!current) navigateTo(target) }
+            })
+        }
+        crumb("VM home", "", segments.isEmpty())
+        var acc = ""
+        segments.forEachIndexed { i, seg ->
+            crumbRow.addView(TextView(this).apply {
+                text = "›"
+                textSize = Ui.sp(this@FilesActivity, 13.5f)
+                setTextColor(p.textDim)
+            })
+            acc = if (acc.isEmpty()) seg else "$acc/$seg"
+            crumb(seg, acc, i == segments.lastIndex)
+        }
+        // Keep the current end visible on long paths.
+        crumbScroll.post { crumbScroll.fullScroll(View.FOCUS_RIGHT) }
     }
 
     // ------------------------------------------------------------- render --
 
     private fun render() {
-        root.removeAllViews()
+        if (!::listView.isInitialized) return
         val p = Ui.palette(this)
-        val head = Ui.card(root)
-        val dot = when (online) {
-            true -> "🟢 watcher online"
-            false -> "🔴 watcher offline"
-            null -> "⚪ checking watcher…"
+        statusDot.text = when (online) {
+            true -> "  🟢"
+            false -> "  🔴"
+            null -> "  ⚪"
         }
-        Ui.text(head, "${VmFilesClient.displayName(this)} · $dot",
-            14.5f, p.text, bold = true)
-        Ui.text(head, "VM home" + if (path.isEmpty()) "" else " / $path",
-            13.5f, p.accent)
-        if (statusLine.isNotEmpty()) Ui.text(head, statusLine, 13f)
-        if (busy) Ui.text(head, "Working…", 13f, p.accent)
+        statusDot.contentDescription = when (online) {
+            true -> "Watcher online"
+            false -> "Watcher offline"
+            null -> "Checking watcher"
+        }
+        accountLabel.text = VmFilesClient.displayName(this)
+        // Spinner only while something is actually in flight; every
+        // path that sets these flags clears them on success AND error,
+        // and refresh() has a watchdog, so it can never spin forever.
+        spinner.visibility = if (loading || pageLoading || searchBusy || busy)
+            View.VISIBLE else View.GONE
+        renderBreadcrumb()
+        searchRow.visibility = if (searchOpen) View.VISIBLE else View.GONE
+        renderSelectionBar()
+        infoLine.text = when {
+            searchResults != null ->
+                "${searchResults!!.size} match(es)"
+            total > 0 -> "${baseOffset + entries.size} of " +
+                "%,d".format(total)
+            entries.isNotEmpty() -> "${entries.size} shown"
+            else -> ""
+        }
+        infoLine.setTextColor(p.textDim)
+
+        val blocked = !bridgeOn()
+        val setup = !blocked && !VmFilesClient.hasKey(this)
+        val offline = !blocked && !setup && online == false &&
+            entries.isEmpty() && searchResults == null
+        val hardError = !blocked && !setup && !offline &&
+            searchResults == null && listError != null && entries.isEmpty() &&
+            !loading
+        val searchFailed = searchResults != null && searchError != null
+        val empty = !blocked && !setup && !offline && !hardError &&
+            !searchFailed && showingEntries().isEmpty() &&
+            !loading && !searchBusy
         when {
-            !bridgeOn() -> renderBlocked()
-            !VmFilesClient.hasKey(this) -> renderSetup()
-            online == false -> renderOffline()
-            else -> renderList()
+            blocked -> showMessage { renderBlocked(it) }
+            setup -> showMessage { renderSetup(it) }
+            offline -> showMessage { renderOffline(it) }
+            hardError -> showMessage { box ->
+                val card = Ui.card(box)
+                Ui.label(card, "Could not load this folder")
+                Ui.text(card, "⚠ ${friendly(listError!!)}", 14f, p.error)
+                Ui.primaryButton(card, "Retry") { refresh() }
+            }
+            searchFailed -> showMessage { box ->
+                val card = Ui.card(box)
+                Ui.label(card, "Search failed")
+                Ui.text(card, "⚠ ${friendly(searchError!!)}", 14f, p.error)
+                Ui.primaryButton(card, "Retry search") { runSearch() }
+            }
+            empty -> showMessage { box ->
+                Ui.text(box, if (searchResults != null)
+                    "Nothing matches “$searchQuery”."
+                else "This folder is empty.", 14f)
+            }
+            else -> {
+                messageScroll.visibility = View.GONE
+                listView.visibility = View.VISIBLE
+                adapter.notifyDataSetChanged()
+            }
+        }
+        // Soft error / status share the count line's neighbour: put
+        // them in the info line when present (list stays visible).
+        val soft = when {
+            pageError != null -> "⚠ Page failed — tap ↻"
+            searchResults == null && listError != null &&
+                entries.isNotEmpty() -> "⚠ ${friendly(listError!!)}"
+            statusLine.isNotEmpty() -> statusLine
+            else -> null
+        }
+        if (soft != null) {
+            infoLine.text = soft
+            infoLine.setTextColor(
+                if (soft.startsWith("⚠")) p.error else p.accent)
+            infoLine.isClickable = pageError != null
+            infoLine.setOnClickListener {
+                if (pageError != null) { pageError = null; maybeLoadNextPage() }
+            }
+        } else {
+            infoLine.isClickable = false
+            infoLine.setOnClickListener(null)
         }
     }
 
-    private fun renderBlocked() {
-        val card = Ui.card(root)
+    private fun showMessage(build: (LinearLayout) -> Unit) {
+        messageBox.removeAllViews()
+        build(messageBox)
+        messageScroll.visibility = View.VISIBLE
+        listView.visibility = View.GONE
+    }
+
+    private fun renderBlocked(box: LinearLayout) {
+        val card = Ui.card(box)
         Ui.label(card, "Bridge is OFF")
         Ui.text(card, "Turn the bridge ON on the home screen to use " +
             "Muse manager. Nothing is requested from the VM while OFF.")
     }
 
-    private fun renderSetup() {
-        val card = Ui.card(root)
+    private fun renderSetup(box: LinearLayout) {
+        val card = Ui.card(box)
         Ui.label(card, "One-time setup")
         Ui.text(card, "Muse manager needs a watcher running in your " +
             "Muse's VM, with its own key. Generate the key here, then " +
@@ -247,12 +671,13 @@ class FilesActivity : Activity() {
                 "Copied — give it to your Muse.")
             online = null
             render()
+            refresh()
         }
         Ui.ghostButton(card, "I gave it — check again") { refresh() }
     }
 
-    private fun renderOffline() {
-        val card = Ui.card(root)
+    private fun renderOffline(box: LinearLayout) {
+        val card = Ui.card(box)
         Ui.label(card, "Watcher offline")
         Ui.text(card, "The VM watcher is not answering (no fresh " +
             "heartbeat). It may not be installed yet, or it stopped. " +
@@ -283,232 +708,193 @@ class FilesActivity : Activity() {
         }
     }
 
-    private fun smallAction(label: String, weight: Float = 1f,
-                            onClick: () -> Unit): Button {
-        val p = Ui.palette(this)
-        return Button(this).apply {
-            text = label; isAllCaps = false
-            textSize = Ui.sp(this@FilesActivity, 13f)
-            setTextColor(p.accent)
-            background = Ui.rounded(this@FilesActivity,
-                android.graphics.Color.TRANSPARENT, 12, p.accent)
-            minHeight = Ui.cdp(this@FilesActivity, 42)
-            minimumHeight = Ui.cdp(this@FilesActivity, 42)
-            layoutParams = LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, weight)
-                .apply { setMargins(Ui.dp(this@FilesActivity, 3), 0,
-                    Ui.dp(this@FilesActivity, 3), 0) }
-            setOnClickListener { onClick() }
-        }
-    }
-
-    private fun renderList() {
-        val p = Ui.palette(this)
-        // Search box
-        val searchCard = Ui.card(root)
-        val searchBox = EditText(this).apply {
-            hint = "🔍 Search files and folders…"
-            setText(searchQuery)
-            setSelection(searchQuery.length)
-            inputType = InputType.TYPE_CLASS_TEXT
-            textSize = Ui.sp(this@FilesActivity, 14.5f)
-            setTextColor(p.text)
-            setHintTextColor(p.textDim)
-            background = Ui.rounded(this@FilesActivity,
-                android.graphics.Color.TRANSPARENT, 12, p.surfaceStroke)
-            setPadding(Ui.cdp(this@FilesActivity, 14),
-                Ui.cdp(this@FilesActivity, 10),
-                Ui.cdp(this@FilesActivity, 14),
-                Ui.cdp(this@FilesActivity, 10))
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int,
-                                               b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int,
-                                           b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) {
-                    val q = s?.toString()?.trim() ?: ""
-                    if (q == searchQuery) return
-                    searchQuery = q
-                    scheduleSearch()
-                }
-            })
-        }
-        searchCard.addView(searchBox)
-        if (searchBusy) Ui.text(searchCard, "Searching…", 13f, p.accent)
-        if (searchResults != null) {
-            Ui.ghostButton(searchCard, "✕ Clear search") {
-                searchResults = null
-                searchQuery = ""
-                searchError = null
-                render()
-            }
-        }
-
-        if (selecting) renderSelectionBar()
-
-        val actions = Ui.card(root)
-        val row1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        actions.addView(row1)
-        if (path.isNotEmpty()) row1.addView(smallAction("⬆ Up", 0.8f) {
-            path = path.substringBeforeLast('/', "")
-            showCachedOrRefresh()
-        })
-        row1.addView(smallAction("＋ Folder") { newFolder() })
-        row1.addView(smallAction("⬆ Upload") { pickUpload() })
-        row1.addView(smallAction("📱 Phone") { openPicker(emptyList(), false) })
-        val row2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, Ui.dp(this@FilesActivity, 6), 0, 0)
-        }
-        actions.addView(row2)
-        row2.addView(smallAction("↻ Refresh") {
-            cache.clear(); refresh()
-        })
-        row2.addView(smallAction("⇅ Sort: ${sortMode}") { sortMenu() })
-
-        val list = Ui.card(root)
-        val showing = searchResults ?: entries
-        when {
-            searchResults != null && searchError != null -> {
-                Ui.text(list, "⚠ Search failed: ${friendly(searchError!!)}",
-                    14f, p.error)
-                Ui.ghostButton(list, "Retry search") { runSearch() }
-            }
-            searchResults == null && listError != null && entries.isEmpty() -> {
-                Ui.text(list, "⚠ Could not load this folder: " +
-                    friendly(listError!!), 14f, p.error)
-                Ui.ghostButton(list, "Retry") { refresh() }
-            }
-            showing.isEmpty() && (loading || busy || searchBusy) ->
-                Ui.text(list, "Loading…", 14f, p.accent)
-            showing.isEmpty() -> Ui.text(list,
-                if (searchResults != null)
-                    "Nothing matches “$searchQuery”."
-                else "This folder is empty.")
-            else -> {
-                if (searchResults == null && listError != null) {
-                    Ui.text(list, "⚠ ${friendly(listError!!)} " +
-                        "(showing the last loaded list)", 13f, p.error)
-                }
-                for (entry in showing) list.addView(entryRow(entry))
-            }
-        }
-        Ui.text(root, "🔒 secret files are view/download only. " +
-            "Delete moves files to quarantine in the VM, never permanent. " +
-            "Long-press to select several.", 12.5f)
-    }
-
     private fun renderSelectionBar() {
-        val card = Ui.card(root)
-        Ui.text(card, "${selected.size} selected", 14.5f,
-            Ui.palette(this).text, bold = true)
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        selectionBar.removeAllViews()
+        if (!selecting) {
+            selectionBar.visibility = View.GONE
+            return
         }
-        card.addView(row)
-        row.addView(smallAction("⬇ Download") { batchDownload() })
-        row.addView(smallAction("📋 Copy") { batchCopyMove(move = false) })
-        row.addView(smallAction("📦 Move") { batchCopyMove(move = true) })
-        val row2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, Ui.dp(this@FilesActivity, 6), 0, 0)
-        }
-        card.addView(row2)
-        row2.addView(smallAction("🗑 Delete") { batchDelete() })
-        row2.addView(smallAction("✕ Cancel") {
+        selectionBar.visibility = View.VISIBLE
+        val p = Ui.palette(this)
+        selectionBar.addView(TextView(this).apply {
+            text = "${selected.size} selected"
+            textSize = Ui.sp(this@FilesActivity, 13.5f)
+            setTextColor(p.text)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        selectionBar.addView(iconAction("⬇", "Download selected") {
+            batchDownload()
+        })
+        selectionBar.addView(iconAction("📋", "Copy selected") {
+            batchCopyMove(move = false)
+        })
+        selectionBar.addView(iconAction("📦", "Move selected") {
+            batchCopyMove(move = true)
+        })
+        selectionBar.addView(iconAction("🗑", "Delete selected") {
+            batchDelete()
+        })
+        selectionBar.addView(iconAction("✕", "Cancel selection") {
             selecting = false; selected.clear(); render()
         })
     }
 
-    private fun entryRow(entry: Entry): LinearLayout {
-        val p = Ui.palette(this)
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, Ui.cdp(this@FilesActivity, 7), 0,
-                Ui.cdp(this@FilesActivity, 7))
-            isClickable = true
-            setOnClickListener {
-                if (selecting) toggleSelect(entry) else openEntry(entry)
+    // -------------------------------------------------------------- adapter --
+
+    private inner class EntryAdapter : BaseAdapter() {
+        private val skeleton: Boolean
+            get() = searchResults == null && entries.isEmpty() && loading
+
+        fun entryAt(position: Int): Entry? =
+            if (skeleton) null else showingEntries().getOrNull(position)
+
+        override fun getCount(): Int =
+            if (skeleton) 8 else showingEntries().size
+
+        override fun getItem(position: Int): Any? = entryAt(position)
+
+        override fun getItemId(position: Int): Long =
+            entryAt(position)?.fullPath?.hashCode()?.toLong() ?: position.toLong()
+
+        override fun hasStableIds(): Boolean = true
+
+        override fun getView(position: Int, convertView: View?,
+                             parent: ViewGroup?): View {
+            val p = Ui.palette(this@FilesActivity)
+            val row = (convertView as? LinearLayout) ?: buildRow()
+            val check = row.getChildAt(0) as CheckBox
+            val thumb = row.getChildAt(1) as ImageView
+            val icon = row.getChildAt(2) as TextView
+            val texts = row.getChildAt(3) as LinearLayout
+            val nameView = texts.getChildAt(0) as TextView
+            val metaView = texts.getChildAt(1) as TextView
+            val dots = row.getChildAt(4) as TextView
+            row.animate().cancel()
+            if (skeleton) {
+                // Pulsing placeholder rows while the first page loads.
+                check.visibility = View.GONE
+                thumb.visibility = View.GONE
+                icon.text = "▭"
+                icon.setTextColor(p.surfaceStroke)
+                nameView.text = "▬▬▬▬▬▬▬▬▬▬"
+                nameView.setTextColor(p.surfaceStroke)
+                metaView.text = "▬▬▬▬▬"
+                metaView.setTextColor(p.surfaceStroke)
+                dots.text = ""
+                row.setBackgroundColor(Color.TRANSPARENT)
+                row.alpha = 0.35f
+                row.animate().alpha(0.9f).setDuration(650)
+                    .withEndAction {
+                        if (skeleton) row.animate().alpha(0.35f)
+                            .setDuration(650).start()
+                    }.start()
+                return row
             }
-            setOnLongClickListener {
-                if (!selecting) {
-                    selecting = true
-                    selected.add(entry.fullPath)
-                    render()
-                } else entryMenu(entry)
-                true
+            row.alpha = 1f
+            val entry = showingEntries()[position]
+            check.visibility = if (selecting) View.VISIBLE else View.GONE
+            check.isChecked = entry.fullPath in selected
+            check.setOnClickListener { toggleSelect(entry) }
+            val bmp = thumbs[entry.fullPath]
+            if (bmp != null) {
+                thumb.visibility = View.VISIBLE
+                thumb.setImageBitmap(bmp)
+                icon.visibility = View.GONE
+            } else {
+                thumb.visibility = View.GONE
+                icon.visibility = View.VISIBLE
+                icon.text = FilesUi.iconFor(entry.name, entry.dir, entry.secret)
+                maybeLoadThumb(entry)
             }
+            nameView.text = entry.name + if (entry.secret) "  🔒" else ""
+            nameView.setTextColor(p.text)
+            metaView.text = buildString {
+                if (searchResults != null) {
+                    append(entry.fullPath.substringBeforeLast('/', "VM home"))
+                    append(" · ")
+                }
+                if (entry.dir) append("folder")
+                else {
+                    append(FilesUi.fmtSize(entry.size))
+                    if (entry.mtime > 0) append(" · " +
+                        FilesUi.fmtDate(entry.mtime))
+                }
+                if (entry.secret) append(" · secret, view only")
+            }
+            metaView.setTextColor(p.textDim)
+            dots.text = "⋮"
+            dots.setOnClickListener { entryMenu(entry) }
+            // Rows changed by a background refresh flash briefly.
+            row.setBackgroundColor(
+                if (entry.fullPath in changedPaths)
+                    Color.argb(46, Color.red(p.accent),
+                        Color.green(p.accent), Color.blue(p.accent))
+                else Color.TRANSPARENT)
+            return row
         }
-        if (selecting) {
-            row.addView(CheckBox(this).apply {
-                isChecked = entry.fullPath in selected
-                setOnClickListener { toggleSelect(entry) }
+
+        private fun buildRow(): LinearLayout {
+            val p = Ui.palette(this@FilesActivity)
+            val row = LinearLayout(this@FilesActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = Ui.cdp(this@FilesActivity, 44)
+                setPadding(Ui.cdp(this@FilesActivity, 6),
+                    Ui.cdp(this@FilesActivity, 3),
+                    Ui.cdp(this@FilesActivity, 2),
+                    Ui.cdp(this@FilesActivity, 3))
+                layoutParams = AbsListView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            row.addView(CheckBox(this@FilesActivity).apply {
+                isFocusable = false
             })
-        }
-        val thumb = thumbs[entry.fullPath]
-        if (thumb != null) {
-            row.addView(ImageView(this).apply {
-                setImageBitmap(thumb)
+            row.addView(ImageView(this@FilesActivity).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 layoutParams = LinearLayout.LayoutParams(
-                    Ui.cdp(this@FilesActivity, 42),
-                    Ui.cdp(this@FilesActivity, 42))
+                    Ui.cdp(this@FilesActivity, 34),
+                    Ui.cdp(this@FilesActivity, 34))
                     .apply { setMargins(0, 0,
-                        Ui.cdp(this@FilesActivity, 10), 0) }
+                        Ui.cdp(this@FilesActivity, 8), 0) }
             })
-        } else {
-            row.addView(TextView(this).apply {
-                text = FilesUi.iconFor(entry.name, entry.dir, entry.secret)
-                textSize = Ui.sp(this@FilesActivity, 20f)
-                setPadding(0, 0, Ui.cdp(this@FilesActivity, 10), 0)
+            row.addView(TextView(this@FilesActivity).apply {
+                textSize = Ui.sp(this@FilesActivity, 18f)
+                gravity = Gravity.CENTER
+                minWidth = Ui.cdp(this@FilesActivity, 34)
+                setPadding(0, 0, Ui.cdp(this@FilesActivity, 8), 0)
             })
-            maybeLoadThumb(entry)
-        }
-        val texts = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        texts.addView(TextView(this).apply {
-            text = entry.name + if (entry.secret) "  🔒" else ""
-            textSize = Ui.sp(this@FilesActivity, 15f)
-            setTextColor(p.text)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            maxLines = 2
-        })
-        val meta = buildString {
-            if (searchResults != null) {
-                append(entry.fullPath.substringBeforeLast('/', "VM home"))
-                append(" · ")
+            val texts = LinearLayout(this@FilesActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
-            if (entry.dir) append("folder")
-            else {
-                append(FilesUi.fmtSize(entry.size))
-                if (entry.mtime > 0) append(" · " +
-                    FilesUi.fmtDate(entry.mtime))
-            }
-            if (entry.secret) append(" · secret, view only")
+            texts.addView(TextView(this@FilesActivity).apply {
+                textSize = Ui.sp(this@FilesActivity, 14.5f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            texts.addView(TextView(this@FilesActivity).apply {
+                textSize = Ui.sp(this@FilesActivity, 11.5f)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            row.addView(texts)
+            row.addView(TextView(this@FilesActivity).apply {
+                text = "⋮"
+                textSize = Ui.sp(this@FilesActivity, 19f)
+                setTextColor(p.textDim)
+                gravity = Gravity.CENTER
+                minWidth = Ui.cdp(this@FilesActivity, 38)
+                minHeight = Ui.cdp(this@FilesActivity, 40)
+                isClickable = true
+                isFocusable = false
+            })
+            return row
         }
-        texts.addView(TextView(this).apply {
-            text = meta
-            textSize = Ui.sp(this@FilesActivity, 12.5f)
-            setTextColor(p.textDim)
-            maxLines = 2
-        })
-        row.addView(texts)
-        row.addView(TextView(this).apply {
-            text = "⋮"
-            textSize = Ui.sp(this@FilesActivity, 20f)
-            setTextColor(p.textDim)
-            setPadding(Ui.cdp(this@FilesActivity, 10), 0,
-                Ui.cdp(this@FilesActivity, 4), 0)
-            isClickable = true
-            setOnClickListener { entryMenu(entry) }
-        })
-        return row
     }
 
     private fun toggleSelect(entry: Entry) {
@@ -535,7 +921,9 @@ class FilesActivity : Activity() {
                     handler.post {
                         thumbs[entry.fullPath] = scaled
                         thumbLoading.remove(entry.fullPath)
-                        render()
+                        // Update rows in place; never rebuild the page.
+                        if (::adapter.isInitialized)
+                            adapter.notifyDataSetChanged()
                     }
                     return@Thread
                 }
@@ -544,35 +932,123 @@ class FilesActivity : Activity() {
         }.start()
     }
 
+    // ------------------------------------------------------------- snapshot --
+
+    private fun snapshotDir(): File =
+        File(filesDir, "vmfiles-snapshots").apply { mkdirs() }
+
+    private fun snapshotFile(forPath: String): File {
+        val key = VmFilesClient.activeLabel(this) + "|" + sortMode +
+            "|" + forPath
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(key.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return File(snapshotDir(), "$hash.json")
+    }
+
+    private fun saveSnapshot(forPath: String, page: PageData) {
+        try {
+            val arr = JSONArray()
+            for (e in page.entries.take(SNAPSHOT_MAX_ENTRIES)) {
+                arr.put(JSONObject()
+                    .put("name", e.name).put("dir", e.dir)
+                    .put("size", e.size).put("mtime", e.mtime)
+                    .put("secret", e.secret))
+            }
+            snapshotFile(forPath).writeText(JSONObject()
+                .put("path", forPath).put("total", page.total)
+                .put("at", System.currentTimeMillis())
+                .put("entries", arr).toString())
+            evictSnapshots()
+        } catch (_: Exception) { }
+    }
+
+    private fun loadSnapshot(forPath: String): PageData? {
+        return try {
+            val f = snapshotFile(forPath)
+            if (!f.exists()) return null
+            val o = JSONObject(f.readText())
+            if (o.optString("path") != forPath) return null
+            f.setLastModified(System.currentTimeMillis())  // LRU touch
+            PageData(parseEntries(o.optJSONArray("entries"), forPath),
+                o.optInt("total", -1))
+        } catch (_: Exception) { null }
+    }
+
+    private fun evictSnapshots() {
+        try {
+            val files = snapshotDir().listFiles()?.toMutableList()
+                ?: return
+            var size = files.sumOf { it.length() }
+            files.sortBy { it.lastModified() }   // oldest first
+            for (f in files) {
+                if (size <= SNAPSHOT_CAP_BYTES) break
+                size -= f.length()
+                f.delete()
+            }
+        } catch (_: Exception) { }
+    }
+
     // -------------------------------------------------------------- loading --
 
-    private fun showCachedOrRefresh() {
-        val cached = cache[path]
+    private fun navigateTo(target: String) {
+        path = target
+        searchResults = null
+        searchQuery = ""
+        searchError = null
+        if (::searchBox.isInitialized) searchBox.setText("")
+        selecting = false
+        selected.clear()
+        baseOffset = 0
+        pageError = null
+        val cached = cache[path] ?: loadSnapshot(path)
+        entries.clear()
         if (cached != null) {
-            entries = sorted(cached)
+            entries.addAll(cached.entries)
+            total = cached.total
             listError = null
-            render()
         } else {
-            // Never show the previous folder's list as this one.
-            entries = emptyList()
-            loading = true
-            render()
+            total = -1
         }
+        listView.setSelection(0)
+        render()
         refresh(background = cached != null)
     }
 
+    private fun listParams(offset: Int, depth: Int): JSONObject =
+        JSONObject()
+            .put("offset", offset)
+            .put("limit", PAGE)
+            .put("sort", sortMode)
+            .put("depth", depth)
+
+    /** First page (offset 0) + depth-2 preload of subfolders. When a
+     *  snapshot/cache is already on screen this runs in the background
+     *  and diffs rows in place; scroll never jumps. */
     private fun refresh(background: Boolean = false) {
         if (!bridgeOn() || !VmFilesClient.hasKey(this)) {
+            loading = false
             render()
             return
         }
         val forPath = path
         val gen = ++refreshGen
-        if (!background) {
-            online = null
-            loading = true
-            render()
-        }
+        loading = true
+        if (!background) listError = null
+        render()
+        // Watchdog: animation is time-boxed. Requests below time out
+        // on their own; this only fires if something wedges.
+        handler.postDelayed({
+            if (gen == refreshGen && loading) {
+                loading = false
+                if (entries.isEmpty()) {
+                    listError = "Timed out waiting for the watcher."
+                } else {
+                    statusLine = "⚠ Refresh timed out — showing saved list."
+                }
+                render()
+            }
+        }, 95_000)
         Thread {
             var error: String? = null
             try {
@@ -581,28 +1057,26 @@ class FilesActivity : Activity() {
                     if (gen == refreshGen) { online = fresh; render() }
                 }
                 if (fresh) {
-                    // Depth-2 preload payload can be huge at VM home
-                    // (20 subfolders x up to 1000 entries): give it
-                    // longer, and if it fails or comes back empty,
-                    // retry once at depth 1 before believing empty.
                     var r: JSONObject? = null
-                    var depthError: String? = null
                     try {
                         r = VmFilesClient.request(this, "list", forPath,
-                            JSONObject().put("depth", 2), timeoutMs = 45_000)
+                            listParams(0, 2), timeoutMs = 45_000)
                         if ((r.optJSONArray("entries")?.length() ?: 0) == 0 &&
-                            !r.optBoolean("truncated")) {
+                            (r.optInt("total", 0) > 0)) {
                             r = VmFilesClient.request(this, "list", forPath,
-                                JSONObject(), timeoutMs = 30_000)
+                                listParams(0, 1), timeoutMs = 30_000)
                         }
                     } catch (e: Exception) {
-                        depthError = e.message
+                        // Depth-2 can be heavy at VM home; one depth-1
+                        // retry before believing failure. Its error
+                        // (if any) is the one reported.
                         r = VmFilesClient.request(this, "list", forPath,
-                            JSONObject(), timeoutMs = 30_000)
+                            listParams(0, 1), timeoutMs = 30_000)
                     }
-                    val list = parseEntries(
+                    val firstPage = parseEntries(
                         r.optJSONArray("entries"), forPath)
-                    cache[forPath] = list
+                    val newTotal = r.optInt("total",
+                        if (r.optBoolean("truncated")) -1 else firstPage.size)
                     val children = r.optJSONObject("children")
                     if (children != null) {
                         val keys = children.keys()
@@ -610,18 +1084,24 @@ class FilesActivity : Activity() {
                             val name = keys.next()
                             val childPath = if (forPath.isEmpty()) name
                                 else "$forPath/$name"
-                            cache[childPath] = parseEntries(
+                            val childEntries = parseEntries(
                                 children.optJSONArray(name), childPath)
+                            // Child total unknown when the preload cap
+                            // may have cut it; -1 forces a real count
+                            // on entry while still showing instantly.
+                            cache[childPath] = PageData(childEntries,
+                                if (childEntries.size < PAGE)
+                                    childEntries.size else -1)
                         }
                     }
                     handler.post {
                         if (gen == refreshGen) {
                             loading = false
                             if (path == forPath) {
-                                entries = list
+                                applyFirstPage(firstPage, newTotal)
                                 listError = null
-                                statusLine = if (r.optBoolean("truncated"))
-                                    "Showing the first 1000 entries." else ""
+                                pageError = null
+                                statusLine = ""
                             }
                             render()
                         }
@@ -642,6 +1122,116 @@ class FilesActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    /** Merge a fresh first page into what is on screen: rows are
+     *  diffed by full path, changed/new rows flash, already-loaded
+     *  later pages stay, and the ListView keeps its scroll. */
+    private fun applyFirstPage(firstPage: List<Entry>, newTotal: Int) {
+        val oldByPath = entries.associateBy { it.fullPath }
+        changedPaths.clear()
+        for (e in firstPage) {
+            val old = oldByPath[e.fullPath]
+            if (old == null || old.size != e.size ||
+                old.mtime != e.mtime || old.dir != e.dir) {
+                changedPaths.add(e.fullPath)
+            }
+        }
+        val firstPaths = firstPage.map { it.fullPath }.toSet()
+        val tail = if (baseOffset == 0)
+            entries.drop(firstPage.size)
+                .filter { it.fullPath !in firstPaths }
+        else emptyList()
+        entries.clear()
+        entries.addAll(firstPage)
+        entries.addAll(tail)
+        baseOffset = 0
+        total = newTotal
+        if (total >= 0 && entries.size > total) {
+            while (entries.size > total) entries.removeAt(entries.lastIndex)
+        }
+        cache[path] = PageData(entries.toList(), total)
+        saveSnapshot(path, PageData(entries.toList(), total))
+        if (changedPaths.isNotEmpty()) {
+            handler.postDelayed({
+                changedPaths.clear()
+                if (::adapter.isInitialized) adapter.notifyDataSetChanged()
+            }, 1400)
+        }
+    }
+
+    private fun maybeLoadNextPage() {
+        if (pageLoading || loading || searchResults != null) return
+        if (!bridgeOn() || !VmFilesClient.hasKey(this)) return
+        val loaded = baseOffset + entries.size
+        if (total >= 0 && loaded >= total) return
+        if (entries.isEmpty()) return
+        pageLoading = true
+        render()
+        val forPath = path
+        val gen = refreshGen
+        Thread {
+            var error: String? = null
+            var page: List<Entry> = emptyList()
+            var newTotal = total
+            try {
+                val r = VmFilesClient.request(this, "list", forPath,
+                    listParams(loaded, 1), timeoutMs = 30_000)
+                page = parseEntries(r.optJSONArray("entries"), forPath)
+                newTotal = r.optInt("total", total)
+            } catch (e: Exception) {
+                error = e.message ?: "watcher_error"
+            }
+            handler.post {
+                pageLoading = false
+                if (gen == refreshGen && path == forPath) {
+                    if (error != null) {
+                        // Keep shown rows; error line + tap to retry.
+                        pageError = error
+                    } else {
+                        pageError = null
+                        val have = entries.map { it.fullPath }.toSet()
+                        entries.addAll(page.filter { it.fullPath !in have })
+                        if (newTotal >= 0) total = newTotal
+                        if (page.isEmpty() && total < 0) {
+                            total = baseOffset + entries.size
+                        }
+                        cache[path] = PageData(entries.toList(), total)
+                        saveSnapshot(path,
+                            PageData(entries.toList(), total))
+                    }
+                }
+                render()
+            }
+        }.start()
+    }
+
+    /** Bounded memory window: beyond 20 pages, drop the head pages
+     *  far above the viewport. They stay in the snapshot and come
+     *  back instantly on scroll-up (restoreWindowHead). */
+    private fun trimWindow(firstVisible: Int) {
+        if (entries.size <= PAGE * MAX_PAGES_IN_MEMORY) return
+        val drop = PAGE * 10
+        if (firstVisible < drop + PAGE) return
+        val topOffset = listView.getChildAt(0)?.top ?: 0
+        repeat(drop) { if (entries.isNotEmpty()) entries.removeAt(0) }
+        baseOffset += drop
+        adapter.notifyDataSetChanged()
+        listView.setSelectionFromTop(firstVisible - drop, topOffset)
+        render()
+    }
+
+    private fun restoreWindowHead() {
+        val snap = loadSnapshot(path) ?: return
+        val head = snap.entries.take(baseOffset)
+        if (head.isEmpty()) { baseOffset = 0; return }
+        val firstVisible = listView.firstVisiblePosition
+        val topOffset = listView.getChildAt(0)?.top ?: 0
+        entries.addAll(0, head)
+        baseOffset = 0
+        adapter.notifyDataSetChanged()
+        listView.setSelectionFromTop(firstVisible + head.size, topOffset)
+        render()
     }
 
     private fun scheduleSearch() {
@@ -665,9 +1255,11 @@ class FilesActivity : Activity() {
         Thread {
             var error: String? = null
             var results: List<Entry>? = null
+            var truncated = false
             try {
                 val r = VmFilesClient.request(this, "search", "",
-                    JSONObject().put("query", q).put("max", 200))
+                    JSONObject().put("query", q).put("max", 200),
+                    timeoutMs = 30_000)
                 val arr = r.optJSONArray("results")
                 val list = mutableListOf<Entry>()
                 if (arr != null) for (i in 0 until arr.length()) {
@@ -678,11 +1270,7 @@ class FilesActivity : Activity() {
                         o.optString("path")))
                 }
                 results = list
-                if (r.optBoolean("truncated")) {
-                    handler.post {
-                        statusLine = "Search shows the first 200 matches."
-                    }
-                }
+                truncated = r.optBoolean("truncated")
             } catch (e: Exception) {
                 error = e.message ?: "search_failed"
             }
@@ -691,37 +1279,43 @@ class FilesActivity : Activity() {
                 if (searchQuery == q) {
                     searchResults = results ?: emptyList()
                     searchError = error
+                    statusLine = if (truncated)
+                        "Search shows the first 200 matches." else ""
                 }
                 render()
             }
         }.start()
     }
 
+    private fun setSort(mode: String) {
+        if (mode == sortMode) return
+        sortMode = mode
+        // Server-side sort: pagination restarts from page one.
+        entries.clear()
+        total = -1
+        baseOffset = 0
+        pageError = null
+        loadSnapshot(path)?.let { snap ->
+            entries.addAll(snap.entries)
+            total = snap.total
+        }
+        listView.setSelection(0)
+        render()
+        refresh(background = entries.isNotEmpty())
+    }
+
     private fun sortMenu() {
         FilesUi.bottomSheet(this, "⇅ Sort by", null, listOf(
-            FilesUi.MenuItem("🔤", "Name") {
-                sortMode = "name"; entries = sorted(entries); render()
-            },
-            FilesUi.MenuItem("🕒", "Date, newest first") {
-                sortMode = "date"; entries = sorted(entries); render()
-            },
-            FilesUi.MenuItem("📏", "Size, largest first") {
-                sortMode = "size"; entries = sorted(entries); render()
-            }))
+            FilesUi.MenuItem("🔤", "Name") { setSort("name") },
+            FilesUi.MenuItem("🕒", "Date, newest first") { setSort("date") },
+            FilesUi.MenuItem("📏", "Size, largest first") { setSort("size") }))
     }
 
     // -------------------------------------------------------------- actions --
 
     private fun openEntry(entry: Entry) {
-        if (entry.dir) {
-            path = entry.fullPath
-            searchResults = null
-            searchQuery = ""
-            cache[path]?.let { entries = sorted(it) }
-            showCachedOrRefresh()
-        } else {
-            viewEntry(entry)
-        }
+        if (entry.dir) navigateTo(entry.fullPath)
+        else viewEntry(entry)
     }
 
     private fun entryMenu(entry: Entry) {
@@ -879,7 +1473,7 @@ class FilesActivity : Activity() {
                                     android.util.Base64.NO_WRAP))
                             .put("base_sha256", sha))
                         statusLine = "Saved ${entry.name}."
-                        cache.clear()
+                        invalidateCache()
                     }) { refresh() }
                 }, "Cancel", {}, input)
         }
@@ -905,7 +1499,7 @@ class FilesActivity : Activity() {
             runAsync({
                 VmFilesClient.request(this, "mkdir", childPath(name))
                 statusLine = "Folder $name created."
-                cache.clear()
+                invalidateCache()
             }) { refresh() }
         }
     }
@@ -919,7 +1513,7 @@ class FilesActivity : Activity() {
                     JSONObject().put("to",
                         if (parent.isEmpty()) name else "$parent/$name"))
                 statusLine = "Renamed to $name."
-                cache.clear()
+                invalidateCache()
             }) { refresh() }
         }
     }
@@ -944,7 +1538,7 @@ class FilesActivity : Activity() {
                         VmFilesClient.request(this, "delete", e.fullPath)
                     }
                     statusLine = "$what moved to quarantine."
-                    cache.clear()
+                    invalidateCache()
                 }) {
                     selecting = false
                     selected.clear()
@@ -956,7 +1550,7 @@ class FilesActivity : Activity() {
     // ------------------------------------------------------------ selection --
 
     private fun selectedEntries(): List<Entry> {
-        val showing = searchResults ?: entries
+        val showing = showingEntries()
         val byPath = showing.associateBy { it.fullPath }
         return selected.mapNotNull { byPath[it] }
     }
@@ -1042,7 +1636,7 @@ class FilesActivity : Activity() {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_PICKER) {
-            cache.clear()
+            invalidateCache()
             selecting = false
             selected.clear()
             refresh()
@@ -1171,7 +1765,7 @@ class FilesActivity : Activity() {
                         }
                     })
                 statusLine = "Uploaded $name."
-                cache.clear()
+                invalidateCache()
             } catch (e: VmFilesClient.VmFilesException) {
                 if (e.message == "exists" && !overwrite) exists = true
                 else throw e

@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -231,11 +232,57 @@ class FolderPickerActivity : Activity() {
         parent.addView(row)
     }
 
+    /** Clickable breadcrumb: VM home › seg › seg (or phone stack).
+     *  Each segment jumps straight there; current is accent/bold. */
+    private fun breadcrumb(card: LinearLayout,
+                           segments: List<Pair<String, () -> Unit>>) {
+        val p = Ui.palette(this)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        segments.forEachIndexed { i, (label, jump) ->
+            if (i > 0) row.addView(TextView(this).apply {
+                text = "›"
+                textSize = Ui.sp(this@FolderPickerActivity, 13.5f)
+                setTextColor(p.textDim)
+            })
+            val current = i == segments.lastIndex
+            row.addView(TextView(this).apply {
+                text = label
+                textSize = Ui.sp(this@FolderPickerActivity, 13.5f)
+                maxLines = 1
+                setTextColor(if (current) p.accent else p.textDim)
+                if (current) typeface =
+                    Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setPadding(Ui.cdp(this@FolderPickerActivity, 3),
+                    Ui.cdp(this@FolderPickerActivity, 4),
+                    Ui.cdp(this@FolderPickerActivity, 3),
+                    Ui.cdp(this@FolderPickerActivity, 4))
+                isClickable = true
+                setOnClickListener { if (!current) jump() }
+            })
+        }
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
+        card.addView(scroll)
+        scroll.post { scroll.fullScroll(android.view.View.FOCUS_RIGHT) }
+    }
+
     private fun renderVm() {
         val p = Ui.palette(this)
         val card = Ui.card(root)
-        Ui.text(card, "VM home" + if (vmPath.isEmpty()) "" else " / $vmPath",
-            13.5f, p.accent, bold = true)
+        val segs = mutableListOf<Pair<String, () -> Unit>>(
+            "VM home" to { vmPath = ""; loadVm(vmPath) })
+        var acc = ""
+        for (seg in vmPath.split('/').filter { it.isNotEmpty() }) {
+            acc = if (acc.isEmpty()) seg else "$acc/$seg"
+            val target = acc
+            segs.add(seg to { vmPath = target; loadVm(vmPath) })
+        }
+        breadcrumb(card, segs)
         actionRow(card,
             smallButton("⬆ Up") {
                 if (vmPath.isNotEmpty()) {
@@ -289,9 +336,18 @@ class FolderPickerActivity : Activity() {
             Ui.primaryButton(card, "Choose phone folder") { pickTree() }
             return
         }
-        val crumb = phoneStack.joinToString(" / ") { it.second }
-        Ui.text(card, "📱 " + crumb.ifBlank { "Phone" },
-            13.5f, p.accent, bold = true)
+        val phoneSegs = phoneStack.mapIndexed { i, pair ->
+            val label = if (i == 0) "📱 ${pair.second}" else pair.second
+            label to {
+                while (phoneStack.size > i + 1) {
+                    phoneStack.removeAt(phoneStack.lastIndex)
+                }
+                loadPhone()
+            }
+        }
+        breadcrumb(card, phoneSegs.ifEmpty {
+            listOf("📱 Phone" to {})
+        })
         actionRow(card,
             smallButton("⬆ Up") {
                 if (phoneStack.size > 1) {
@@ -328,8 +384,8 @@ class FolderPickerActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, Ui.cdp(this@FolderPickerActivity, 8), 0,
-                Ui.cdp(this@FolderPickerActivity, 8))
+            setPadding(0, Ui.cdp(this@FolderPickerActivity, 4), 0,
+                Ui.cdp(this@FolderPickerActivity, 4))
             isClickable = true
             setOnClickListener { onClick() }
         }
@@ -368,8 +424,8 @@ class FolderPickerActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, Ui.cdp(this@FolderPickerActivity, 7), 0,
-                Ui.cdp(this@FolderPickerActivity, 7))
+            setPadding(0, Ui.cdp(this@FolderPickerActivity, 4), 0,
+                Ui.cdp(this@FolderPickerActivity, 4))
             isClickable = true
             setOnClickListener {
                 if (doc.dir) {
@@ -470,8 +526,12 @@ class FolderPickerActivity : Activity() {
         Thread {
             var error: String? = null
             try {
+                // Capped page: dirs sort first, so destinations are
+                // in the first 500 even in a huge folder.
                 val r = VmFilesClient.request(this, "list", path,
-                    JSONObject().put("depth", 2))
+                    JSONObject().put("offset", 0).put("limit", 500)
+                        .put("sort", "name").put("depth", 2),
+                    timeoutMs = 45_000)
                 val entries = parseEntries(r.optJSONArray("entries"))
                 vmCache[path] = entries
                 val children = r.optJSONObject("children")
