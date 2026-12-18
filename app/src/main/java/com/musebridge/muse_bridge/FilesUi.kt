@@ -70,14 +70,27 @@ object FilesUi {
         return StorageInfo(total, used, free)
     }
 
-    /** Compact top-bar size text, e.g. "12.4 GB free". */
-    fun fmtStorage(info: StorageInfo?): String? = when {
-        info == null -> null
-        info.free >= 0 -> "${fmtSize(info.free)} free"
-        info.used >= 0 && info.total > 0 ->
-            "${fmtSize(info.used)} / ${fmtSize(info.total)}"
-        info.total >= 0 -> fmtSize(info.total)
-        else -> null
+    /** Compact top-bar size text, e.g. "12.4G free" — short enough
+     *  that count + storage always fit beside the icon buttons. */
+    fun fmtStorage(info: StorageInfo?): String? {
+        fun short(v: Long) = fmtSize(v).replace(" GB", "G")
+            .replace(" MB", "M").replace(" TB", "T").replace(" KB", "K")
+        return when {
+            info == null -> null
+            info.free >= 0 -> "${short(info.free)} free"
+            info.used >= 0 && info.total > 0 ->
+                "${short(info.used)}/${short(info.total)}"
+            info.total >= 0 -> short(info.total)
+            else -> null
+        }
+    }
+
+    /** Per-folder scroll memory (absolute first-visible + top offset),
+     *  so Back/breadcrumb returns to the exact row, not the top. */
+    class ScrollMemory {
+        private val map = mutableMapOf<String, Pair<Int, Int>>()
+        fun save(key: String, first: Int, top: Int) { map[key] = first to top }
+        fun get(key: String): Pair<Int, Int>? = map[key]
     }
 
     /** Soft rounded icon button for the compact action row. */
@@ -205,7 +218,7 @@ object FilesUi {
             }
             // On very narrow screens cap the size text (it ellipsizes)
             // so at least the arrow and top-priority icons still fit.
-            val trailingCap = available * 55 / 100
+            val trailingCap = available * 75 / 100
             if (trailingWidth > trailingCap) {
                 val last = trailing.lastOrNull() as? TextView
                 if (last != null) {

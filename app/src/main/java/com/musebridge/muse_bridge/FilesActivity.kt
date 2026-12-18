@@ -58,8 +58,7 @@ class FilesActivity : Activity() {
         val mtime: Long, val secret: Boolean, val fullPath: String
     )
 
-    private data class PageData(val entries: List<Entry>, val total: Int,
-        val etag: String? = null)
+    private data class PageData(val entries: List<Entry>, val total: Int, val etag: String? = null)
 
     // Views (built once; render() updates in place, never rebuilds the
     // list, so scroll position survives refreshes).
@@ -96,6 +95,15 @@ class FilesActivity : Activity() {
     private var showHidden = false  // secret + dotfiles; reset every entry
     private var currentEtag: String? = null  // first-page etag, current path+sort
     private var storage: FilesUi.StorageInfo? = null  // VM storage, top bar
+    private val scrollMemory = FilesUi.ScrollMemory()
+    private var pendingScroll: Pair<String, Pair<Int, Int>>? = null
+    private fun scrollKey() = "$path|$sortMode|$showHidden"
+    private fun restorePendingScroll() { // Back/breadcrumb: exact row, no jump
+        val (key, pos) = pendingScroll ?: return
+        if (key != scrollKey() || entries.isEmpty()) return
+        listView.setSelectionFromTop(pos.first.coerceAtMost(entries.lastIndex), pos.second)
+        if (pos.first < entries.size) pendingScroll = null else maybeLoadNextPage()
+    }
     private var lastCrumbPath: String? = null
     private var searchOpen = false
     private val changedPaths = mutableSetOf<String>()
@@ -176,11 +184,9 @@ class FilesActivity : Activity() {
     override fun onBackPressed() = handleBack()
 
     // ------------------------------------------------------------ helpers --
-
     private fun bridgeOn(): Boolean = Store.get(this, Store.K_BRIDGE_ON) == "1"
 
-    private fun childPath(name: String): String =
-        if (path.isEmpty()) name else "$path/$name"
+    private fun childPath(name: String): String = if (path.isEmpty()) name else "$path/$name"
 
     private fun showingEntries(): List<Entry> = searchResults ?: entries
 
@@ -262,7 +268,6 @@ class FilesActivity : Activity() {
     }
 
     // ------------------------------------------------------------- chrome --
-
     private fun buildChrome() {
         val p = Ui.palette(this)
         window.statusBarColor = p.bgTop
@@ -565,7 +570,6 @@ class FilesActivity : Activity() {
     }
 
     // ------------------------------------------------------------- render --
-
     private fun render(notifyList: Boolean = true) {
         if (!::listView.isInitialized) return
         val p = Ui.palette(this)
@@ -594,14 +598,12 @@ class FilesActivity : Activity() {
         val countText = when {
             searchResults != null ->
                 "${searchResults!!.size} match(es)"
-            total > 0 -> "${baseOffset + entries.size} of " +
-                "%,d".format(total)
+            total > 0 -> "${baseOffset + entries.size}/${"%,d".format(total)}"
             entries.isNotEmpty() -> "${entries.size} shown"
             else -> ""
         }
-        val sizeText = FilesUi.fmtStorage(storage)
-        infoLine.text = listOfNotNull(countText.ifEmpty { null }, sizeText)
-            .joinToString(" · ")
+        infoLine.text = listOfNotNull(countText.ifEmpty { null },
+            FilesUi.fmtStorage(storage)).joinToString(" · ")
         infoLine.contentDescription = storage?.let {
             "VM storage: ${FilesUi.fmtSize(it.used.coerceAtLeast(0))} used" +
                 " of ${FilesUi.fmtSize(it.total.coerceAtLeast(0))}," +
@@ -1008,7 +1010,8 @@ class FilesActivity : Activity() {
             snapshotFile(forPath).writeText(JSONObject()
                 .put("path", forPath).put("total", page.total)
                 .put("at", System.currentTimeMillis())
-                .put("etag", page.etag ?: JSONObject.NULL)
+                .put("etag", page.etag ?: JSONObject.NULL).put("storage", storage?.let { JSONObject()
+                    .put("total", it.total).put("used", it.used).put("free", it.free) } ?: JSONObject.NULL)
                 .put("entries", arr).toString())
             evictSnapshots()
         } catch (_: Exception) { }
@@ -1021,6 +1024,7 @@ class FilesActivity : Activity() {
             val o = JSONObject(f.readText())
             if (o.optString("path") != forPath) return null
             f.setLastModified(System.currentTimeMillis())  // LRU touch
+            if (storage == null) FilesUi.parseStorage(o)?.let { storage = it }
             PageData(parseEntries(o.optJSONArray("entries"), forPath),
                 o.optInt("total", -1),
                 o.optString("etag").ifEmpty { null })
@@ -1044,6 +1048,8 @@ class FilesActivity : Activity() {
     // -------------------------------------------------------------- loading --
 
     private fun navigateTo(target: String) {
+        if (searchResults == null && entries.isNotEmpty()) scrollMemory.save(scrollKey(),
+            baseOffset + listView.firstVisiblePosition, listView.getChildAt(0)?.top ?: 0)
         path = target
         searchResults = null
         searchQuery = ""
@@ -1064,8 +1070,9 @@ class FilesActivity : Activity() {
             total = -1
             currentEtag = null
         }
-        listView.setSelection(0)
-        render()
+        pendingScroll = scrollMemory.get(scrollKey())?.let { scrollKey() to it }
+        if (pendingScroll == null) listView.setSelection(0)
+        render(); restorePendingScroll()
         refresh(background = cached != null)
     }
 
@@ -1148,7 +1155,7 @@ class FilesActivity : Activity() {
                                                 listError = null
                                                 statusLine = ""
                                             }
-                                            render(notifyList = false)
+                                            render(notifyList = false); restorePendingScroll()
                                         }
                                     }
                                 }
@@ -1173,7 +1180,7 @@ class FilesActivity : Activity() {
                                                 pageError = null
                                                 statusLine = ""
                                             }
-                                            render()
+                                            render(); restorePendingScroll()
                                         }
                                     }
                                 }
@@ -1233,7 +1240,7 @@ class FilesActivity : Activity() {
                                 pageError = null
                                 statusLine = ""
                             }
-                            render()
+                            render(); restorePendingScroll()
                         }
                     }
                     }
@@ -1393,7 +1400,7 @@ class FilesActivity : Activity() {
                             total, currentEtag))
                     }
                 }
-                render()
+                render(); restorePendingScroll()
             }
         }.start()
     }
@@ -1520,8 +1527,7 @@ class FilesActivity : Activity() {
     // -------------------------------------------------------------- actions --
 
     private fun openEntry(entry: Entry) {
-        if (entry.dir) navigateTo(entry.fullPath)
-        else viewEntry(entry)
+        if (entry.dir) navigateTo(entry.fullPath) else viewEntry(entry)
     }
 
     private fun entryMenu(entry: Entry) {
