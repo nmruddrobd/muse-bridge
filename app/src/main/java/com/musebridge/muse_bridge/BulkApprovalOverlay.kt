@@ -24,6 +24,14 @@ object BulkApprovalOverlay {
     private var view: View? = null
     private var activeId: String? = null
 
+    private data class Request(
+        val service: UiTreeService, val transferId: String,
+        val fileName: String, val sizeLabel: String, val shaShort: String,
+        val metered: Boolean, val actionLabel: String,
+        val titleLabel: String, val denyLabel: String
+    )
+    private val queue = ArrayDeque<Request>()
+
     fun show(
         service: UiTreeService,
         transferId: String,
@@ -36,7 +44,24 @@ object BulkApprovalOverlay {
         denyLabel: String = "Deny: nothing leaves your phone."
     ) {
         main.post {
-            dismissLocked()
+            if (transferId == activeId || queue.any { it.transferId == transferId }) return@post
+            val req = Request(service, transferId, fileName, sizeLabel, shaShort,
+                metered, actionLabel, titleLabel, denyLabel)
+            if (view != null) { queue.addLast(req); return@post }
+            showLocked(req)
+        }
+    }
+
+    private fun showLocked(req: Request) {
+        val service = req.service
+        val transferId = req.transferId
+        val fileName = req.fileName
+        val sizeLabel = req.sizeLabel
+        val shaShort = req.shaShort
+        val metered = req.metered
+        val titleLabel = req.titleLabel
+        val denyLabel = req.denyLabel
+        run {
             val p = Ui.palette(service)
             val d = service.resources.displayMetrics.density
             fun dp(v: Int) = (v * d).toInt()
@@ -154,16 +179,29 @@ object BulkApprovalOverlay {
                 wm = null
                 view = null
                 activeId = null
+                showNextLocked()
             }
         }
     }
 
     fun dismiss(transferId: String? = null) {
         main.post {
-            if (transferId == null || transferId == activeId) {
+            if (transferId == null) {
+                queue.clear()
                 dismissLocked()
+            } else if (transferId == activeId) {
+                dismissLocked()
+                showNextLocked()
+            } else {
+                queue.removeAll { it.transferId == transferId }
             }
         }
+    }
+
+    private fun showNextLocked() {
+        if (view != null) return
+        val next = queue.removeFirstOrNull() ?: return
+        showLocked(next)
     }
 
     private fun dismissLocked() {
