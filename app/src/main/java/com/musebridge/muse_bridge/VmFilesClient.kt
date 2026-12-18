@@ -28,10 +28,12 @@ object VmFilesClient {
     class VmFilesException(message: String) : Exception(message)
 
     private const val CHUNK = 49152
-    // File bytes above this go via the Drive lane (enc2 chunks, same
-    // as BulkTransfer); small files stay on Firebase for speed.
-    // Metadata (list/search/delta) always stays on Firebase.
-    private const val DRIVE_THRESHOLD = 256L * 1024
+    // Owner rule: a file over 500 KB is a large file. Its bytes go
+    // via the Drive lane (enc2 chunks, same as BulkTransfer) in both
+    // directions, never through Firebase chunks; only known-small
+    // files (<= 500 KB) may use Firebase. Metadata (list/search/
+    // delta) always stays on Firebase.
+    private const val DRIVE_THRESHOLD = 500L * 1024
     private const val DRIVE_CHUNK_BYTES = 32L * 1024 * 1024
     private const val REQUEST_TIMEOUT_MS = 20_000L
     private const val POLL_MS = 400L
@@ -254,17 +256,35 @@ object VmFilesClient {
         }
     }
 
-    /** Download a whole file. Files over 256 KB travel via the Drive
-     *  lane when the bridge script is set up; smaller files (and the
-     *  no-script fallback) use 48 KB Firebase chunks. [onStatus] names
-     *  the lane honestly for the progress UI. Returns total bytes. */
+    /** Download a whole file. Files over 500 KB travel via the Drive
+     *  lane only; if the size cannot be confirmed or the bridge
+     *  script (Drive lane) is not set up, this fails with a clear
+     *  error instead of falling back to Firebase chunks — a large
+     *  file must never burn the Firebase quota. Known-small files
+     *  use 48 KB Firebase chunks. [onStatus] names the lane honestly
+     *  for the progress UI. Returns total bytes. */
     fun downloadToStream(ctx: Context, path: String, out: OutputStream,
                          onStatus: (String) -> Unit = {},
                          onProgress: (Long, Long) -> Unit = { _, _ -> }): Long {
         val size = try {
             request(ctx, "stat", path).optLong("size", -1)
         } catch (_: Exception) { -1L }
-        if (size > DRIVE_THRESHOLD && scriptUrl(ctx) != null) {
+        if (size < 0) {
+            throw VmFilesException(
+                "Could not confirm the file size (the VM watcher may " +
+                "be offline), so the download was stopped instead of " +
+                "risking a large file over Firebase. Try again when " +
+                "the watcher is online.")
+        }
+        if (size > DRIVE_THRESHOLD) {
+            if (scriptUrl(ctx) == null) {
+                throw VmFilesException(
+                    "This file is larger than 500 KB, so it must " +
+                    "travel via Google Drive — but the bridge script " +
+                    "is not set up yet. Finish the Bridge Setup in " +
+                    "Settings, then try again. It will not be sent " +
+                    "over Firebase.")
+            }
             onStatus("via Google Drive")
             return downloadViaDrive(ctx, path, size, out, onProgress)
         }
@@ -284,6 +304,15 @@ object VmFilesClient {
             val r = request(ctx, "download_chunk", path, JSONObject()
                 .put("offset", offset).put("len", CHUNK))
             total = r.optLong("size", total)
+            if (total > DRIVE_THRESHOLD) {
+                // Size grew (or stat lied) after the lane was chosen:
+                // stop before writing, never stream a large file
+                // through Firebase.
+                throw VmFilesException(
+                    "This file is larger than 500 KB, so it must " +
+                    "travel via Google Drive. The Firebase download " +
+                    "was stopped.")
+            }
             val data = Base64.decode(r.optString("data_b64"), Base64.DEFAULT)
             out.write(data)
             offset += data.size
@@ -300,7 +329,20 @@ object VmFilesClient {
                      openStream: () -> InputStream, overwrite: Boolean,
                      onStatus: (String) -> Unit = {},
                      onProgress: (Long, Long) -> Unit = { _, _ -> }) {
-        if (size > DRIVE_THRESHOLD && scriptUrl(ctx) != null) {
+        if (size < 0) {
+            throw VmFilesException(
+                "The file size is unknown, so the upload was stopped " +
+                "instead of risking a large file over Firebase.")
+        }
+        if (size > DRIVE_THRESHOLD) {
+            if (scriptUrl(ctx) == null) {
+                throw VmFilesException(
+                    "This file is larger than 500 KB, so it must " +
+                    "travel via Google Drive — but the bridge script " +
+                    "is not set up yet. Finish the Bridge Setup in " +
+                    "Settings, then try again. It will not be sent " +
+                    "over Firebase.")
+            }
             onStatus("via Google Drive")
             uploadViaDrive(ctx, path, size, sha256, openStream, overwrite,
                 onProgress)

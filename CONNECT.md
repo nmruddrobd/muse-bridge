@@ -97,9 +97,18 @@ allows 3 tries, and approves only that exact tap.
 Password fields refuse plain text. Bridge OFF disables everything.
 
 ## 5. Bulk file transfer (> 500 KB — Google Drive lane)
-To protect Firebase's 10 GB/month free quota, any file **larger than 500 KB**
-must use the encrypted Google Drive bulk lane instead of streaming bytes
-through SSH/Firebase:
+**Hard rule (owner, 2026-12-18): a file larger than 500 KB is a large
+file. In either direction, and in every feature (bulk transfer, Muse
+manager, app updates, project/video sync), its bytes must travel via
+the encrypted Google Drive bulk lane — never through SSH/SFTP and
+never through Firebase chunks.** Remember the SSH session itself rides
+Firebase chunk nodes, so copying a large file over SSH *is* sending it
+through Firebase (at ~1.33x size, base64) and burns the 10 GB/month
+free quota; a day of that measured ~800 MB. If the Drive lane is not
+set up or a file's size cannot be confirmed, stop and tell the owner —
+do not fall back to SSH/Firebase for a large or unknown-size file.
+Only known-small files (<= 500 KB) and metadata may use Firebase.
+Phone to caller:
 1. On the phone (via `bridge_warm.py`), compute size + SHA-256 and stream
    the file to `http://127.0.0.1:8766/bulk/feed` with headers
    `X-Bridge-Token`, `X-Bulk-Id`, `X-Bulk-Name`, `X-Bulk-Sha256`, and
@@ -132,9 +141,11 @@ watcher refuses every write to them. Delete from the app always moves the
 file to the quarantine delete folder in the VM, never permanent. If the
 owner generates a new key in the app, save it in the config and restart
 the watcher; the old key then stops working.
-File bytes over 256 KB in Muse manager travel via the same Drive bulk
-lane (enc2 chunks, ack-then-delete); list/search/delta metadata stays on
-Firebase. The watcher needs no Drive credentials: the app mints
+File bytes over 500 KB in Muse manager travel via the same Drive bulk
+lane (enc2 chunks, ack-then-delete) in both directions; if the size
+cannot be confirmed or the bridge script is not set up, the app and
+the watcher refuse with a clear error instead of falling back to
+Firebase chunks. List/search/delta metadata stays on Firebase. The watcher needs no Drive credentials: the app mints
 single-file resumable upload URLs (drive_init is owner-only) and the
 watcher only PUTs ciphertext to them, or pulls shared chunks like
 bulk_pull.py.

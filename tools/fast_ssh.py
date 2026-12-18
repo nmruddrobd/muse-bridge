@@ -16,6 +16,12 @@ Speed design (2026-12-14, goal: beat fresh Tailscale SSH ~5.3s):
   snapshot can never deliver a byte twice.
 - Chunk nodes are parsed as both JSON array and object: RTDB
   returns purely numeric keys as an array ([null, chunk]).
+- Consumed chunks are pruned during the session (receiver deletes
+  what it already delivered, in batches), so an SSE reconnect
+  snapshot stays tiny instead of re-downloading the whole session
+  and burning Firebase quota. The phone prunes c/<seq> the same
+  way; old peers are unaffected because neither side ever re-reads
+  a delivered chunk.
 
 Usage: fast_ssh.py [command...]
 """
@@ -165,6 +171,8 @@ class FastSocket:
         self.base = base
         self.seq = 0
         self.pseq = 0
+        self.pruned_pseq = 0
+        self._pruning = False
         self.buf = bytearray()
         self.pending = {}
         self.lock = threading.Lock()
@@ -176,6 +184,10 @@ class FastSocket:
         threading.Thread(target=self._stream, daemon=True).start()
         threading.Thread(target=self._poll, daemon=True).start()
 
+    # Prune consumed p/<seq> chunks in batches of this many, so a
+    # reconnect snapshot holds at most a batch, not the session.
+    PRUNE_EVERY = 8
+
     def _deliver(self, seq, raw):
         with self.lock:
             if seq <= self.pseq or seq in self.pending:
@@ -185,6 +197,38 @@ class FastSocket:
                 chunk = decrypt(self.pending.pop(self.pseq + 1))
                 self.buf += chunk
                 self.pseq += 1
+        self._maybe_prune()
+
+    def _maybe_prune(self):
+        with self.lock:
+            if self._pruning or \
+                    self.pseq - self.pruned_pseq < self.PRUNE_EVERY:
+                return
+            self._pruning = True
+            upto = self.pseq
+        threading.Thread(target=self._prune, args=(upto,),
+                         daemon=True).start()
+
+    def _prune(self, upto):
+        ok = False
+        try:
+            with self.lock:
+                start = self.pruned_pseq + 1
+            if start <= upto:
+                # One multi-path PATCH deletes the whole batch;
+                # null values delete keys in RTDB.
+                http("PATCH", f"{self.base}/p.json",
+                     {str(i): None for i in range(start, upto + 1)})
+                with self.lock:
+                    self.pruned_pseq = max(self.pruned_pseq, upto)
+                ok = True
+        except Exception:
+            pass  # retried on a later chunk; never blocks delivery
+        finally:
+            with self.lock:
+                self._pruning = False
+        if ok and self.alive:
+            self._maybe_prune()  # more may have piled up meanwhile
 
     def _stream(self):
         # One dedicated connection per attempt (never the shared

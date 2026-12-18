@@ -46,6 +46,10 @@ class BridgeService : Service() {
     private var socket: Socket? = null
     private var lastCallerSeq = 0
     private var phoneSeq = 0
+    // Consumed caller chunks already deleted from Firebase during
+    // the session (see maybePruneCallerChunks).
+    private var prunedCallerSeq = 0
+    private var pruneInFlight = false
     private val outBuffer = ByteArrayOutputStream()
     @Volatile private var socketAlive = false
     @Volatile private var lastActivityMs = 0L
@@ -816,6 +820,10 @@ class BridgeService : Service() {
             sessionLabel = req.optString("label", "Muse")
             lastCallerSeq = 0
             phoneSeq = 0
+            synchronized(chunkLock) {
+                prunedCallerSeq = 0
+                pruneInFlight = false
+            }
             lastClosedCheckMs = 0L
             closePending = false
             synchronized(chunkLock) { pendingChunks.clear() }
@@ -955,11 +963,61 @@ class BridgeService : Service() {
                 lastCallerSeq = next
             }
         }
+        maybePruneCallerChunks()
         if (closePending &&
             synchronized(chunkLock) { pendingChunks.isEmpty() }) {
             closePending = false
             setState("Session ended")
             closeSession()
+        }
+    }
+
+    /** Delete caller chunks already delivered to sshd, in batches,
+     *  while the session runs — not only at closeSession. Without
+     *  this, every SSE reconnect re-downloads the whole c node
+     *  snapshot and burns Firebase quota (measured 2026-12-18:
+     *  ~800 MB in a day of long sessions). The caller prunes its
+     *  p/<seq> chunks the same way; neither side ever re-reads a
+     *  delivered chunk, so old peers stay compatible. Pruning is
+     *  best-effort on its own thread and never blocks delivery. */
+    private fun maybePruneCallerChunks() {
+        val base = firebase ?: return
+        val gen = sessionGeneration
+        val upto: Int
+        synchronized(chunkLock) {
+            if (pruneInFlight ||
+                lastCallerSeq - prunedCallerSeq < PRUNE_EVERY) return
+            pruneInFlight = true
+            upto = lastCallerSeq
+        }
+        thread(name = "bridge-chunk-prune", isDaemon = true) {
+            var ok = false
+            try {
+                val from = synchronized(chunkLock) { prunedCallerSeq } + 1
+                if (from <= upto && gen == sessionGeneration) {
+                    // One multi-path PATCH deletes the whole batch;
+                    // null values delete keys in RTDB.
+                    val body = JSONObject()
+                    for (i in from..upto) body.put(i.toString(),
+                        JSONObject.NULL)
+                    if (httpJson("PATCH", "$base/c.json",
+                            body.toString()) != null &&
+                        gen == sessionGeneration) {
+                        synchronized(chunkLock) {
+                            if (upto > prunedCallerSeq) {
+                                prunedCallerSeq = upto
+                            }
+                        }
+                        ok = true
+                    }
+                }
+            } catch (_: Exception) {
+                // Retried on a later chunk; delivery is unaffected.
+            } finally {
+                synchronized(chunkLock) { pruneInFlight = false }
+            }
+            // More may have accumulated while pruning.
+            if (ok && gen == sessionGeneration) maybePruneCallerChunks()
         }
     }
 
@@ -1170,6 +1228,10 @@ class BridgeService : Service() {
     }
 
     companion object {
+        // Prune consumed session chunks in batches of this many, so
+        // a reconnect snapshot holds at most a batch, not the
+        // whole session.
+        const val PRUNE_EVERY = 8
         const val CHANNEL = "bridge"
         const val NOTIF_ID = 42
         const val ACTION_STOP = "com.musebridge.STOP"

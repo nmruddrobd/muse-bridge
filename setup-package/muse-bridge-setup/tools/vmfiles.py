@@ -37,7 +37,10 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 VERSION = 1
 READ_CAP = 262144          # 256 KB per read
 DOWNLOAD_CHUNK_CAP = 49152  # 48 KB raw per download_chunk (b64 + enc1 fits)
-EDIT_CAP = 1024 * 1024     # 1 MB
+# Owner rule: a file over 500 KB is a large file; its bytes travel via
+# the Drive lane only, never through Firebase chunks (either way).
+FIREBASE_FILE_CAP = 500 * 1024
+EDIT_CAP = FIREBASE_FILE_CAP  # edit content rides Firebase too
 STAT_SHA_CAP = 50 * 1024 * 1024
 LIST_CAP = 1000
 TS_WINDOW = 120            # seconds, both directions
@@ -504,9 +507,17 @@ class Watcher:
                      DOWNLOAD_CHUNK_CAP)
         result = self._read_slice(path, int(params.get("offset") or 0), length)
         result.pop("_target")
+        if result["size"] > FIREBASE_FILE_CAP:
+            # Refuse before any byte leaves: large files use the
+            # Drive lane (drive_download), never Firebase chunks.
+            raise OpError("large_file_drive_lane")
         return result
 
     def op_upload_begin(self, path: str, params: dict) -> dict:
+        if int(params.get("size") or 0) > FIREBASE_FILE_CAP:
+            # Large files arrive via the Drive lane
+            # (drive_upload_commit), never Firebase chunks.
+            raise OpError("large_file_drive_lane")
         self.resolve(path)  # validate destination early
         tmp_dir = self.state_dir / "tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -531,7 +542,11 @@ class Watcher:
         with open(up["tmp"], "r+b") as fh:
             fh.seek(int(params.get("offset") or 0))
             fh.write(data)
-        return {"received": up["tmp"].stat().st_size}
+        received = up["tmp"].stat().st_size
+        if received > FIREBASE_FILE_CAP:
+            # Declared size lied; stop the Firebase upload here.
+            raise OpError("large_file_drive_lane")
+        return {"received": received}
 
     def op_upload_commit(self, path: str, params: dict) -> dict:
         up = self._upload(params)
