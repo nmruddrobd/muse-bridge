@@ -97,8 +97,34 @@ class FilesActivity : Activity() {
     private fun restorePendingScroll() { // Back/breadcrumb: exact row, no jump
         val (key, pos) = pendingScroll ?: return
         if (key != scrollKey() || entries.isEmpty()) return
-        listView.setSelectionFromTop(pos.first.coerceAtMost(entries.lastIndex), pos.second)
-        if (pos.first < entries.size) pendingScroll = null else maybeLoadNextPage()
+        val target = (pos.first - baseOffset).coerceIn(0, entries.lastIndex)
+        listView.setSelectionFromTop(target, pos.second)
+        if (pos.first >= baseOffset + entries.size) { maybeLoadNextPage(); return }
+        // Do not clear until layout confirms the row is really shown:
+        // clearing synchronously let the following refresh capture
+        // firstVisible=0 and pin the list back to the top.
+        listView.post {
+            val cur = pendingScroll ?: return@post
+            if (cur.first != key) return@post
+            val want = (cur.second.first - baseOffset)
+                .coerceIn(0, entries.lastIndex.coerceAtLeast(0))
+            if (kotlin.math.abs(listView.firstVisiblePosition - want) <= 1) {
+                pendingScroll = null
+            } else {
+                listView.setSelectionFromTop(want, cur.second.second)
+                listView.post {
+                    if (pendingScroll?.first == key &&
+                        kotlin.math.abs(listView.firstVisiblePosition - want) <= 1)
+                        pendingScroll = null
+                }
+            }
+        }
+    }
+    private fun pendingOrCurrentScroll(): Pair<Int, Int> {
+        val pend = pendingScroll
+        if (pend != null && pend.first == scrollKey())
+            return (pend.second.first - baseOffset).coerceAtLeast(0) to pend.second.second
+        return listView.firstVisiblePosition to (listView.getChildAt(0)?.top ?: 0)
     }
     private var lastCrumbPath: String? = null
     private var searchOpen = false
@@ -501,7 +527,15 @@ class FilesActivity : Activity() {
             }
             setOnScrollListener(object : AbsListView.OnScrollListener {
                 override fun onScrollStateChanged(
-                    view: AbsListView?, state: Int) {}
+                    view: AbsListView?, state: Int) {
+                    if (state == AbsListView.OnScrollListener.SCROLL_STATE_IDLE &&
+                        searchResults == null && entries.isNotEmpty() &&
+                        pendingScroll?.first != scrollKey()) {
+                        scrollMemory.save(scrollKey(),
+                            baseOffset + listView.firstVisiblePosition,
+                            listView.getChildAt(0)?.top ?: 0)
+                    }
+                }
                 override fun onScroll(view: AbsListView?, first: Int,
                                       visible: Int, count: Int) {
                     if (searchResults != null) return
@@ -648,7 +682,7 @@ class FilesActivity : Activity() {
                 if (notifyList) adapter.notifyDataSetChanged()
                 // Rows exist but viewport may sit past the end after a
                 // window trim/refresh: pull it back into range.
-                if (adapter.count > 0 &&
+                if (pendingScroll == null && adapter.count > 0 &&
                     listView.firstVisiblePosition >= adapter.count) {
                     listView.setSelection(0)
                 }
@@ -995,7 +1029,8 @@ class FilesActivity : Activity() {
     // -------------------------------------------------------------- loading --
 
     private fun navigateTo(target: String) {
-        if (searchResults == null && entries.isNotEmpty()) scrollMemory.save(scrollKey(),
+        if (searchResults == null && entries.isNotEmpty() &&
+            pendingScroll?.first != scrollKey()) scrollMemory.save(scrollKey(),
             baseOffset + listView.firstVisiblePosition, listView.getChildAt(0)?.top ?: 0)
         path = target
         searchResults = null
@@ -1214,8 +1249,7 @@ class FilesActivity : Activity() {
      *  later pages stay, and the ListView keeps its scroll. */
     private fun applyFirstPage(firstPage: List<Entry>, newTotal: Int,
                                newEtag: String? = null) {
-        val firstVisible = listView.firstVisiblePosition
-        val topOffset = listView.getChildAt(0)?.top ?: 0
+        val (firstVisible, topOffset) = pendingOrCurrentScroll()
         val oldByPath = entries.associateBy { it.fullPath }
         changedPaths.clear()
         for (e in firstPage) {
@@ -1268,8 +1302,7 @@ class FilesActivity : Activity() {
     private fun applyDelta(added: List<Entry>, removed: List<String>,
                            changed: List<Entry>, newTotal: Int,
                            newEtag: String?) {
-        val firstVisible = listView.firstVisiblePosition
-        val topOffset = listView.getChildAt(0)?.top ?: 0
+        val (firstVisible, topOffset) = pendingOrCurrentScroll()
         changedPaths.clear()
         if (removed.isNotEmpty()) {
             val gone = removed.toSet()
