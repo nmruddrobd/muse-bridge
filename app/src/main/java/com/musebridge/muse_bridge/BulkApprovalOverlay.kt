@@ -31,7 +31,8 @@ object BulkApprovalOverlay {
         sizeLabel: String,
         shaShort: String,
         metered: Boolean,
-        actionLabel: String = "encrypted Drive upload"
+        actionLabel: String = "encrypted Drive upload",
+        titleLabel: String = "Muse is requesting a file from your phone"
     ) {
         main.post {
             dismissLocked()
@@ -57,7 +58,7 @@ object BulkApprovalOverlay {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             }
             val title = TextView(service).apply {
-                text = "Muse wants $fileName ($sizeLabel)"
+                text = titleLabel
                 setTextColor(p.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -65,7 +66,7 @@ object BulkApprovalOverlay {
             }
             val sub = TextView(service).apply {
                 val net = if (metered) " · Mobile data" else ""
-                text = "Allow $actionLabel? SHA: $shaShort…$net"
+                text = "$fileName ($sizeLabel)\nAllow $actionLabel? SHA: $shaShort…$net"
                 setTextColor(p.textDim)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setPadding(0, 0, 0, dp(12))

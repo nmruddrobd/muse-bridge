@@ -145,7 +145,9 @@ object BulkTransfer {
 
         fbPut("$base/state.json", "\"pending\"")
         val approved = try {
-            awaitApproval(ctx, transferId, fileName, totalSize, totalSha256.take(12), metered)
+            awaitApproval(
+                ctx, transferId, fileName, totalSize, totalSha256.take(12), metered,
+                titleLabel = "Muse is requesting a file from your phone")
         } catch (e: Exception) {
             endTransfer()
             throw e
@@ -279,7 +281,8 @@ object BulkTransfer {
         totalSize: Long,
         shaShort: String,
         metered: Boolean,
-        actionLabel: String = "encrypted Drive upload"
+        actionLabel: String = "encrypted Drive upload",
+        titleLabel: String = "Muse is requesting a file from your phone"
     ): Boolean {
         if (Store.get(ctx, "bulk_auto_approve") == "1" ||
             System.currentTimeMillis() < approvedUntilMs) {
@@ -294,7 +297,9 @@ object BulkTransfer {
         try {
             if (acc != null) {
                 // Accessibility ON: show in-app/overlay card, keep phone notification OFF.
-                BulkApprovalOverlay.show(acc, transferId, fileName, sizeLabel, shaShort, metered, actionLabel)
+                BulkApprovalOverlay.show(
+                    acc, transferId, fileName, sizeLabel, shaShort, metered,
+                    actionLabel, titleLabel)
             } else {
                 // Accessibility OFF: fall back to high-priority phone notification.
                 if (nm.getNotificationChannel(APPROVAL_CHANNEL) == null) {
@@ -347,8 +352,13 @@ object BulkTransfer {
                 val notif = Notification.Builder(ctx, APPROVAL_CHANNEL)
                     .setSmallIcon(R.drawable.ic_bridge_notif)
                     .setColor(Color.rgb(45, 212, 191))
-                    .setContentTitle("Muse wants $fileName ($sizeLabel)")
-                    .setContentText("Allow $actionLabel? SHA: $shaShort…$note")
+                    .setContentTitle(titleLabel)
+                    .setContentText(
+                        "$fileName ($sizeLabel) — Allow $actionLabel? " +
+                            "SHA: $shaShort…$note")
+                    .setStyle(Notification.BigTextStyle().bigText(
+                        "$fileName ($sizeLabel)\nAllow $actionLabel? " +
+                            "SHA: $shaShort…$note"))
                     .setCategory(Notification.CATEGORY_MESSAGE)
                     .setDefaults(Notification.DEFAULT_ALL)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)

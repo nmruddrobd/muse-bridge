@@ -237,9 +237,12 @@ object PushReceiver {
             val action = if (req.kind == "apk")
                 "APK install via encrypted Drive download"
             else "encrypted Drive download to phone"
+            val title = if (req.kind == "apk")
+                "Muse is sending you an app update"
+            else "Muse is sending you a file"
             val approved = BulkTransfer.awaitApproval(
                 ctx, req.nonce, req.name, req.size, req.sha256.take(12),
-                isMetered(ctx), action)
+                isMetered(ctx), action, title)
             if (!approved) {
                 writeState(base, token, req, "denied")
                 throw PushException("approval", "denied_or_timeout")
