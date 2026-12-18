@@ -50,7 +50,7 @@ SECRET_PATTERNS = (
     "*.env", "*secret*", "*token*", "*credential*",
     "*.key", "*.pem", "*.keystore", "*.jks",
 )
-READ_OPS = {"list", "stat", "read", "download_chunk", "search"}
+READ_OPS = {"list", "stat", "read", "download_chunk", "search", "delta"}
 SEARCH_SKIP_DIRS = {".venv", "node_modules", ".git", "__pycache__", ".cache"}
 SEARCH_TIME_BUDGET = 20  # seconds per search walk
 PRELOAD_SUBDIRS = 20
@@ -198,11 +198,44 @@ class Watcher:
         entries.sort(key=lambda e: (not e["dir"], e["name"].lower()))
         return entries
 
-    def op_list(self, path: str, params: dict) -> dict:
+    @staticmethod
+    def _as_int(value) -> int:
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError):
+            return -1  # never matches a real size/mtime: counts changed
+
+    @staticmethod
+    def _show_hidden(params: dict) -> bool:
+        # Default hidden: secret entries and dotfiles stay out of the
+        # list until the user taps the eye toggle in the app.
+        value = params.get("show_hidden")
+        return value is True or value == 1 or value == "true"
+
+    @staticmethod
+    def _visible(entry: dict, show_hidden: bool) -> bool:
+        return show_hidden or not (
+            entry.get("secret") or entry["name"].startswith("."))
+
+    @staticmethod
+    def _page_etag(page: list, total: int, show_hidden: bool = False) -> str:
+        """Fingerprint of one page; the app stores it and later asks
+        delta whether anything changed, costing almost no payload."""
+        lines = [f"total={total}", f"show_hidden={1 if show_hidden else 0}"]
+        for e in page:
+            lines.append(f"{e['name']}|{1 if e['dir'] else 0}|"
+                         f"{e['size']}|{e['mtime']}")
+        return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+    def _page(self, path: str, params: dict):
+        """Sorted page of a folder, shared by list and delta so both
+        always agree on ordering and pagination."""
         target = self.resolve(path)
         if not target.is_dir():
             raise OpError("not_a_directory")
-        entries = self._list_entries(target, path)
+        show_hidden = self._show_hidden(params)
+        entries = [e for e in self._list_entries(target, path)
+                   if self._visible(e, show_hidden)]
         sort = str(params.get("sort") or "name")
         if sort == "date":
             entries.sort(key=lambda e: (not e["dir"], -e["mtime"],
@@ -223,8 +256,25 @@ class Watcher:
         limit = max(1, min(limit, 500))
         total = len(entries)
         page = entries[offset:offset + limit]
+        return target, page, total, offset, limit, show_hidden
+
+    def _storage(self) -> dict:
+        """VM home filesystem usage for the app header (total/used/free
+        bytes). One statvfs call, cheap enough for every list/delta."""
+        try:
+            usage = shutil.disk_usage(self.root)
+            return {"total": usage.total, "used": usage.used,
+                    "free": usage.free}
+        except OSError:
+            return {"total": 0, "used": 0, "free": 0}
+
+    def op_list(self, path: str, params: dict) -> dict:
+        target, page, total, offset, limit, show_hidden = \
+            self._page(path, params)
         result = {"path": path, "entries": page, "total": total,
                   "offset": offset, "limit": limit,
+                  "etag": self._page_etag(page, total, show_hidden),
+                  "storage": self._storage(),
                   "truncated": offset + len(page) < total}
         if int(params.get("depth") or 1) >= 2 and offset == 0:
             # Preload: first-level subfolder lists in the same round trip,
@@ -237,15 +287,54 @@ class Watcher:
                     sub = self._list_entries(target / e["name"], sub_path)
                 except OSError:
                     continue
-                children[e["name"]] = sub[:200]
+                children[e["name"]] = [x for x in sub
+                                       if self._visible(x, show_hidden)][:200]
             result["children"] = children
         return result
+
+    def op_delta(self, path: str, params: dict) -> dict:
+        """Delta sync for one loaded page: the app says what it has
+        (etag first, manifest if changed) and only the changes come
+        back, so refresh never re-ships or re-renders the whole page."""
+        _target, page, total, offset, limit, show_hidden = \
+            self._page(path, params)
+        etag = self._page_etag(page, total, show_hidden)
+        if str(params.get("etag") or "") == etag:
+            return {"unchanged": True, "etag": etag, "total": total,
+                    "storage": self._storage()}
+        manifest = params.get("manifest")
+        if not isinstance(manifest, list):
+            # No manifest to diff against: full page, like list.
+            return {"unchanged": False, "etag": etag, "total": total,
+                    "storage": self._storage(),
+                    "path": path, "entries": page, "offset": offset,
+                    "limit": limit,
+                    "truncated": offset + len(page) < total}
+        have = {}
+        for item in manifest[:1000]:
+            if isinstance(item, dict) and isinstance(item.get("name"), str):
+                have[item["name"]] = item
+        current = {e["name"]: e for e in page}
+        added, changed = [], []
+        for entry in page:
+            old = have.get(entry["name"])
+            if old is None:
+                added.append(entry)
+            elif (bool(old.get("dir")) != entry["dir"]
+                    or self._as_int(old.get("size")) != entry["size"]
+                    or self._as_int(old.get("mtime")) != entry["mtime"]):
+                changed.append(entry)
+        removed = [name for name in have if name not in current]
+        return {"unchanged": False, "etag": etag, "total": total,
+                "storage": self._storage(),
+                "added": added, "removed": removed, "changed": changed}
 
     def op_search(self, path: str, params: dict) -> dict:
         query = str(params.get("query") or "").strip().lower()
         if not query:
             raise OpError("bad_query")
         cap = max(1, min(int(params.get("max") or 200), 500))
+        show_hidden = self._show_hidden(params)
         root = self.resolve(path)
         if not root.is_dir():
             raise OpError("not_a_directory")
@@ -270,6 +359,10 @@ class Watcher:
                 if is_dir and child.name in SEARCH_SKIP_DIRS:
                     continue
                 rel = self.rel(child)
+                hidden = is_secret(rel) or any(
+                    part.startswith(".") for part in rel.split("/"))
+                if hidden and not show_hidden:
+                    continue  # do not descend into hidden folders either
                 if query in child.name.lower():
                     try:
                         st = child.stat()

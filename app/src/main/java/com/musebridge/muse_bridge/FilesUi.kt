@@ -11,6 +11,8 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,7 +50,194 @@ object FilesUi {
         size < 1024 -> "$size B"
         size < 1024 * 1024 -> "%.1f KB".format(size / 1024.0)
         size < 1024L * 1024 * 1024 -> "%.1f MB".format(size / 1048576.0)
-        else -> "%.2f GB".format(size / 1073741824.0)
+        size < 1024L * 1024 * 1024 * 1024 ->
+            "%.1f GB".format(size / 1073741824.0)
+        else -> "%.2f TB".format(size / 1099511627776.0)
+    }
+
+    /** VM storage from watcher list/delta results:
+     *  storage:{total,used,free} in bytes (any field may be absent). */
+    data class StorageInfo(val total: Long, val used: Long, val free: Long)
+
+    fun parseStorage(result: JSONObject?): StorageInfo? {
+        val o = result?.optJSONObject("storage") ?: return null
+        val total = o.optLong("total", -1)
+        var used = o.optLong("used", -1)
+        var free = o.optLong("free", -1)
+        if (used < 0 && total >= 0 && free >= 0) used = total - free
+        if (free < 0 && total >= 0 && used >= 0) free = total - used
+        if (total < 0 && used < 0 && free < 0) return null
+        return StorageInfo(total, used, free)
+    }
+
+    /** Compact top-bar size text, e.g. "12.4 GB free". */
+    fun fmtStorage(info: StorageInfo?): String? = when {
+        info == null -> null
+        info.free >= 0 -> "${fmtSize(info.free)} free"
+        info.used >= 0 && info.total > 0 ->
+            "${fmtSize(info.used)} / ${fmtSize(info.total)}"
+        info.total >= 0 -> fmtSize(info.total)
+        else -> null
+    }
+
+    /** Soft rounded icon button for the compact action row. */
+    fun iconButton(activity: Activity, icon: String, description: String,
+                   onClick: () -> Unit): TextView {
+        val p = Ui.palette(activity)
+        return TextView(activity).apply {
+            text = icon
+            textSize = Ui.sp(activity, 17f)
+            gravity = Gravity.CENTER
+            contentDescription = description
+            setTextColor(p.accent)
+            background = Ui.rounded(activity, p.surface, 12, p.surfaceStroke)
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.cdp(activity, 36), Ui.cdp(activity, 36)).apply {
+                setMargins(Ui.cdp(activity, 2), Ui.cdp(activity, 3),
+                    Ui.cdp(activity, 2), Ui.cdp(activity, 3))
+            }
+            isClickable = true
+            setOnClickListener { onClick() }
+            setOnLongClickListener {
+                Toast.makeText(activity, contentDescription,
+                    Toast.LENGTH_SHORT).show()
+                true
+            }
+        }
+    }
+
+    /** Subtle pill container (status dot + account, current crumb). */
+    fun pill(activity: Activity, fill: Int? = null): LinearLayout {
+        val p = Ui.palette(activity)
+        return LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.rounded(activity, fill ?: p.surface, 999,
+                p.surfaceStroke)
+            setPadding(Ui.cdp(activity, 9), Ui.cdp(activity, 3),
+                Ui.cdp(activity, 10), Ui.cdp(activity, 3))
+        }
+    }
+
+    /** One top-bar action; icon/label are providers so stateful
+     *  actions (hide toggle, sort mode) always show current values,
+     *  in the row and in the overflow menu alike. Lower priority
+     *  number = kept in the row longer on narrow screens. */
+    data class BarAction(
+        val icon: () -> String, val label: () -> String,
+        val priority: Int, val action: () -> Unit
+    )
+
+    /** Responsive icon action row: as many buttons as fit stay in
+     *  one line (highest priority first), the rest move behind a
+     *  right-side › arrow that opens them vertically as an
+     *  app-styled bottom sheet (icon + label rows). Trailing views
+     *  (loading spinner + size text) are always visible on the
+     *  right. Recomputed in onMeasure, so rotation/resize and
+     *  size-text changes re-fit automatically. */
+    class OverflowBar(
+        private val activity: Activity,
+        private val actions: List<BarAction>,
+        private val trailing: List<View>
+    ) : LinearLayout(activity) {
+
+        private val buttons = actions.map { a ->
+            iconButton(activity, a.icon(), a.label(), a.action)
+        }
+        private val overflowButton =
+            iconButton(activity, "›", "More actions") { showOverflow() }
+        private var overflowed: List<BarAction> = emptyList()
+
+        init {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.cdp(activity, 10), 0, Ui.cdp(activity, 10), 0)
+            buttons.forEach { addView(it) }
+            overflowButton.visibility = GONE
+            addView(overflowButton)
+            addView(View(activity).apply {
+                layoutParams = LayoutParams(0, 1, 1f)
+            })
+            trailing.forEach { addView(it) }
+        }
+
+        /** Refresh stateful icon/labels in place (hide toggle, sort). */
+        fun refreshLabels() {
+            actions.forEachIndexed { i, a ->
+                buttons[i].text = a.icon()
+                buttons[i].contentDescription = a.label()
+            }
+        }
+
+        private fun showOverflow() {
+            if (overflowed.isEmpty()) return
+            bottomSheet(activity, "More actions", null,
+                overflowed.map { a ->
+                    MenuItem(a.icon(), a.label(), action = a.action)
+                })
+        }
+
+        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+            val available = MeasureSpec.getSize(widthSpec)
+            if (available > 0) fit(available)
+            super.onMeasure(widthSpec, heightSpec)
+        }
+
+        private fun outerWidth(view: View): Int {
+            val lp = view.layoutParams as? MarginLayoutParams
+            return view.measuredWidth + (lp?.leftMargin ?: 0) +
+                (lp?.rightMargin ?: 0)
+        }
+
+        private fun fit(available: Int) {
+            // Reserve the trailing spinner + size first: always visible.
+            // Clear any earlier narrow-screen cap before measuring, so
+            // rotating back to a wider screen restores the full text.
+            (trailing.lastOrNull() as? TextView)?.let {
+                if (it.maxWidth != Int.MAX_VALUE) it.maxWidth = Int.MAX_VALUE
+            }
+            var trailingWidth = 0
+            for (view in trailing) {
+                view.measure(
+                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+                trailingWidth += outerWidth(view)
+            }
+            // On very narrow screens cap the size text (it ellipsizes)
+            // so at least the arrow and top-priority icons still fit.
+            val trailingCap = available * 55 / 100
+            if (trailingWidth > trailingCap) {
+                val last = trailing.lastOrNull() as? TextView
+                if (last != null) {
+                    val others = trailingWidth - outerWidth(last)
+                    val maxW = (trailingCap - others).coerceAtLeast(0)
+                    if (last.maxWidth != maxW) last.maxWidth = maxW
+                    trailingWidth = trailingCap
+                }
+            }
+            val slot = Ui.cdp(activity, 40)  // 36dp button + margins
+            val inner = available - paddingLeft - paddingRight -
+                trailingWidth
+            val maxButtons = (inner / slot).coerceAtLeast(0)
+            val kept: Set<Int> = if (maxButtons >= actions.size) {
+                actions.indices.toSet()
+            } else {
+                // One slot goes to the › arrow itself.
+                val keepCount = (maxButtons - 1).coerceAtLeast(0)
+                actions.indices
+                    .sortedBy { actions[it].priority }
+                    .take(keepCount).toSet()
+            }
+            overflowed = actions.filterIndexed { i, _ -> i !in kept }
+            buttons.forEachIndexed { i, button ->
+                val want = if (i in kept) VISIBLE else GONE
+                if (button.visibility != want) button.visibility = want
+            }
+            val arrowWant = if (overflowed.isEmpty()) GONE else VISIBLE
+            if (overflowButton.visibility != arrowWant) {
+                overflowButton.visibility = arrowWant
+            }
+        }
     }
 
     fun fmtDate(mtime: Long): String =
