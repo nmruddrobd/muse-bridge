@@ -27,6 +27,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
@@ -38,7 +39,7 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-/** 📁 Muse manager — browse and manage the connected Muse account's VM
+/** Muse manager — browse and manage the connected Muse account's VM
  *  files through the watcher (tools/vmfiles.py) in that VM. Secret files
  *  are view/download only (watcher enforces it); delete is quarantine.
  *
@@ -58,7 +59,7 @@ class FilesActivity : Activity() {
 
     // Views (built once; render() updates in place, never rebuilds the
     // list, so scroll position survives refreshes).
-    private lateinit var statusDot: TextView
+    private lateinit var statusDot: View
     private lateinit var accountLabel: TextView
     private lateinit var spinner: ProgressBar
     private lateinit var crumbScroll: HorizontalScrollView
@@ -175,7 +176,7 @@ class FilesActivity : Activity() {
     /** Back = selection/search first, then one folder up, then exit.
      *  targetSdk 36 predictive back bypasses onBackPressed, so the
      *  OnBackInvokedCallback below is the real path on Android 13+;
-     *  the ← arrow routes here too. */
+     *  the system back routes here too. */
     private fun handleBack() {
         when {
             selecting -> { selecting = false; selected.clear(); render() }
@@ -188,6 +189,15 @@ class FilesActivity : Activity() {
             path.isNotEmpty() -> navigateTo(path.substringBeforeLast('/', ""))
             else -> finish()
         }
+    }
+
+    /** Top-left Home: VM root from anywhere; at root, exit manager. */
+    private fun goHome() { if (path.isEmpty()) finish() else navigateTo("") }
+
+    /** Action-row Back: one folder up, hidden at root. System Back
+     *  keeps its selection/search-first behaviour. */
+    private fun folderBack() {
+        if (path.isNotEmpty()) navigateTo(path.substringBeforeLast('/', ""))
     }
 
     private fun registerBackCallback() {
@@ -252,7 +262,7 @@ class FilesActivity : Activity() {
     }
 
     private fun setupMessage(key: String): String =
-        "Please set up the VM files watcher so I can use 📁 Muse manager " +
+        "Please set up the VM files watcher so I can use Muse manager " +
         "in the Muse Bridge app:\n" +
         "1. Take tools/vmfiles.py from the Muse Bridge setup package.\n" +
         "2. Save ~/workspace/vmfiles/config.json (mode 600) with fields " +
@@ -305,7 +315,7 @@ class FilesActivity : Activity() {
             setPadding(0, statusH, 0, 0)
         }
 
-        // Slim top bar: [←] 📁 Muse manager   (● account pill)
+        // Slim top bar: [Home] folder-icon Muse manager (account pill)
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -315,17 +325,19 @@ class FilesActivity : Activity() {
                 Ui.cdp(this@FilesActivity, 12),
                 Ui.cdp(this@FilesActivity, 3))
         }
-        top.addView(FilesUi.iconButton(this, "←", "Back") { handleBack() }
-            .apply {
-                textSize = Ui.sp(this@FilesActivity, 20f)
+        top.addView(FilesUi.iconButton(this, R.drawable.ic_vm_home,
+            "Home") { goHome() }.apply {
                 layoutParams = LinearLayout.LayoutParams(
                     Ui.cdp(this@FilesActivity, 38),
                     Ui.cdp(this@FilesActivity, 38)).apply {
                     setMargins(0, 0, Ui.cdp(this@FilesActivity, 8), 0)
                 }
             })
+        top.addView(FilesUi.iconView(this, R.drawable.ic_vm_folder, 22)
+            .apply { (layoutParams as LinearLayout.LayoutParams)
+                .setMargins(0, 0, Ui.cdp(this@FilesActivity, 7), 0) })
         top.addView(TextView(this).apply {
-            text = "📁 Muse manager"
+            text = "Muse manager"
             textSize = Ui.sp(this@FilesActivity, 17f)
             setTextColor(p.text)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
@@ -333,10 +345,13 @@ class FilesActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        statusDot = TextView(this).apply {
-            text = "⚪"
-            textSize = Ui.sp(this@FilesActivity, 11f)
-            setPadding(0, 0, Ui.cdp(this@FilesActivity, 5), 0)
+        statusDot = View(this).apply {
+            background = Ui.rounded(this@FilesActivity, p.textDim, 999)
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.cdp(this@FilesActivity, 9),
+                Ui.cdp(this@FilesActivity, 9)).apply {
+                setMargins(0, 0, Ui.cdp(this@FilesActivity, 6), 0)
+            }
         }
         accountLabel = TextView(this).apply {
             text = VmFilesClient.displayName(this@FilesActivity)
@@ -368,7 +383,7 @@ class FilesActivity : Activity() {
         page.addView(crumbScroll)
 
         // Icon-only action row, responsive: buttons that do not fit
-        // on narrow screens move behind a › arrow (vertical menu);
+        // on narrow screens move behind a chevron arrow (vertical menu);
         // priority keeps search, hide toggle and refresh in the row.
         // Right side: [spinner] size, always visible, space reserved
         // so the row never jumps.
@@ -390,7 +405,9 @@ class FilesActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         actionBar = FilesUi.OverflowBar(this, listOf(
-            FilesUi.BarAction({ "🔍" }, { "Search" }, 0) {
+            FilesUi.BarAction({ R.drawable.ic_vm_back }, { "Back" }, 0,
+                { folderBack() }, visible = { path.isNotEmpty() }),
+            FilesUi.BarAction({ R.drawable.ic_vm_search }, { "Search" }, 1) {
                 searchOpen = !searchOpen
                 if (!searchOpen) {
                     searchResults = null; searchQuery = ""
@@ -399,19 +416,20 @@ class FilesActivity : Activity() {
                 render()
                 if (searchOpen) searchBox.requestFocus()
             },
-            FilesUi.BarAction({ "＋" }, { "New folder" }, 3) { newFolder() },
-            FilesUi.BarAction({ "⬆" }, { "Upload" }, 4) { pickUpload() },
-            FilesUi.BarAction({ "📱" }, { "Phone folders" }, 5) {
+            FilesUi.BarAction({ R.drawable.ic_vm_folder_plus }, { "New folder" }, 4) { newFolder() },
+            FilesUi.BarAction({ R.drawable.ic_vm_upload }, { "Upload" }, 5) { pickUpload() },
+            FilesUi.BarAction({ R.drawable.ic_vm_phone }, { "Phone folders" }, 6) {
                 openPicker(emptyList(), false)
             },
-            FilesUi.BarAction({ "↻" }, { "Refresh" }, 2) {
+            FilesUi.BarAction({ R.drawable.ic_vm_refresh }, { "Refresh" }, 3) {
                 cache.remove(path); refresh()
             },
-            FilesUi.BarAction({ "⇅" }, { "Sort: $sortMode" }, 6) { sortMenu() },
+            FilesUi.BarAction({ R.drawable.ic_vm_sort }, { "Sort: $sortMode" }, 7) { sortMenu() },
             FilesUi.BarAction(
-                { if (showHidden) "👁" else "🙈" },
+                { if (showHidden) R.drawable.ic_vm_eye
+                  else R.drawable.ic_vm_eye_off },
                 { if (showHidden) "Hidden files shown"
-                  else "Hidden files hidden" }, 1) { toggleHidden() }
+                  else "Hidden files hidden" }, 2) { toggleHidden() }
         ), listOf(spinner, infoLine))
         page.addView(actionBar)
         page.addView(View(this).apply {
@@ -460,7 +478,7 @@ class FilesActivity : Activity() {
                 Ui.cdp(this@FilesActivity, 12),
                 Ui.cdp(this@FilesActivity, 4))
             addView(searchBox)
-            addView(iconAction("✕", "Clear search") {
+            addView(iconAction(R.drawable.ic_vm_close, "Clear search") {
                 searchResults = null; searchQuery = ""; searchError = null
                 searchOpen = false; searchBox.setText(""); render()
             })
@@ -552,8 +570,8 @@ class FilesActivity : Activity() {
         setContentView(page)
     }
 
-    private fun iconAction(icon: String, description: String,
-                           onClick: () -> Unit): TextView =
+    private fun iconAction(icon: Int, description: String,
+                           onClick: () -> Unit): ImageView =
         FilesUi.iconButton(this, icon, description, onClick)
 
     private fun renderBreadcrumb() {
@@ -583,11 +601,8 @@ class FilesActivity : Activity() {
         crumb("VM home", "", segments.isEmpty())
         var acc = ""
         segments.forEachIndexed { i, seg ->
-            crumbRow.addView(TextView(this).apply {
-                text = "›"
-                textSize = Ui.sp(this@FilesActivity, 13.5f)
-                setTextColor(p.textDim)
-            })
+            crumbRow.addView(FilesUi.iconView(this,
+                R.drawable.ic_vm_chevron_right, 14, p.textDim))
             acc = if (acc.isEmpty()) seg else "$acc/$seg"
             crumb(seg, acc, i == segments.lastIndex)
         }
@@ -599,11 +614,11 @@ class FilesActivity : Activity() {
     private fun render(notifyList: Boolean = true) {
         if (!::listView.isInitialized) return
         val p = Ui.palette(this)
-        statusDot.text = when (online) {
-            true -> "🟢"
-            false -> "🔴"
-            null -> "⚪"
-        }
+        statusDot.background = Ui.rounded(this, when (online) {
+            true -> p.success
+            false -> p.error
+            null -> p.textDim
+        }, 999)
         statusDot.contentDescription = when (online) {
             true -> "Watcher online"
             false -> "Watcher offline"
@@ -661,13 +676,13 @@ class FilesActivity : Activity() {
             hardError -> showMessage { box ->
                 val card = Ui.card(box)
                 Ui.label(card, "Could not load this folder")
-                Ui.text(card, "⚠ ${friendly(listError!!)}", 14f, p.error)
+                Ui.text(card, friendly(listError!!), 14f, p.error)
                 Ui.primaryButton(card, "Retry") { refresh() }
             }
             searchFailed -> showMessage { box ->
                 val card = Ui.card(box)
                 Ui.label(card, "Search failed")
-                Ui.text(card, "⚠ ${friendly(searchError!!)}", 14f, p.error)
+                Ui.text(card, friendly(searchError!!), 14f, p.error)
                 Ui.primaryButton(card, "Retry search") { runSearch() }
             }
             empty -> showMessage { box ->
@@ -691,10 +706,13 @@ class FilesActivity : Activity() {
         }
         // Soft error / status share the count line's neighbour: put
         // them in the info line when present (list stays visible).
+        val softIsError = pageError != null ||
+            (searchResults == null && listError != null &&
+                entries.isNotEmpty())
         val soft = when {
-            pageError != null -> "⚠ Page failed — tap ↻"
+            pageError != null -> "Page failed — tap to retry"
             searchResults == null && listError != null &&
-                entries.isNotEmpty() -> "⚠ ${friendly(listError!!)}"
+                entries.isNotEmpty() -> friendly(listError!!)
             statusLine.isNotEmpty() -> statusLine
             else -> null
         }
@@ -702,7 +720,7 @@ class FilesActivity : Activity() {
             infoLine.text = if (infoLine.text.isEmpty()) soft
                 else "$soft · ${infoLine.text}"
             infoLine.setTextColor(
-                if (soft.startsWith("⚠")) p.error else p.accent)
+                if (softIsError) p.error else p.accent)
             infoLine.isClickable = pageError != null
             infoLine.setOnClickListener {
                 if (pageError != null) { pageError = null; maybeLoadNextPage() }
@@ -751,7 +769,7 @@ class FilesActivity : Activity() {
             "heartbeat). It may not be installed yet, or it stopped. " +
             "Give your Muse the setup message, then check again.")
         if (listError != null) {
-            Ui.text(card, "⚠ ${friendly(listError!!)}", 13.5f,
+            Ui.text(card, friendly(listError!!), 13.5f,
                 Ui.palette(this).error)
         }
         Ui.primaryButton(card, "Copy setup message") {
@@ -792,19 +810,19 @@ class FilesActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        selectionBar.addView(iconAction("⬇", "Download selected") {
+        selectionBar.addView(iconAction(R.drawable.ic_vm_download, "Download selected") {
             batchDownload()
         })
-        selectionBar.addView(iconAction("📋", "Copy selected") {
+        selectionBar.addView(iconAction(R.drawable.ic_vm_copy, "Copy selected") {
             batchCopyMove(move = false)
         })
-        selectionBar.addView(iconAction("📦", "Move selected") {
+        selectionBar.addView(iconAction(R.drawable.ic_vm_move, "Move selected") {
             batchCopyMove(move = true)
         })
-        selectionBar.addView(iconAction("🗑", "Delete selected") {
+        selectionBar.addView(iconAction(R.drawable.ic_vm_trash, "Delete selected") {
             batchDelete()
         })
-        selectionBar.addView(iconAction("✕", "Cancel selection") {
+        selectionBar.addView(iconAction(R.drawable.ic_vm_close, "Cancel selection") {
             selecting = false; selected.clear(); render()
         })
     }
@@ -837,11 +855,12 @@ class FilesActivity : Activity() {
             val p = Ui.palette(this@FilesActivity)
             val row = (convertView as? LinearLayout) ?: buildRow()
             val check = row.getChildAt(0) as CheckBox
-            val icon = row.getChildAt(1) as TextView
-            val texts = row.getChildAt(2) as LinearLayout
+            val icon = row.getChildAt(1) as ImageView
+            val lock = row.getChildAt(2) as ImageView
+            val texts = row.getChildAt(3) as LinearLayout
             val nameView = texts.getChildAt(0) as TextView
             val metaView = texts.getChildAt(1) as TextView
-            val dots = row.getChildAt(3) as TextView
+            val dots = row.getChildAt(4) as ImageView
             row.animate().cancel()
             row.animate().withEndAction(null)
             row.clearAnimation()
@@ -849,13 +868,13 @@ class FilesActivity : Activity() {
             if (skeleton) {
                 // Pulsing placeholder rows while the first page loads.
                 check.visibility = View.GONE
-                icon.text = "▭"
-                icon.setTextColor(p.surfaceStroke)
+                icon.visibility = View.INVISIBLE
+                lock.visibility = View.GONE
                 nameView.text = "▬▬▬▬▬▬▬▬▬▬"
                 nameView.setTextColor(p.surfaceStroke)
                 metaView.text = "▬▬▬▬▬"
                 metaView.setTextColor(p.surfaceStroke)
-                dots.text = ""
+                dots.visibility = View.INVISIBLE
                 row.setBackgroundColor(Color.TRANSPARENT)
                 row.alpha = 0.35f
                 row.animate().alpha(0.9f).setDuration(650)
@@ -874,10 +893,14 @@ class FilesActivity : Activity() {
             check.isChecked = entry.fullPath in selected
             check.setOnClickListener { toggleSelect(entry) }
             // Type icon only — no thumbnail preview downloads in the
-            // list (bandwidth); tapping opens the viewer instead.
+            // list (bandwidth); tapping opens with an external app.
             icon.visibility = View.VISIBLE
-            icon.text = FilesUi.iconFor(entry.name, entry.dir, entry.secret)
-            nameView.text = entry.name + if (entry.secret) "  🔒" else ""
+            icon.setImageResource(FilesUi.iconFor(entry.name, entry.dir,
+                entry.secret))
+            icon.imageTintList =
+                android.content.res.ColorStateList.valueOf(p.accent)
+            lock.visibility = if (entry.secret) View.VISIBLE else View.GONE
+            nameView.text = entry.name
             nameView.setTextColor(p.text)
             metaView.text = buildString {
                 if (searchResults != null) {
@@ -893,7 +916,6 @@ class FilesActivity : Activity() {
                 if (entry.secret) append(" · secret, view only")
             }
             metaView.setTextColor(p.textDim)
-            dots.text = "⋮"
             dots.setOnClickListener { entryMenu(entry) }
             // Rows changed by a background refresh flash briefly.
             row.setBackgroundColor(
@@ -921,11 +943,18 @@ class FilesActivity : Activity() {
             row.addView(CheckBox(this@FilesActivity).apply {
                 isFocusable = false
             })
-            row.addView(TextView(this@FilesActivity).apply {
-                textSize = Ui.sp(this@FilesActivity, 18f)
-                gravity = Gravity.CENTER
-                minWidth = Ui.cdp(this@FilesActivity, 34)
-                setPadding(0, 0, Ui.cdp(this@FilesActivity, 8), 0)
+            row.addView(FilesUi.iconView(this@FilesActivity,
+                R.drawable.ic_vm_file, 34).apply {
+                (layoutParams as LinearLayout.LayoutParams)
+                    .setMargins(0, 0, Ui.cdp(this@FilesActivity, 4), 0)
+                val pad = Ui.cdp(this@FilesActivity, 5)
+                setPadding(pad, pad, pad, pad)
+            })
+            row.addView(FilesUi.iconView(this@FilesActivity,
+                R.drawable.ic_vm_lock, 18, p.error).apply {
+                visibility = View.GONE
+                (layoutParams as LinearLayout.LayoutParams)
+                    .setMargins(0, 0, Ui.cdp(this@FilesActivity, 4), 0)
             })
             val texts = LinearLayout(this@FilesActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -944,13 +973,16 @@ class FilesActivity : Activity() {
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
             row.addView(texts)
-            row.addView(TextView(this@FilesActivity).apply {
-                text = "⋮"
-                textSize = Ui.sp(this@FilesActivity, 19f)
-                setTextColor(p.textDim)
-                gravity = Gravity.CENTER
-                minWidth = Ui.cdp(this@FilesActivity, 38)
-                minHeight = Ui.cdp(this@FilesActivity, 40)
+            row.addView(FilesUi.iconView(this@FilesActivity,
+                R.drawable.ic_vm_dots, 22, p.textDim).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.cdp(this@FilesActivity, 38),
+                    Ui.cdp(this@FilesActivity, 40))
+                setPadding(Ui.cdp(this@FilesActivity, 8),
+                    Ui.cdp(this@FilesActivity, 9),
+                    Ui.cdp(this@FilesActivity, 8),
+                    Ui.cdp(this@FilesActivity, 9))
+                contentDescription = "More"
                 isClickable = true
                 isFocusable = false
             })
@@ -1090,7 +1122,7 @@ class FilesActivity : Activity() {
                 if (entries.isEmpty()) {
                     listError = "Timed out waiting for the watcher."
                 } else {
-                    statusLine = "⚠ Refresh timed out — showing saved list."
+                    statusLine = "Refresh timed out — showing saved list."
                 }
                 render()
             }
@@ -1498,10 +1530,12 @@ class FilesActivity : Activity() {
     }
 
     private fun sortMenu() {
-        FilesUi.bottomSheet(this, "⇅ Sort by", null, listOf(
-            FilesUi.MenuItem("🔤", "Name") { setSort("name") },
-            FilesUi.MenuItem("🕒", "Date, newest first") { setSort("date") },
-            FilesUi.MenuItem("📏", "Size, largest first") { setSort("size") }))
+        FilesUi.bottomSheet(this, "Sort by", null, listOf(
+            FilesUi.MenuItem(R.drawable.ic_vm_sort_name, "Name") { setSort("name") },
+            FilesUi.MenuItem(R.drawable.ic_vm_clock, "Date, newest first") {
+                setSort("date") },
+            FilesUi.MenuItem(R.drawable.ic_vm_ruler, "Size, largest first") {
+                setSort("size") }))
     }
 
     // -------------------------------------------------------------- actions --
@@ -1512,34 +1546,34 @@ class FilesActivity : Activity() {
 
     private fun entryMenu(entry: Entry) {
         val items = mutableListOf(
-            FilesUi.MenuItem("👁", "View") { viewEntry(entry) },
-            FilesUi.MenuItem("⬇", "Download") { pickDownload(entry) })
-        if (!entry.dir) items += FilesUi.MenuItem("↗", "Open with") {
+            FilesUi.MenuItem(R.drawable.ic_vm_eye, "View") { viewEntry(entry) },
+            FilesUi.MenuItem(R.drawable.ic_vm_download, "Download") { pickDownload(entry) })
+        if (!entry.dir) items += FilesUi.MenuItem(R.drawable.ic_vm_open_with, "Open with") {
             viewEntry(entry)
         }
         if (!entry.secret) {
-            items += FilesUi.MenuItem("✏", "Rename") { renameEntry(entry) }
-            items += FilesUi.MenuItem("📋", "Copy") {
+            items += FilesUi.MenuItem(R.drawable.ic_vm_rename, "Rename") { renameEntry(entry) }
+            items += FilesUi.MenuItem(R.drawable.ic_vm_copy, "Copy") {
                 openPicker(listOf(entry), move = false)
             }
-            items += FilesUi.MenuItem("📦", "Move") {
+            items += FilesUi.MenuItem(R.drawable.ic_vm_move, "Move") {
                 openPicker(listOf(entry), move = true)
             }
-            if (!entry.dir) items += FilesUi.MenuItem("📝", "Edit") {
+            if (!entry.dir) items += FilesUi.MenuItem(R.drawable.ic_vm_edit, "Edit") {
                 editEntry(entry)
             }
-            items += FilesUi.MenuItem("🗑", "Delete", danger = true) {
+            items += FilesUi.MenuItem(R.drawable.ic_vm_trash, "Delete", danger = true) {
                 deleteEntries(listOf(entry))
             }
         }
-        items += FilesUi.MenuItem("ℹ", "Details") { detailsEntry(entry) }
-        FilesUi.bottomSheet(this,
-            "${FilesUi.iconFor(entry.name, entry.dir, entry.secret)} " +
-                entry.name,
+        items += FilesUi.MenuItem(R.drawable.ic_vm_details, "Details") { detailsEntry(entry) }
+        FilesUi.bottomSheet(this, entry.name,
             if (entry.secret)
-                "🔒 Secret file — view and download only."
+                "Secret file — view and download only."
             else entry.fullPath,
-            items)
+            items,
+            headerIcon = FilesUi.iconFor(entry.name, entry.dir,
+                entry.secret))
     }
 
     private fun detailsEntry(entry: Entry) {
@@ -1556,7 +1590,7 @@ class FilesActivity : Activity() {
                 append("Path: ").append(entry.fullPath).append('\n')
                 append("Type: ").append(
                     if (entry.dir) "folder" else "file")
-                if (entry.secret) append(" · 🔒 secret")
+                if (entry.secret) append(" · secret")
                 append('\n')
                 if (!entry.dir) append("Size: ")
                     .append(FilesUi.fmtSize(size))

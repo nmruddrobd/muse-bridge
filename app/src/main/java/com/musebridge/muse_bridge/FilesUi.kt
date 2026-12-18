@@ -3,11 +3,13 @@ package com.musebridge.muse_bridge
 import android.app.Activity
 import android.app.Dialog
 import android.graphics.Color
+import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -59,22 +61,41 @@ object FilesUi {
             else "application/octet-stream"
     }
 
-    fun iconFor(name: String, dir: Boolean, secret: Boolean): String {
-        if (secret) return "🔒"
-        if (dir) return "📁"
+    /** Type icon as a vector drawable (no emoji anywhere in the
+     *  Muse manager UI); tinted by the caller. Secret is shown as a
+     *  separate lock badge so folder/file type stays visible. */
+    fun iconFor(name: String, dir: Boolean, secret: Boolean): Int {
+        if (dir) return R.drawable.ic_vm_folder
         return when (ext(name)) {
-            "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg" -> "🖼"
-            "mp4", "mkv", "webm", "mov", "avi" -> "🎬"
-            "mp3", "wav", "ogg", "m4a", "flac" -> "🎵"
-            "pdf" -> "📕"
-            "zip", "tar", "gz", "xz", "7z", "rar" -> "🗜"
-            "apk" -> "📦"
+            "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg" ->
+                R.drawable.ic_vm_image
+            "mp4", "mkv", "webm", "mov", "avi", "3gp", "m4v" ->
+                R.drawable.ic_vm_video
+            "mp3", "wav", "ogg", "m4a", "flac", "aac", "opus" ->
+                R.drawable.ic_vm_audio
+            "pdf" -> R.drawable.ic_vm_pdf
+            "zip", "tar", "gz", "xz", "7z", "rar" ->
+                R.drawable.ic_vm_archive
+            "apk" -> R.drawable.ic_vm_package
             "kt", "java", "py", "js", "ts", "html", "css", "json", "sh",
-            "c", "cpp", "h", "rs", "go", "xml", "gradle", "kts" -> "💻"
-            "md", "txt", "log", "srt", "csv" -> "📄"
-            "blend" -> "🧊"
-            "glb", "gltf", "obj", "stl" -> "🧩"
-            else -> "📄"
+            "c", "cpp", "h", "rs", "go", "xml", "gradle", "kts" ->
+                R.drawable.ic_vm_code
+            "blend", "glb", "gltf", "obj", "stl" -> R.drawable.ic_vm_cube
+            "md", "txt", "log", "srt", "csv" -> R.drawable.ic_vm_text
+            else -> R.drawable.ic_vm_file
+        }
+    }
+
+    /** Tinted vector icon view. */
+    fun iconView(activity: Activity, iconRes: Int, sizeDp: Int = 22,
+                 color: Int? = null): ImageView {
+        val p = Ui.palette(activity)
+        return ImageView(activity).apply {
+            setImageResource(iconRes)
+            imageTintList = ColorStateList.valueOf(color ?: p.accent)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.cdp(activity, sizeDp), Ui.cdp(activity, sizeDp))
         }
     }
 
@@ -126,15 +147,16 @@ object FilesUi {
     }
 
     /** Soft rounded icon button for the compact action row. */
-    fun iconButton(activity: Activity, icon: String, description: String,
-                   onClick: () -> Unit): TextView {
+    fun iconButton(activity: Activity, iconRes: Int, description: String,
+                   onClick: () -> Unit): ImageView {
         val p = Ui.palette(activity)
-        return TextView(activity).apply {
-            text = icon
-            textSize = Ui.sp(activity, 17f)
-            gravity = Gravity.CENTER
+        return ImageView(activity).apply {
+            setImageResource(iconRes)
+            imageTintList = ColorStateList.valueOf(p.accent)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(Ui.cdp(activity, 7), Ui.cdp(activity, 7),
+                Ui.cdp(activity, 7), Ui.cdp(activity, 7))
             contentDescription = description
-            setTextColor(p.accent)
             background = Ui.rounded(activity, p.surface, 12, p.surfaceStroke)
             layoutParams = LinearLayout.LayoutParams(
                 Ui.cdp(activity, 36), Ui.cdp(activity, 36)).apply {
@@ -142,6 +164,7 @@ object FilesUi {
                     Ui.cdp(activity, 2), Ui.cdp(activity, 3))
             }
             isClickable = true
+            isFocusable = true
             setOnClickListener { onClick() }
             setOnLongClickListener {
                 Toast.makeText(activity, contentDescription,
@@ -169,13 +192,14 @@ object FilesUi {
      *  in the row and in the overflow menu alike. Lower priority
      *  number = kept in the row longer on narrow screens. */
     data class BarAction(
-        val icon: () -> String, val label: () -> String,
-        val priority: Int, val action: () -> Unit
+        val icon: () -> Int, val label: () -> String,
+        val priority: Int, val action: () -> Unit,
+        val visible: () -> Boolean = { true }
     )
 
     /** Responsive icon action row: as many buttons as fit stay in
      *  one line (highest priority first), the rest move behind a
-     *  right-side › arrow that opens them vertically as an
+     *  right-side chevron arrow that opens them vertically as an
      *  app-styled bottom sheet (icon + label rows). Trailing views
      *  (loading spinner + size text) are always visible on the
      *  right. Recomputed in onMeasure, so rotation/resize and
@@ -190,7 +214,8 @@ object FilesUi {
             iconButton(activity, a.icon(), a.label(), a.action)
         }
         private val overflowButton =
-            iconButton(activity, "›", "More actions") { showOverflow() }
+            iconButton(activity, R.drawable.ic_vm_chevron_right,
+                "More actions") { showOverflow() }
         private var overflowed: List<BarAction> = emptyList()
 
         init {
@@ -209,9 +234,10 @@ object FilesUi {
         /** Refresh stateful icon/labels in place (hide toggle, sort). */
         fun refreshLabels() {
             actions.forEachIndexed { i, a ->
-                buttons[i].text = a.icon()
+                buttons[i].setImageResource(a.icon())
                 buttons[i].contentDescription = a.label()
             }
+            requestLayout()
         }
 
         private fun showOverflow() {
@@ -264,16 +290,18 @@ object FilesUi {
             val inner = available - paddingLeft - paddingRight -
                 trailingWidth
             val maxButtons = (inner / slot).coerceAtLeast(0)
-            val kept: Set<Int> = if (maxButtons >= actions.size) {
-                actions.indices.toSet()
+            val visibleIdx = actions.indices.filter { actions[it].visible() }
+            val kept: Set<Int> = if (maxButtons >= visibleIdx.size) {
+                visibleIdx.toSet()
             } else {
-                // One slot goes to the › arrow itself.
+                // One slot goes to the chevron arrow itself.
                 val keepCount = (maxButtons - 1).coerceAtLeast(0)
-                actions.indices
+                visibleIdx
                     .sortedBy { actions[it].priority }
                     .take(keepCount).toSet()
             }
-            overflowed = actions.filterIndexed { i, _ -> i !in kept }
+            overflowed = visibleIdx.filter { it !in kept }
+                .map { actions[it] }
             buttons.forEachIndexed { i, button ->
                 val want = if (i in kept) VISIBLE else GONE
                 if (button.visibility != want) button.visibility = want
@@ -290,7 +318,7 @@ object FilesUi {
             .format(Date(mtime * 1000))
 
     data class MenuItem(
-        val icon: String, val label: String,
+        val icon: Int, val label: String,
         val danger: Boolean = false, val action: () -> Unit
     )
 
@@ -298,7 +326,8 @@ object FilesUi {
      *  icon rows, danger row in error colour. */
     fun bottomSheet(activity: Activity, title: String, subtitle: String?,
                     items: List<MenuItem>,
-                    onDismiss: (() -> Unit)? = null) {
+                    onDismiss: (() -> Unit)? = null,
+                    headerIcon: Int? = null) {
         val p = Ui.palette(activity)
         val dlg = Dialog(activity)
         val card = LinearLayout(activity).apply {
@@ -315,13 +344,26 @@ object FilesUi {
                 setMargins(0, 0, 0, Ui.cdp(activity, 14))
             }
         })
-        card.addView(TextView(activity).apply {
+        val titleRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        if (headerIcon != null) {
+            titleRow.addView(iconView(activity, headerIcon, 24).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.cdp(activity, 24), Ui.cdp(activity, 24)).apply {
+                    setMargins(0, 0, Ui.cdp(activity, 10), 0)
+                }
+            })
+        }
+        titleRow.addView(TextView(activity).apply {
             text = title
             textSize = Ui.sp(activity, 17f)
             setTextColor(p.text)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             maxLines = 2
         })
+        card.addView(titleRow)
         if (!subtitle.isNullOrBlank()) {
             card.addView(TextView(activity).apply {
                 text = subtitle
@@ -348,10 +390,12 @@ object FilesUi {
                     dlg.dismiss()
                 }
             }
-            row.addView(TextView(activity).apply {
-                text = item.icon
-                textSize = Ui.sp(activity, 18f)
-                setPadding(0, 0, Ui.cdp(activity, 14), 0)
+            row.addView(iconView(activity, item.icon, 22,
+                if (item.danger) p.error else p.accent).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.cdp(activity, 22), Ui.cdp(activity, 22)).apply {
+                    setMargins(0, 0, Ui.cdp(activity, 14), 0)
+                }
             })
             row.addView(TextView(activity).apply {
                 text = item.label

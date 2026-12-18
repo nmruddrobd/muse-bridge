@@ -108,6 +108,47 @@ class SettingsActivity : Activity() {
             startActivity(Intent(this, WizardActivity::class.java))
         }
 
+        val fbCard = Ui.card(root)
+        Ui.label(fbCard, "Firebase usage")
+        Ui.text(fbCard, "How much of your Firebase quota is used",
+            15.5f, p.text, bold = true)
+        Ui.text(fbCard, "The app cannot read your quota directly — " +
+            "Firebase only shows it in its console (or billing API). " +
+            "This opens your own project's usage page in the browser; " +
+            "sign in with the Google account that owns the project.",
+            13.5f, p.textDim)
+        val fbProjectId = (Store.get(this, Store.K_FB_PROJECT)
+            ?: BridgeClient.fbProjectId(Store.get(this, Store.K_FB_URL)))
+            ?.trim()?.lowercase()
+            ?.takeIf { it.matches(Regex("[a-z0-9][a-z0-9-]*")) }
+        if (fbProjectId != null) {
+            Ui.text(fbCard, "Project: $fbProjectId", 13.5f, p.accent,
+                bold = true)
+        }
+        val fbUsageBtn = Ui.ghostButton(fbCard,
+            "Open Firebase usage in browser") {
+            val url = if (fbProjectId != null)
+                "https://console.firebase.google.com/project/" +
+                    "$fbProjectId/usage"
+            else "https://console.firebase.google.com/"
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW,
+                    android.net.Uri.parse(url)))
+            } catch (e: Exception) {
+                Toast.makeText(this, "No browser found to open the link",
+                    Toast.LENGTH_SHORT).show()
+            }
+        }
+        // Chart SVG icon on the button, tinted to the app accent.
+        try {
+            val icon = getDrawable(R.drawable.ic_chart)?.mutate()
+            icon?.setTint(p.accent)
+            val size = Ui.dp(this, 20)
+            icon?.setBounds(0, 0, size, size)
+            fbUsageBtn.setCompoundDrawables(icon, null, null, null)
+            fbUsageBtn.compoundDrawablePadding = Ui.dp(this, 8)
+        } catch (e: Exception) { }
+
         val resetCard = Ui.card(root)
         Ui.label(resetCard, "Bridge setup")
         Ui.text(resetCard, "Re-run setup steps from the beginning without " +

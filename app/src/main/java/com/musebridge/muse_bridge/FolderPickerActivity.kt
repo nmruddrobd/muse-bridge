@@ -97,8 +97,8 @@ class FolderPickerActivity : Activity() {
         treeUri = Store.get(this, Store.K_PHONE_TREE_URI)
             ?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
         root = Ui.screen(this, "MUSE BRIDGE",
-            if (pickingSource) "📱 Pick from phone"
-            else if (move) "📦 Move to…" else "📋 Copy to…",
+            if (pickingSource) "Pick from phone"
+            else if (move) "Move to…" else "Copy to…",
             onBack = { handleBack() })
         registerBackCallback()
         render()
@@ -107,7 +107,7 @@ class FolderPickerActivity : Activity() {
 
     /** Back = one folder up in the active tab, then exit.
      *  Predictive back (targetSdk 36) bypasses onBackPressed,
-     *  so register the callback on Android 13+; ← routes here. */
+     *  so register the callback on Android 13+; the header back routes here. */
     private fun handleBack() {
         when {
             tab == "vm" && vmPath.isNotEmpty() -> {
@@ -154,10 +154,10 @@ class FolderPickerActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
             }
             head.addView(tabs)
-            tabs.addView(tabButton("☁ Muse VM", tab == "vm") {
+            tabs.addView(tabButton("Muse VM", R.drawable.ic_vm_cloud, tab == "vm") {
                 tab = "vm"; render(); loadVm(vmPath)
             })
-            tabs.addView(tabButton("📱 Phone", tab == "phone") {
+            tabs.addView(tabButton("Phone", R.drawable.ic_vm_phone, tab == "phone") {
                 tab = "phone"; render(); loadPhone()
             })
         } else {
@@ -171,10 +171,10 @@ class FolderPickerActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                 }
                 head.addView(row)
-                row.addView(smallButton("📋 Copy selected") {
+                row.addView(smallButton("Copy selected", R.drawable.ic_vm_copy) {
                     beginPhoneSource(move = false)
                 })
-                row.addView(smallButton("📦 Move selected") {
+                row.addView(smallButton("Move selected", R.drawable.ic_vm_move) {
                     beginPhoneSource(move = true)
                 })
             }
@@ -182,11 +182,15 @@ class FolderPickerActivity : Activity() {
         if (tab == "vm") renderVm() else renderPhone()
     }
 
-    private fun tabButton(label: String, active: Boolean,
+    private fun tabButton(label: String, iconRes: Int, active: Boolean,
                           onClick: () -> Unit): Button {
         val p = Ui.palette(this)
         return Button(this).apply {
             text = label; isAllCaps = false
+            setCompoundDrawablesWithIntrinsicBounds(iconRes, 0, 0, 0)
+            compoundDrawablePadding = Ui.cdp(this@FolderPickerActivity, 6)
+            compoundDrawableTintList = android.content.res.ColorStateList
+                .valueOf(if (active) p.onAccent else p.accent)
             textSize = Ui.sp(this@FolderPickerActivity, 14f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(if (active) p.onAccent else p.accent)
@@ -205,10 +209,18 @@ class FolderPickerActivity : Activity() {
         }
     }
 
-    private fun smallButton(label: String, onClick: () -> Unit): Button {
+    private fun smallButton(label: String, iconRes: Int? = null,
+                            onClick: () -> Unit): Button {
         val p = Ui.palette(this)
         return Button(this).apply {
             text = label; isAllCaps = false
+            if (iconRes != null) {
+                setCompoundDrawablesWithIntrinsicBounds(iconRes, 0, 0, 0)
+                compoundDrawablePadding =
+                    Ui.cdp(this@FolderPickerActivity, 5)
+                compoundDrawableTintList =
+                    android.content.res.ColorStateList.valueOf(p.accent)
+            }
             textSize = Ui.sp(this@FolderPickerActivity, 13.5f)
             setTextColor(p.accent)
             background = Ui.rounded(this@FolderPickerActivity,
@@ -232,7 +244,7 @@ class FolderPickerActivity : Activity() {
         parent.addView(row)
     }
 
-    /** Clickable breadcrumb: VM home › seg › seg (or phone stack).
+    /** Clickable breadcrumb: VM home, then each segment (or phone stack).
      *  Each segment jumps straight there; current is accent/bold. */
     private fun breadcrumb(card: LinearLayout,
                            segments: List<Pair<String, () -> Unit>>) {
@@ -242,11 +254,8 @@ class FolderPickerActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         segments.forEachIndexed { i, (label, jump) ->
-            if (i > 0) row.addView(TextView(this).apply {
-                text = "›"
-                textSize = Ui.sp(this@FolderPickerActivity, 13.5f)
-                setTextColor(p.textDim)
-            })
+            if (i > 0) row.addView(FilesUi.iconView(this,
+                R.drawable.ic_vm_chevron_right, 14, p.textDim))
             val current = i == segments.lastIndex
             row.addView(TextView(this).apply {
                 text = label
@@ -284,17 +293,17 @@ class FolderPickerActivity : Activity() {
         }
         breadcrumb(card, segs)
         actionRow(card,
-            smallButton("⬆ Up") {
+            smallButton("Up", R.drawable.ic_vm_up) {
                 if (vmPath.isNotEmpty()) {
                     vmPath = vmPath.substringBeforeLast('/', "")
                     loadVm(vmPath)
                 }
             },
-            smallButton("＋ Folder") { newVmFolder() },
-            smallButton("↻ Refresh") { vmCache.clear(); loadVm(vmPath) })
+            smallButton("Folder", R.drawable.ic_vm_folder_plus) { newVmFolder() },
+            smallButton("Refresh", R.drawable.ic_vm_refresh) { vmCache.clear(); loadVm(vmPath) })
         when {
             vmError != null -> {
-                Ui.text(card, "⚠ ${vmError}", 14f, p.error)
+                Ui.text(card, vmError, 14f, p.error)
                 Ui.ghostButton(card, "Retry") { loadVm(vmPath) }
             }
             busy -> Ui.text(card, "Loading…", 13.5f, p.accent)
@@ -337,7 +346,7 @@ class FolderPickerActivity : Activity() {
             return
         }
         val phoneSegs = phoneStack.mapIndexed { i, pair ->
-            val label = if (i == 0) "📱 ${pair.second}" else pair.second
+            val label = pair.second
             label to {
                 while (phoneStack.size > i + 1) {
                     phoneStack.removeAt(phoneStack.lastIndex)
@@ -346,20 +355,20 @@ class FolderPickerActivity : Activity() {
             }
         }
         breadcrumb(card, phoneSegs.ifEmpty {
-            listOf("📱 Phone" to {})
+            listOf("Phone" to {})
         })
         actionRow(card,
-            smallButton("⬆ Up") {
+            smallButton("Up", R.drawable.ic_vm_up) {
                 if (phoneStack.size > 1) {
                     phoneStack.removeAt(phoneStack.lastIndex)
                     loadPhone()
                 }
             },
-            smallButton("＋ Folder") { newPhoneFolder() },
+            smallButton("Folder", R.drawable.ic_vm_folder_plus) { newPhoneFolder() },
             smallButton("Change folder") { pickTree() })
         when {
             phoneError != null -> {
-                Ui.text(card, "⚠ ${phoneError}", 14f, p.error)
+                Ui.text(card, phoneError, 14f, p.error)
                 Ui.ghostButton(card, "Retry") { loadPhone() }
                 Ui.ghostButton(card, "Choose another folder") { pickTree() }
             }
@@ -378,7 +387,7 @@ class FolderPickerActivity : Activity() {
         }
     }
 
-    private fun folderRow(icon: String, name: String, meta: String,
+    private fun folderRow(icon: Int, name: String, meta: String,
                           onClick: () -> Unit): LinearLayout {
         val p = Ui.palette(this)
         val row = LinearLayout(this).apply {
@@ -389,10 +398,12 @@ class FolderPickerActivity : Activity() {
             isClickable = true
             setOnClickListener { onClick() }
         }
-        row.addView(TextView(this).apply {
-            text = icon
-            textSize = Ui.sp(this@FolderPickerActivity, 20f)
-            setPadding(0, 0, Ui.cdp(this@FolderPickerActivity, 10), 0)
+        row.addView(FilesUi.iconView(this, icon, 24).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.cdp(this@FolderPickerActivity, 24),
+                Ui.cdp(this@FolderPickerActivity, 24)).apply {
+                setMargins(0, 0, Ui.cdp(this@FolderPickerActivity, 10), 0)
+            }
         })
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -411,11 +422,8 @@ class FolderPickerActivity : Activity() {
             setTextColor(p.textDim)
         })
         row.addView(texts)
-        row.addView(TextView(this).apply {
-            text = "›"
-            textSize = Ui.sp(this@FolderPickerActivity, 22f)
-            setTextColor(p.accent)
-        })
+        row.addView(FilesUi.iconView(this,
+            R.drawable.ic_vm_chevron_right, 20))
         return row
     }
 
@@ -442,10 +450,13 @@ class FolderPickerActivity : Activity() {
                 setOnClickListener { togglePhoneSelect(doc) }
             })
         }
-        row.addView(TextView(this).apply {
-            text = FilesUi.iconFor(doc.name, doc.dir, false)
-            textSize = Ui.sp(this@FolderPickerActivity, 20f)
-            setPadding(0, 0, Ui.cdp(this@FolderPickerActivity, 10), 0)
+        row.addView(FilesUi.iconView(this,
+            FilesUi.iconFor(doc.name, doc.dir, false), 24).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.cdp(this@FolderPickerActivity, 24),
+                Ui.cdp(this@FolderPickerActivity, 24)).apply {
+                setMargins(0, 0, Ui.cdp(this@FolderPickerActivity, 10), 0)
+            }
         })
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -467,11 +478,8 @@ class FolderPickerActivity : Activity() {
             setTextColor(p.textDim)
         })
         row.addView(texts)
-        if (doc.dir) row.addView(TextView(this).apply {
-            text = "›"
-            textSize = Ui.sp(this@FolderPickerActivity, 22f)
-            setTextColor(p.accent)
-        })
+        if (doc.dir) row.addView(FilesUi.iconView(this,
+            R.drawable.ic_vm_chevron_right, 20))
         return row
     }
 
@@ -811,13 +819,13 @@ class FolderPickerActivity : Activity() {
             FilesUi.bottomSheet(this, "Already exists",
                 "“$name” already exists at the destination.",
                 listOf(
-                    FilesUi.MenuItem("♻", "Replace") {
+                    FilesUi.MenuItem(R.drawable.ic_vm_refresh, "Replace") {
                         choice = "replace"; answered = true; latch.countDown()
                     },
-                    FilesUi.MenuItem("👯", "Keep both") {
+                    FilesUi.MenuItem(R.drawable.ic_vm_keep_both, "Keep both") {
                         choice = "keep"; answered = true; latch.countDown()
                     },
-                    FilesUi.MenuItem("⏭", "Skip") {
+                    FilesUi.MenuItem(R.drawable.ic_vm_skip, "Skip") {
                         choice = "skip"; answered = true; latch.countDown()
                     }),
                 onDismiss = { if (!answered) latch.countDown() })

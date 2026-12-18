@@ -10,8 +10,8 @@ android {
         applicationId = "com.musebridge.muse_bridge"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1446
-        versionName = "0.14.46"
+        versionCode = 1447
+        versionName = "0.14.47"
     }
 
     // ONE signature for every build, always (owner's rule, 2026-12-10):

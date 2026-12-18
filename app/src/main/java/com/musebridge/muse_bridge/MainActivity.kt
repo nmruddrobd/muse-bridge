@@ -660,7 +660,7 @@ class MainActivity : Activity() {
                         "Setup is complete, but Muse has not answered " +
                         "the last ping. The pair is ready whenever " +
                         "Muse wakes.", "Show my pair", { showToken() },
-                        "OK", {}, null, "📁 Muse manager", {
+                        "OK", {}, null, "Muse manager", {
                             startActivity(Intent(this,
                                 FilesActivity::class.java))
                         })
@@ -669,7 +669,7 @@ class MainActivity : Activity() {
                         (Store.get(this, "last_session") ?: "none yet") +
                         "\nThe pair stays in Connect Muse, always.",
                     "Show my pair", { showToken() }, "OK", {}, null,
-                    "📁 Muse manager", {
+                    "Muse manager", {
                         startActivity(Intent(this,
                             FilesActivity::class.java))
                     })

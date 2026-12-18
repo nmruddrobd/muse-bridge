@@ -73,10 +73,13 @@ class OpenWithActivity : Activity() {
             setPadding(Ui.cdp(this@OpenWithActivity, 28), 0,
                 Ui.cdp(this@OpenWithActivity, 28), 0)
         }
-        page.addView(TextView(this).apply {
-            text = FilesUi.iconFor(name, false, false)
-            textSize = Ui.sp(this@OpenWithActivity, 52f)
-            gravity = Gravity.CENTER
+        page.addView(FilesUi.iconView(this,
+            FilesUi.iconFor(name, false, false), 64).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.cdp(this@OpenWithActivity, 64),
+                Ui.cdp(this@OpenWithActivity, 64)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
         })
         page.addView(TextView(this).apply {
             text = name
@@ -210,7 +213,7 @@ class OpenWithActivity : Activity() {
                     cancelled -> finish()
                     error != null || tappedFile == null -> {
                         Toast.makeText(this,
-                            "⚠ ${error ?: "Download failed."}",
+                            error ?: "Download failed.",
                             Toast.LENGTH_LONG).show()
                         finish()
                     }
