@@ -303,7 +303,7 @@ class FolderPickerActivity : Activity() {
             smallButton("Refresh", R.drawable.ic_vm_refresh) { vmCache.clear(); loadVm(vmPath) })
         when {
             vmError != null -> {
-                Ui.text(card, vmError, 14f, p.error)
+                Ui.text(card, vmError ?: "", 14f, p.error)
                 Ui.ghostButton(card, "Retry") { loadVm(vmPath) }
             }
             busy -> Ui.text(card, "Loading…", 13.5f, p.accent)
@@ -368,7 +368,7 @@ class FolderPickerActivity : Activity() {
             smallButton("Change folder") { pickTree() })
         when {
             phoneError != null -> {
-                Ui.text(card, phoneError, 14f, p.error)
+                Ui.text(card, phoneError ?: "", 14f, p.error)
                 Ui.ghostButton(card, "Retry") { loadPhone() }
                 Ui.ghostButton(card, "Choose another folder") { pickTree() }
             }
