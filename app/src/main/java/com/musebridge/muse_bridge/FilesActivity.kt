@@ -406,7 +406,7 @@ class FilesActivity : Activity() {
         }
         actionBar = FilesUi.OverflowBar(this, listOf(
             FilesUi.BarAction({ R.drawable.ic_vm_back }, { "Back" }, 0,
-                { folderBack() }, visible = { path.isNotEmpty() }),
+                visible = { path.isNotEmpty() }) { folderBack() },
             FilesUi.BarAction({ R.drawable.ic_vm_search }, { "Search" }, 1) {
                 searchOpen = !searchOpen
                 if (!searchOpen) {

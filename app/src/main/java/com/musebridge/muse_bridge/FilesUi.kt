@@ -193,8 +193,9 @@ object FilesUi {
      *  number = kept in the row longer on narrow screens. */
     data class BarAction(
         val icon: () -> Int, val label: () -> String,
-        val priority: Int, val action: () -> Unit,
-        val visible: () -> Boolean = { true }
+        val priority: Int,
+        val visible: () -> Boolean = { true },
+        val action: () -> Unit
     )
 
     /** Responsive icon action row: as many buttons as fit stay in
