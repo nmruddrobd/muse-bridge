@@ -114,8 +114,8 @@ class SettingsActivity : Activity() {
             15.5f, p.text, bold = true)
         Ui.text(fbCard, "The app cannot read your quota directly — " +
             "Firebase only shows it in its console (or billing API). " +
-            "This opens your own project's usage page in the browser; " +
-            "sign in with the Google account that owns the project.",
+            "This opens your own project's usage page in the browser, " +
+            "signed in with the Gmail set in this app.",
             13.5f, p.textDim)
         val fbProjectId = (Store.get(this, Store.K_FB_PROJECT)
             ?: BridgeClient.fbProjectId(Store.get(this, Store.K_FB_URL)))
@@ -127,10 +127,28 @@ class SettingsActivity : Activity() {
         }
         val fbUsageBtn = Ui.ghostButton(fbCard,
             "Open Firebase usage in browser") {
-            val url = if (fbProjectId != null)
+            val consoleUrl = if (fbProjectId != null)
                 "https://console.firebase.google.com/project/" +
                     "$fbProjectId/usage"
             else "https://console.firebase.google.com/"
+            // Open signed in as the Gmail set in the app: route through
+            // Google's account chooser with that email preselected, so
+            // the browser does not land on another/no account. Falls
+            // back to the plain console URL when no email is stored.
+            val email = Store.get(this, Store.K_EMAIL)?.trim()
+                ?.takeIf { it.contains("@") }
+            val url = if (email != null) {
+                val target = android.net.Uri.parse(consoleUrl)
+                    .buildUpon()
+                    .appendQueryParameter("authuser", email)
+                    .build().toString()
+                android.net.Uri.parse(
+                    "https://accounts.google.com/AccountChooser")
+                    .buildUpon()
+                    .appendQueryParameter("continue", target)
+                    .appendQueryParameter("Email", email)
+                    .build().toString()
+            } else consoleUrl
             try {
                 startActivity(Intent(Intent.ACTION_VIEW,
                     android.net.Uri.parse(url)))
