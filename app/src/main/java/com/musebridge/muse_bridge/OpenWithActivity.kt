@@ -170,7 +170,13 @@ class OpenWithActivity : Activity() {
                         val tmp = File(dir, item.name + ".part")
                         tmp.outputStream().use { out ->
                             VmFilesClient.downloadToStream(
-                                this, item.path, out) { got, all ->
+                                this, item.path, out,
+                                onStatus = { lane ->
+                                    handler.post {
+                                        status.text = "Downloading " +
+                                            "${item.name} ($lane)…"
+                                    }
+                                }) { got, all ->
                                 if (all > 0) handler.post {
                                     val overall = (doneCount * 100 +
                                         (got * 100 / all).toInt()) /

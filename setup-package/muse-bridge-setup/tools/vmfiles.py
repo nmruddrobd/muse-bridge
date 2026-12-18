@@ -24,6 +24,7 @@ import json
 import os
 import pathlib
 import shutil
+import struct
 import sys
 import threading
 import time
@@ -40,6 +41,9 @@ EDIT_CAP = 1024 * 1024     # 1 MB
 STAT_SHA_CAP = 50 * 1024 * 1024
 LIST_CAP = 1000
 TS_WINDOW = 120            # seconds, both directions
+DRIVE_CHUNK_BYTES = 32 * 1024 * 1024  # plain bytes per Drive chunk
+DRIVE_MAX_CHUNKS = 128                 # 4 GB ceiling per transfer
+ALLOWED_DRIVE_HOSTS = ("drive.google.com", "drive.usercontent.google.com")
 HEARTBEAT_SEC = 30
 
 SECRET_BASENAMES = {
@@ -50,12 +54,14 @@ SECRET_PATTERNS = (
     "*.env", "*secret*", "*token*", "*credential*",
     "*.key", "*.pem", "*.keystore", "*.jks",
 )
-READ_OPS = {"list", "stat", "read", "download_chunk", "search", "delta"}
+READ_OPS = {"list", "stat", "read", "download_chunk", "search", "delta",
+            "drive_download"}
 SEARCH_SKIP_DIRS = {".venv", "node_modules", ".git", "__pycache__", ".cache"}
 SEARCH_TIME_BUDGET = 20  # seconds per search walk
 PRELOAD_SUBDIRS = 20
 WRITE_OPS = {
     "upload_begin", "upload_chunk", "upload_commit", "upload_abort",
+    "drive_upload_commit",
     "mkdir", "rename", "copy", "move", "edit", "delete",
 }
 
@@ -78,6 +84,76 @@ def enc1_decrypt(token: str, value: str) -> bytes:
     raw = base64.b64decode(value[5:])
     iv, ct = raw[:12], raw[12:]
     return AESGCM(derive_key(token)).decrypt(iv, ct, None)
+
+
+# ---------------------------------------------------------------- enc2 --
+# Copied exactly from bulk_pull.py (the existing Drive bulk lane) so the
+# app, watcher and bulk_pull all speak the same chunk encryption.
+ENC2_MAGIC = b"enc2"
+ENC2_FRAME_SIZE = 1024 * 1024
+
+
+def enc2_encrypt_stream(token, transfer_id, chunk_idx, src, dst,
+                        frame_size=ENC2_FRAME_SIZE):
+    aes = AESGCM(derive_key(token))
+    dst.write(ENC2_MAGIC)
+    written = 4
+    frame_idx = 0
+    while True:
+        plain = src.read(frame_size)
+        if not plain:
+            break
+        iv = os.urandom(12)
+        aad = f"{transfer_id}:{chunk_idx}:{frame_idx}".encode("utf-8")
+        ct = aes.encrypt(iv, plain, aad)
+        frame_len = 12 + len(ct)
+        dst.write(struct.pack(">I", frame_len))
+        dst.write(iv)
+        dst.write(ct)
+        written += 4 + frame_len
+        frame_idx += 1
+    dst.write(struct.pack(">I", 0))
+    dst.flush()
+    return written + 4
+
+
+def _read_exact(stream, n):
+    parts, rem = [], n
+    while rem > 0:
+        chunk = stream.read(rem)
+        if not chunk:
+            break
+        parts.append(chunk)
+        rem -= len(chunk)
+    return b"".join(parts)
+
+
+def enc2_decrypt_stream(token, transfer_id, chunk_idx, src, dst):
+    aes = AESGCM(derive_key(token))
+    if src.read(4) != ENC2_MAGIC:
+        raise ValueError("Not an enc2 stream")
+    total_plain = 0
+    frame_idx = 0
+    while True:
+        hdr = _read_exact(src, 4)
+        if len(hdr) < 4:
+            raise EOFError(f"Truncated enc2 stream at frame {frame_idx}")
+        (frame_len,) = struct.unpack(">I", hdr)
+        if frame_len == 0:
+            break
+        if frame_len < 28 or frame_len > 2 * 1024 * 1024:
+            raise ValueError(f"Invalid enc2 frame length: {frame_len}")
+        payload = _read_exact(src, frame_len)
+        if len(payload) < frame_len:
+            raise EOFError(f"Truncated enc2 frame payload at frame {frame_idx}")
+        iv, ct = payload[:12], payload[12:]
+        aad = f"{transfer_id}:{chunk_idx}:{frame_idx}".encode("utf-8")
+        plain = aes.decrypt(iv, ct, aad)
+        dst.write(plain)
+        total_plain += len(plain)
+        frame_idx += 1
+    dst.flush()
+    return total_plain
 
 
 # ------------------------------------------------------------- secrets --
@@ -480,6 +556,223 @@ class Watcher:
         if up is not None:
             up["tmp"].unlink(missing_ok=True)
         return {}
+
+    # ---------------------------------------------------- drive lane --
+    # File bytes travel via Google Drive (enc2 chunks, same as the
+    # existing bulk lane); only signed metadata uses Firebase. The
+    # watcher holds no Drive credentials: drive_* script actions are
+    # owner-only (recovery secret stays on the phone), so the app mints
+    # single-file resumable upload URLs and shares/deletes chunks.
+    @staticmethod
+    def _drive_transfer_id(params: dict) -> str:
+        tid = str(params.get("transfer_id") or "")
+        if not (8 <= len(tid) <= 64) or not all(
+                c.isalnum() or c in "_-" for c in tid):
+            raise OpError("bad_transfer_id")
+        return tid
+
+    @staticmethod
+    def _validate_upload_url(url: str) -> str:
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not (
+                host == "googleapis.com" or host.endswith(".googleapis.com")
+                or host == "drive.google.com"):
+            raise OpError("bad_upload_url")
+        return url
+
+    @staticmethod
+    def _validate_drive_url(url: str) -> str:
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or host not in ALLOWED_DRIVE_HOSTS:
+            raise OpError("bad_drive_url")
+        return url
+
+    def _drive_put_resumable(self, upload_url: str, enc_path) -> str:
+        """PUT an enc2 chunk file to a Drive resumable session URL in
+        8 MB slices (same slice size as DriveClient.kt). Returns fileId."""
+        total = enc_path.stat().st_size
+        offset = 0
+        with open(enc_path, "rb") as fh:
+            while offset < total:
+                fh.seek(offset)
+                buf = fh.read(min(8 * 1024 * 1024, total - offset))
+                last = None
+                for attempt in range(5):
+                    req = urllib.request.Request(
+                        upload_url, data=buf, method="PUT",
+                        headers={
+                            "Content-Type": "application/octet-stream",
+                            "Content-Range":
+                                f"bytes {offset}-{offset + len(buf) - 1}/{total}",
+                        })
+                    try:
+                        with urllib.request.urlopen(req, timeout=120) as resp:
+                            code = resp.status
+                            body = resp.read()
+                            headers = resp.headers
+                        break
+                    except urllib.error.HTTPError as exc:
+                        code, body, headers = exc.code, exc.read(), exc.headers
+                        if code in (200, 201, 308):
+                            break
+                        last = exc
+                    except Exception as exc:
+                        last = exc
+                        code = 0
+                    if attempt == 4:
+                        raise OpError("drive_upload_failed") from last
+                    time.sleep(min(15, 2 ** attempt))
+                if code in (200, 201):
+                    file_id = json.loads(body or b"{}").get("id") or ""
+                    if not file_id:
+                        raise OpError("drive_upload_failed")
+                    return file_id
+                if code != 308:
+                    raise OpError("drive_upload_failed")
+                rng = headers.get("Range") or ""
+                offset = int(rng.rsplit("-", 1)[1]) + 1 if "-" in rng \
+                    else offset + len(buf)
+        raise OpError("drive_upload_failed")
+
+    def _drive_download(self, url: str, dest) -> None:
+        """Download a shared Drive chunk (bulk_pull.py behaviour)."""
+        for attempt in range(5):
+            try:
+                req = urllib.request.Request(
+                    url, headers={"User-Agent": "MuseBridge-VmFiles/1.0"})
+                with urllib.request.urlopen(req, timeout=120) as resp, \
+                        open(dest, "wb") as out:
+                    while True:
+                        buf = resp.read(256 * 1024)
+                        if not buf:
+                            break
+                        out.write(buf)
+                return
+            except Exception as exc:
+                if attempt == 4:
+                    raise OpError("drive_download_failed") from exc
+                time.sleep(min(30, 2 ** attempt))
+
+    def op_drive_download(self, path: str, params: dict) -> dict:
+        """VM -> phone: encrypt the file in 32 MB enc2 chunks and upload
+        each to an app-minted Drive resumable URL. Secret files are
+        allowed (download is their permitted direction). The app then
+        shares, downloads, verifies and deletes each chunk (ack)."""
+        target = self.resolve(path)
+        if not target.is_file():
+            raise OpError("not_a_file")
+        tid = self._drive_transfer_id(params)
+        urls = [u for u in str(params.get("upload_urls") or "").split("\n")
+                if u.strip()]
+        size = target.stat().st_size
+        total_chunks = max(1, (size + DRIVE_CHUNK_BYTES - 1)
+                           // DRIVE_CHUNK_BYTES)
+        if total_chunks > DRIVE_MAX_CHUNKS or len(urls) < total_chunks:
+            raise OpError("too_many_chunks")
+        tmp_dir = self.state_dir / "tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        chunks = []
+        whole = hashlib.sha256()
+        with open(target, "rb") as src:
+            for idx in range(total_chunks):
+                plain_len = min(DRIVE_CHUNK_BYTES,
+                                size - idx * DRIVE_CHUNK_BYTES)
+                plain_tmp = tmp_dir / f"{tid}-{idx}.plain"
+                enc_tmp = tmp_dir / f"{tid}-{idx}.enc2"
+                try:
+                    digest = hashlib.sha256()
+                    remaining = plain_len
+                    with open(plain_tmp, "wb") as out:
+                        while remaining > 0:
+                            buf = src.read(min(1024 * 1024, remaining))
+                            if not buf:
+                                raise OpError("short_read")
+                            out.write(buf)
+                            digest.update(buf)
+                            whole.update(buf)
+                            remaining -= len(buf)
+                    with open(plain_tmp, "rb") as pin, \
+                            open(enc_tmp, "wb") as eout:
+                        enc2_encrypt_stream(self.token, tid, idx, pin, eout)
+                    file_id = self._drive_put_resumable(
+                        self._validate_upload_url(urls[idx].strip()), enc_tmp)
+                    chunks.append({"fileId": file_id,
+                                   "sha256": digest.hexdigest(),
+                                   "bytes": plain_len})
+                finally:
+                    plain_tmp.unlink(missing_ok=True)
+                    enc_tmp.unlink(missing_ok=True)
+        return {"size": size, "sha256": whole.hexdigest(),
+                "chunks": chunks, "lane": "drive"}
+
+    def op_drive_upload_commit(self, path: str, params: dict) -> dict:
+        """Phone -> VM: the app already uploaded enc2 chunks to Drive and
+        shared them; pull each (bulk_pull mechanism), verify chunk and
+        whole SHA-256, then place the file. Secret destination refused
+        by dispatch + here. The app deletes chunks after this ack."""
+        dest = self.resolve(path)
+        if is_secret(path):
+            raise OpError("secret_read_only")
+        tid = self._drive_transfer_id(params)
+        size = int(params.get("size") or 0)
+        expected_sha = str(params.get("sha256") or "")
+        try:
+            chunks = json.loads(str(params.get("chunks") or "[]"))
+        except ValueError:
+            raise OpError("bad_chunks")
+        if not isinstance(chunks, list) or not chunks \
+                or len(chunks) > DRIVE_MAX_CHUNKS:
+            raise OpError("bad_chunks")
+        if dest.exists() and not params.get("overwrite"):
+            raise OpError("exists")
+        tmp_dir = self.state_dir / "tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        assembled = tmp_dir / f"{tid}.assembled"
+        whole = hashlib.sha256()
+        try:
+            with open(assembled, "wb") as out:
+                for idx, chunk in enumerate(chunks):
+                    if not isinstance(chunk, dict):
+                        raise OpError("bad_chunks")
+                    url = self._validate_drive_url(str(
+                        chunk.get("url") or
+                        "https://drive.usercontent.google.com/download"
+                        f"?id={chunk.get('fileId', '')}"
+                        "&export=download&confirm=t"))
+                    enc_tmp = tmp_dir / f"{tid}-{idx}.enc2"
+                    dec_tmp = tmp_dir / f"{tid}-{idx}.dec"
+                    try:
+                        self._drive_download(url, enc_tmp)
+                        with open(enc_tmp, "rb") as ein, \
+                                open(dec_tmp, "wb") as dout:
+                            enc2_decrypt_stream(self.token, tid, idx,
+                                                ein, dout)
+                        if self._sha256(dec_tmp) != str(
+                                chunk.get("sha256") or ""):
+                            raise OpError("chunk_sha_mismatch")
+                        with open(dec_tmp, "rb") as din:
+                            while True:
+                                buf = din.read(1024 * 1024)
+                                if not buf:
+                                    break
+                                out.write(buf)
+                                whole.update(buf)
+                    finally:
+                        enc_tmp.unlink(missing_ok=True)
+                        dec_tmp.unlink(missing_ok=True)
+            if assembled.stat().st_size != size:
+                raise OpError("size_mismatch")
+            if expected_sha and whole.hexdigest() != expected_sha:
+                raise OpError("sha_mismatch")
+            if dest.exists():
+                self.quarantine(dest)  # overwrite keeps a backup copy
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(assembled), str(dest))
+        finally:
+            assembled.unlink(missing_ok=True)
+        return {"path": path, "size": dest.stat().st_size, "lane": "drive"}
 
     def op_mkdir(self, path: str, params: dict) -> dict:
         target = self.resolve(path)

@@ -3,6 +3,9 @@ package com.musebridge.muse_bridge
 import android.content.Context
 import android.util.Base64
 import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -25,6 +28,11 @@ object VmFilesClient {
     class VmFilesException(message: String) : Exception(message)
 
     private const val CHUNK = 49152
+    // File bytes above this go via the Drive lane (enc2 chunks, same
+    // as BulkTransfer); small files stay on Firebase for speed.
+    // Metadata (list/search/delta) always stays on Firebase.
+    private const val DRIVE_THRESHOLD = 256L * 1024
+    private const val DRIVE_CHUNK_BYTES = 32L * 1024 * 1024
     private const val REQUEST_TIMEOUT_MS = 20_000L
     private const val POLL_MS = 400L
 
@@ -246,9 +254,30 @@ object VmFilesClient {
         }
     }
 
-    /** Download a whole file in 48 KB chunks. Returns total bytes. */
+    /** Download a whole file. Files over 256 KB travel via the Drive
+     *  lane when the bridge script is set up; smaller files (and the
+     *  no-script fallback) use 48 KB Firebase chunks. [onStatus] names
+     *  the lane honestly for the progress UI. Returns total bytes. */
     fun downloadToStream(ctx: Context, path: String, out: OutputStream,
+                         onStatus: (String) -> Unit = {},
                          onProgress: (Long, Long) -> Unit = { _, _ -> }): Long {
+        val size = try {
+            request(ctx, "stat", path).optLong("size", -1)
+        } catch (_: Exception) { -1L }
+        if (size > DRIVE_THRESHOLD && scriptUrl(ctx) != null) {
+            onStatus("via Google Drive")
+            return downloadViaDrive(ctx, path, size, out, onProgress)
+        }
+        onStatus("via Firebase")
+        return downloadViaFirebase(ctx, path, out, onProgress)
+    }
+
+    private fun scriptUrl(ctx: Context): String? =
+        Store.get(ctx, Store.K_SCRIPT_URL)?.takeIf { it.isNotBlank() }
+
+    private fun downloadViaFirebase(ctx: Context, path: String,
+                                    out: OutputStream,
+                                    onProgress: (Long, Long) -> Unit): Long {
         var offset = 0L
         var total = -1L
         while (true) {
@@ -269,7 +298,24 @@ object VmFilesClient {
      *  source); here we stream chunks and commit with that hash. */
     fun uploadStream(ctx: Context, path: String, size: Long, sha256: String,
                      openStream: () -> InputStream, overwrite: Boolean,
+                     onStatus: (String) -> Unit = {},
                      onProgress: (Long, Long) -> Unit = { _, _ -> }) {
+        if (size > DRIVE_THRESHOLD && scriptUrl(ctx) != null) {
+            onStatus("via Google Drive")
+            uploadViaDrive(ctx, path, size, sha256, openStream, overwrite,
+                onProgress)
+            return
+        }
+        onStatus("via Firebase")
+        uploadViaFirebase(ctx, path, size, sha256, openStream, overwrite,
+            onProgress)
+    }
+
+    private fun uploadViaFirebase(ctx: Context, path: String, size: Long,
+                                  sha256: String,
+                                  openStream: () -> InputStream,
+                                  overwrite: Boolean,
+                                  onProgress: (Long, Long) -> Unit) {
         val begin = request(ctx, "upload_begin", path, JSONObject()
             .put("size", size).put("sha256", sha256))
         val uploadId = begin.optString("upload_id")
@@ -306,6 +352,234 @@ object VmFilesClient {
             } catch (_: Exception) { }
             throw e
         }
+    }
+
+
+    // ------------------------------------------------------ drive lane --
+    // Reuses the existing bulk lane exactly: enc2 chunk encryption
+    // (BridgeCrypto), DriveClient resumable upload via the owner's
+    // Apps Script (drive_init/share/delete are owner-only, so the app
+    // mints upload URLs and the watcher only PUTs ciphertext to them),
+    // ack-then-delete. The watcher holds no Drive credentials.
+
+    private fun driveTimeoutMs(size: Long): Long =
+        maxOf(180_000L, size / (256L * 1024) * 1000L) // ~256 KB/s floor
+
+    private fun downloadViaDrive(ctx: Context, path: String, size: Long,
+                                 out: OutputStream,
+                                 onProgress: (Long, Long) -> Unit): Long {
+        val script = scriptUrl(ctx)
+            ?: throw VmFilesException("Bridge script not set up")
+        val token = token(ctx)
+        val transferId = "vmf" + randomHex(10)
+        val totalChunks = ((size + DRIVE_CHUNK_BYTES - 1) /
+            DRIVE_CHUNK_BYTES).toInt()
+        val urls = (0 until totalChunks).map { idx ->
+            DriveClient.initResumable(ctx, script, token,
+                "${transferId.take(16)}_$idx.bin")
+        }
+        val result = request(ctx, "drive_download", path, JSONObject()
+            .put("transfer_id", transferId)
+            .put("upload_urls", urls.joinToString("\n")),
+            timeoutMs = driveTimeoutMs(size))
+        val chunks = result.optJSONArray("chunks")
+            ?: throw VmFilesException("drive_download returned no chunks")
+        val whole = MessageDigest.getInstance("SHA-256")
+        var done = 0L
+        val fileIds = mutableListOf<String>()
+        try {
+            for (idx in 0 until chunks.length()) {
+                val chunk = chunks.getJSONObject(idx)
+                val fileId = chunk.optString("fileId")
+                fileIds.add(fileId)
+                val dlUrl = DriveClient.shareAnyone(ctx, script, token, fileId)
+                val encTmp = File(ctx.cacheDir, "vmf_${transferId}_$idx.enc2")
+                val decTmp = File(ctx.cacheDir, "vmf_${transferId}_$idx.dec")
+                try {
+                    downloadDriveFile(dlUrl, encTmp)
+                    FileInputStream(encTmp).use { ein ->
+                        FileOutputStream(decTmp).use { dout ->
+                            BridgeCrypto.decryptStream(
+                                token, transferId, idx, ein, dout)
+                        }
+                    }
+                    if (sha256File(decTmp) != chunk.optString("sha256")) {
+                        throw VmFilesException("Chunk $idx SHA-256 mismatch")
+                    }
+                    FileInputStream(decTmp).use { din ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val n = din.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            whole.update(buf, 0, n)
+                            done += n
+                            onProgress(done, size)
+                        }
+                    }
+                } finally {
+                    encTmp.delete(); decTmp.delete()
+                }
+                // Ack: this chunk verified on the phone, delete from Drive.
+                DriveClient.deletePermanent(ctx, script, token, fileId)
+                fileIds.remove(fileId)
+            }
+        } catch (e: Exception) {
+            for (fid in fileIds) {
+                DriveClient.deletePermanent(ctx, script, token, fid)
+            }
+            throw e
+        }
+        out.flush()
+        val expected = result.optString("sha256")
+        if (expected.isNotEmpty() &&
+            whole.digest().joinToString("") { "%02x".format(it) } != expected) {
+            throw VmFilesException("Final SHA-256 mismatch")
+        }
+        return done
+    }
+
+    private fun uploadViaDrive(ctx: Context, path: String, size: Long,
+                               sha256: String,
+                               openStream: () -> InputStream,
+                               overwrite: Boolean,
+                               onProgress: (Long, Long) -> Unit) {
+        val script = scriptUrl(ctx)
+            ?: throw VmFilesException("Bridge script not set up")
+        val token = token(ctx)
+        val transferId = "vmf" + randomHex(10)
+        val chunksMeta = org.json.JSONArray()
+        val fileIds = mutableListOf<String>()
+        var done = 0L
+        var idx = 0
+        try {
+            openStream().use { input ->
+                while (done < size) {
+                    val plainLen = minOf(DRIVE_CHUNK_BYTES, size - done)
+                    val plainTmp = File(ctx.cacheDir,
+                        "vmf_${transferId}_$idx.plain")
+                    val encTmp = File(ctx.cacheDir,
+                        "vmf_${transferId}_$idx.enc2")
+                    try {
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        var remaining = plainLen
+                        FileOutputStream(plainTmp).use { pout ->
+                            val buf = ByteArray(65536)
+                            while (remaining > 0) {
+                                val n = input.read(buf, 0,
+                                    minOf(buf.size.toLong(), remaining)
+                                        .toInt())
+                                if (n < 0) throw VmFilesException(
+                                    "Source ended early")
+                                pout.write(buf, 0, n)
+                                digest.update(buf, 0, n)
+                                remaining -= n
+                            }
+                        }
+                        FileInputStream(plainTmp).use { pin ->
+                            FileOutputStream(encTmp).use { eout ->
+                                BridgeCrypto.encryptStream(
+                                    token, transferId, idx, pin, eout)
+                            }
+                        }
+                        val baseDone = done
+                        val uploadUrl = DriveClient.initResumable(
+                            ctx, script, token,
+                            "${transferId.take(16)}_$idx.bin")
+                        val fileId = DriveClient.uploadFileResumable(
+                            uploadUrl, encTmp,
+                            onProgress = { up, tot ->
+                                val ratio = if (tot > 0) {
+                                    up.toDouble() / tot
+                                } else 1.0
+                                onProgress(
+                                    baseDone + (plainLen * ratio).toLong(),
+                                    size)
+                            })
+                        fileIds.add(fileId)
+                        val dlUrl = DriveClient.shareAnyone(
+                            ctx, script, token, fileId)
+                        chunksMeta.put(JSONObject()
+                            .put("fileId", fileId)
+                            .put("url", dlUrl)
+                            .put("sha256", digest.digest()
+                                .joinToString("") { "%02x".format(it) })
+                            .put("bytes", plainLen))
+                    } finally {
+                        plainTmp.delete(); encTmp.delete()
+                    }
+                    done += plainLen
+                    onProgress(done, size)
+                    idx++
+                }
+            }
+            // Signal the watcher over Firebase; it pulls the chunks from
+            // Drive (bulk_pull mechanism), verifies SHA, places the file
+            // (quarantine backup on overwrite, secret dest refused).
+            request(ctx, "drive_upload_commit", path, JSONObject()
+                .put("transfer_id", transferId)
+                .put("size", size)
+                .put("sha256", sha256)
+                .put("overwrite", overwrite)
+                .put("chunks", chunksMeta.toString()),
+                timeoutMs = driveTimeoutMs(size))
+        } finally {
+            // Ack-then-delete: chunks are deleted only after the watcher
+            // confirmed placement (or on failure, as cleanup).
+            for (fid in fileIds) {
+                DriveClient.deletePermanent(ctx, script, token, fid)
+            }
+        }
+    }
+
+    private fun downloadDriveFile(url: String, dest: File) {
+        var last: Exception? = null
+        for (attempt in 0..4) {
+            try {
+                val conn = (URL(url).openConnection()
+                    as HttpURLConnection).apply {
+                    connectTimeout = 20_000
+                    readTimeout = 120_000
+                    setRequestProperty("User-Agent", "MuseBridge-VmFiles/1.0")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) {
+                        throw VmFilesException(
+                            "Drive download HTTP ${conn.responseCode}")
+                    }
+                    conn.inputStream.use { input ->
+                        FileOutputStream(dest).use { output ->
+                            val buf = ByteArray(262144)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                output.write(buf, 0, n)
+                            }
+                        }
+                    }
+                    return
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                last = e
+                Thread.sleep(minOf(30_000L, 1000L * (1L shl attempt)))
+            }
+        }
+        throw last ?: VmFilesException("Drive download failed")
+    }
+
+    private fun sha256File(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buf = ByteArray(262144)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     fun sha256Hex(bytes: ByteArray): String =

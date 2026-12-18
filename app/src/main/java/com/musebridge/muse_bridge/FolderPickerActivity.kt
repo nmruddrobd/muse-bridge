@@ -898,13 +898,17 @@ class FolderPickerActivity : Activity() {
                 }
             }
             val sha = digest.digest().joinToString("") { "%02x".format(it) }
+            var lane = ""
             VmFilesClient.uploadStream(this, dest, size, sha,
                 openStream = {
                     contentResolver.openInputStream(uri)
                         ?: throw Exception("Could not reopen ${src.name}.")
                 },
                 overwrite = overwrite,
-                onProgress = { done, total -> progress(name, done, total) })
+                onStatus = { lane = " ($it)" },
+                onProgress = { done, total ->
+                    progress(name + lane, done, total)
+                })
         }
         if (move) {
             // Copy verified by watcher hash on upload; folders reach here
@@ -1003,9 +1007,11 @@ class FolderPickerActivity : Activity() {
             ?: throw Exception("Could not open $name on the phone.")
         out.use { stream ->
             if (src.kind == "vm") {
+                var lane = ""
                 written = VmFilesClient.downloadToStream(
-                    this, src.vmPath, stream) { done, total ->
-                    progress(name, done, total)
+                    this, src.vmPath, stream,
+                    onStatus = { lane = " ($it)" }) { done, total ->
+                    progress(name + lane, done, total)
                 }
             } else {
                 val uri = src.phoneUri

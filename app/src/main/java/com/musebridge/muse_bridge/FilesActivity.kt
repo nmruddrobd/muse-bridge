@@ -1788,10 +1788,12 @@ class FilesActivity : Activity() {
                         ?: throw VmFilesClient.VmFilesException(
                             "Could not open the destination.")
                     out.use {
+                        var lane = ""
                         VmFilesClient.downloadToStream(
-                            this, entry.fullPath, it) { done, total ->
+                            this, entry.fullPath, it,
+                            onStatus = { lane = " ($it)" }) { done, total ->
                             handler.post {
-                                statusLine = "Downloading ${entry.name}: " +
+                                statusLine = "Downloading ${entry.name}$lane: " +
                                     FilesUi.fmtSize(done) +
                                     if (total > 0) " / " +
                                         FilesUi.fmtSize(total) else ""
@@ -1825,11 +1827,13 @@ class FilesActivity : Activity() {
                             ?: throw VmFilesClient.VmFilesException(
                                 "Could not open ${entry.name}.")
                         out.use {
+                            var lane = ""
                             VmFilesClient.downloadToStream(
-                                this, entry.fullPath, it) { done, total ->
+                                this, entry.fullPath, it,
+                                onStatus = { lane = " ($it)" }) { done, total ->
                                 handler.post {
                                     statusLine =
-                                        "Downloading ${entry.name}: " +
+                                        "Downloading ${entry.name}$lane: " +
                                         FilesUi.fmtSize(done) +
                                         if (total > 0) " / " +
                                             FilesUi.fmtSize(total) else ""
@@ -1891,6 +1895,12 @@ class FilesActivity : Activity() {
                                 "Could not reopen the picked file.")
                     },
                     overwrite = overwrite,
+                    onStatus = { lane ->
+                        handler.post {
+                            statusLine = "Uploading $name ($lane)…"
+                            render()
+                        }
+                    },
                     onProgress = { done, total ->
                         handler.post {
                             statusLine = "Uploading $name: " +

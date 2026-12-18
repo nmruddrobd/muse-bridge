@@ -132,6 +132,12 @@ watcher refuses every write to them. Delete from the app always moves the
 file to the quarantine delete folder in the VM, never permanent. If the
 owner generates a new key in the app, save it in the config and restart
 the watcher; the old key then stops working.
+File bytes over 256 KB in Muse manager travel via the same Drive bulk
+lane (enc2 chunks, ack-then-delete); list/search/delta metadata stays on
+Firebase. The watcher needs no Drive credentials: the app mints
+single-file resumable upload URLs (drive_init is owner-only) and the
+watcher only PUTs ciphertext to them, or pulls shared chunks like
+bulk_pull.py.
 
 ## 7. Rules
 - Never print or commit the token. It is revocable in the app.
