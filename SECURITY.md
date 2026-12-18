@@ -33,6 +33,16 @@ Only the current release is supported with fixes.
   control path you enabled. If you suspect a pair leaked, revoke it
   and issue a new one.
 
+## Safety rule: use a new or unused Gmail account
+
+Set Muse Bridge up with a **new Gmail account made for it, or an
+unused Gmail account** you don't rely on for anything else — not your
+main personal account. Your bridge script, Sheet, Firebase project
+and Drive transfer chunks all live in that account. Keeping it
+separate means a problem there can never touch your personal mail,
+photos, or files, and you can retire the whole bridge by retiring
+that one account.
+
 ## Transport
 
 - Commands and replies travel through **your own** Firebase Realtime

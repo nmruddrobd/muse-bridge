@@ -152,7 +152,11 @@ and your pair (no zip attachment required).
 
 ## How it works
 
-1. **Pick your Gmail** — no new account, no password.
+1. **Pick a Gmail** — for safety, use a **new Gmail account made for
+   Muse Bridge, or an unused one** you don't rely on for anything
+   else. The bridge script, Sheet, Firebase project and Drive chunks
+   all live in that account, so keep it separate from your main
+   personal account. No password is ever asked.
 2. **Turn on the Apps Script API** — the wizard shows you exactly where.
 3. **Create the script** — one tap copies the code; paste, save.
 4. **Deploy it** — picture guide, step by step.
