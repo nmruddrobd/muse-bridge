@@ -390,15 +390,137 @@ object UpdateChecker {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
+                // Root cause of stuck Drive-push installs: silent
+                // self-update is only allowed for the installer of
+                // record; otherwise the system asks the user. A
+                // background startActivity of the confirm intent is
+                // blocked (Android 10+ BAL, stricter on MIUI), so
+                // the confirm screen never appeared and the session
+                // hung. Surface it properly instead: high-priority
+                // full-screen notification whose tap launches the
+                // confirm intent, plus an accessibility-overlay card
+                // with an Install button when that service is live.
+                BridgeLog.add(context,
+                    "Install needs user confirmation; showing prompt")
                 if (confirm != null) {
                     confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    try { context.startActivity(confirm) } catch (_: Exception) { }
+                    showInstallConfirm(context, confirm)
                 }
             } else if (status != PackageInstaller.STATUS_SUCCESS) {
                 val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                 Toast.makeText(context,
                     "Install failed: ${msg ?: "error $status"}",
                     Toast.LENGTH_LONG).show()
+            }
+        }
+
+        private fun showInstallConfirm(context: Context, confirm: Intent) {
+            // 1) Full-screen notification: tap = user action, so the
+            //    confirm activity launch is allowed.
+            try {
+                val nm = context.getSystemService(
+                    NotificationManager::class.java)
+                if (Build.VERSION.SDK_INT >= 26 &&
+                    nm.getNotificationChannel("install_confirm") == null) {
+                    nm.createNotificationChannel(NotificationChannel(
+                        "install_confirm", "Install confirmation",
+                        NotificationManager.IMPORTANCE_HIGH).apply {
+                        enableVibration(true)
+                    })
+                }
+                val pi = PendingIntent.getActivity(
+                    context, 9911, confirm,
+                    PendingIntent.FLAG_UPDATE_CURRENT or
+                        PendingIntent.FLAG_IMMUTABLE)
+                val notif = android.app.Notification.Builder(
+                    context, "install_confirm")
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle("Muse is sending you an app update")
+                    .setContentText("Tap to confirm the install")
+                    .setCategory(android.app.Notification.CATEGORY_CALL)
+                    .setPriority(android.app.Notification.PRIORITY_MAX)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .setFullScreenIntent(pi, true)
+                    .build()
+                nm.notify(9911, notif)
+            } catch (e: Exception) {
+                BridgeLog.add(context,
+                    "Install confirm notification failed: ${e.message}")
+            }
+            // 2) Accessibility overlay card with an Install button:
+            //    the tap is a user interaction, so launching the
+            //    confirm intent from it is allowed even on MIUI.
+            val svc = UiTreeService.instance ?: return
+            try {
+                val wm = svc.getSystemService(
+                    Context.WINDOW_SERVICE) as android.view.WindowManager
+                val d = svc.resources.displayMetrics.density
+                fun dp(v: Int) = (v * d).toInt()
+                val card = LinearLayout(svc).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(16), dp(14), dp(16), dp(14))
+                    background = android.graphics.drawable
+                        .GradientDrawable().apply {
+                            setColor(Color.rgb(24, 34, 38))
+                            cornerRadius = 16f * d
+                        }
+                    elevation = 16f * d
+                }
+                card.addView(TextView(svc).apply {
+                    text = "Muse is sending you an app update"
+                    setTextColor(Color.WHITE)
+                    textSize = 16f
+                    setTypeface(typeface, Typeface.BOLD)
+                })
+                card.addView(TextView(svc).apply {
+                    text = "Tap Install to confirm. " +
+                        "Cancel: nothing is installed."
+                    setTextColor(Color.LTGRAY)
+                    textSize = 13f
+                    setPadding(0, dp(4), 0, dp(12))
+                })
+                val row = LinearLayout(svc).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.END
+                }
+                lateinit var remove: () -> Unit
+                row.addView(Button(svc).apply {
+                    text = "Cancel"
+                    setOnClickListener { remove() }
+                })
+                row.addView(Button(svc).apply {
+                    text = "Install"
+                    setOnClickListener {
+                        remove()
+                        try { svc.startActivity(confirm) }
+                        catch (e: Exception) {
+                            BridgeLog.add(context,
+                                "Install confirm launch failed: " +
+                                    "${e.message}")
+                        }
+                    }
+                })
+                card.addView(row)
+                val lp = android.view.WindowManager.LayoutParams(
+                    android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                    android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                    android.view.WindowManager.LayoutParams
+                        .TYPE_ACCESSIBILITY_OVERLAY,
+                    android.view.WindowManager.LayoutParams
+                        .FLAG_NOT_FOCUSABLE,
+                    android.graphics.PixelFormat.TRANSLUCENT).apply {
+                    gravity = Gravity.TOP
+                    y = dp(48)
+                    horizontalMargin = 0.04f
+                }
+                remove = {
+                    try { wm.removeView(card) } catch (_: Exception) { }
+                }
+                wm.addView(card, lp)
+            } catch (e: Exception) {
+                BridgeLog.add(context,
+                    "Install confirm overlay failed: ${e.message}")
             }
         }
     }

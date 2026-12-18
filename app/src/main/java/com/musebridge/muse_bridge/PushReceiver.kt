@@ -760,7 +760,8 @@ object PushReceiver {
                 ".push-${req.nonce}.apk", "Download/MuseBridge")
             try {
                 val (out, via) = runShell(ctx,
-                    "pm install -r -d ${q("/sdcard/" + staged.path)}",
+                    "pm install -r -d -t --user 0 " +
+                        q("/sdcard/" + staged.path),
                     "apk_install")
                 if (out.contains("Success")) {
                     return JSONObject()
@@ -780,7 +781,8 @@ object PushReceiver {
                 }
             }
             BridgeLog.add(ctx,
-                "Push APK shell install failed, trying PackageInstaller")
+                "Push APK shell install failed ($shellError), " +
+                    "trying PackageInstaller")
         }
         return packageInstallerInstall(
             ctx, pm, apk, pkg, versionCode, archive.versionName ?: "",
