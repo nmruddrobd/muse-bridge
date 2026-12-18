@@ -189,6 +189,51 @@ and moves on by itself. One fixed name for everything
   (`TerminalApps`), always-on foreground service
 - 🌍 **English UI**, picture guides and Accessibility auto-setup for manual steps
 
+## Muse manager — your Muse's files, on your phone
+
+Muse Bridge also turns your phone into a file manager for your Muse's
+own workspace. Open **Muse manager** from the "Muse connected" dialog and
+browse the Muse VM home like a local folder: clickable breadcrumb path,
+search, sort, multi-select, new folder, upload, download, copy, move,
+rename, edit, and delete — plus a VM ⇄ Phone folder picker, so files move
+between the VM and your phone in both directions. Tapping a file opens it
+with your usual apps (gallery, player, viewer), with same-type neighbours
+ready for Next. Lists load 100 at a time and refresh by delta — only the
+rows that changed move, your scroll position stays put. The header shows
+how many items are loaded and how much storage is free, and a hide toggle
+keeps secret and dot-files out of sight until you ask.
+
+<div align="center">
+<img src="assets/screenshots/muse-manager.jpg" width="330" alt="Muse manager — browsing the Muse VM workspace from the phone">
+<br>
+<sub>Muse manager: Home and Back buttons, breadcrumb path, storage in the header. Folder names blurred for privacy.</sub>
+</div>
+
+How it stays safe and cheap:
+
+- **A watcher in your Muse's VM** answers the app. It is a plain script
+  your Muse installs once from the setup bundle — no extra server, no
+  agent tokens spent on file operations. Its heartbeat is honest: if the
+  watcher is asleep, the manager says offline instead of pretending.
+- **Signed requests.** The app generates a per-account VM files key; you
+  paste one setup message to your Muse once. Every request is
+  HMAC-signed with a nonce and timestamp, so the pair token alone never
+  grants file access.
+- **Secret files are read-only.** Keys, tokens, credentials, identity and
+  memory files can be read and downloaded, never written, moved, or
+  deleted from the phone — enforced in the watcher, not just hidden in
+  the UI. Everything else is fully manageable, and delete means
+  quarantine with a log, never silent permanent deletion. Edits keep a
+  backup and a hash check, so a file that changed under you is never
+  overwritten blindly.
+- **Large files never ride Firebase.** Anything over 500 KB travels the
+  encrypted Google Drive bulk lane; Firebase carries only the small
+  signed messages and lists. Unknown file size stops with a clear error
+  instead of silently falling back to the metered lane. A **Firebase
+  usage** card in Settings opens your own project's usage page, signed
+  in with the Gmail you set in the app, so you can watch the quota
+  yourself.
+
 ## Layout
 
 | Path | What it is |
