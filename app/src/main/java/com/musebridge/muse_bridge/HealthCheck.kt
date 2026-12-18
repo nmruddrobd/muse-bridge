@@ -55,6 +55,7 @@ object HealthCheck {
     const val TOKEN = "token"
     const val INTERNET = "internet"
     const val RECENTS = "recents_lock"
+    const val SETUP_ZIP = "setup_zip"
 
     private const val STALE_MS = 7L * 24 * 3600 * 1000
 
@@ -362,6 +363,13 @@ object HealthCheck {
             else -> "valid, ${BridgeClient.tokenDaysLeft(ctx)}d left"
         }, now, Fix.CONNECT)
 
+        // Setup-zip daily update check: silent unless the watcher
+        // ack is stale by more than 7 days.
+        SetupZipUpdate.staleStatusText(ctx)?.let { stale ->
+            out += Item(SETUP_ZIP, "Setup tools update",
+                Status.STALE, stale, now, Fix.NONE)
+        }
+
         return out
     }
 
@@ -379,14 +387,14 @@ object HealthCheck {
         }
         return try {
             val space = BridgeClient.sha256Hex(tok)
-            val u = java.net.URL("$fb/s/$space/selftest.json")
+            val u = java.net.URL("$fb/s/$space/selftest.json?print=silent")
             val c = u.openConnection() as java.net.HttpURLConnection
             c.requestMethod = "PUT"; c.doOutput = true
             c.connectTimeout = 8000; c.readTimeout = 8000
             c.outputStream.use { it.write("\"ok\"".toByteArray()) }
             val code = c.responseCode
             if (code in 200..299) {
-                val d = java.net.URL("$fb/s/$space/selftest.json")
+                val d = java.net.URL("$fb/s/$space/selftest.json?print=silent")
                     .openConnection() as java.net.HttpURLConnection
                 d.requestMethod = "DELETE"; d.responseCode
                 Store.remove(ctx, Store.K_FB_ERROR)

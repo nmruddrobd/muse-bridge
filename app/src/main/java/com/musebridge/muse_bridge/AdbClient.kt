@@ -111,13 +111,53 @@ class AdbClient private constructor(ctx: Context) : AbsAdbConnectionManager() {
             "ERROR ${e.message}"
         }
 
+        /** Shell output cap (500 KB Drive rule): shell output is
+         *  an unbounded stream, so at most 256 KB is ever read
+         *  back; anything larger belongs in a file moved via the
+         *  Drive bulk lane. The marker says so plainly. */
+        const val SHELL_OUTPUT_CAP = 256 * 1024
+        const val SHELL_TRUNCATED_MARKER =
+            "\n[truncated: shell output exceeded 256 KB — " +
+            "write large output to a file and move it via the " +
+            "Drive bulk lane]"
+
+        /** Read at most [cap] bytes; second value = was truncated. */
+        fun readCapped(input: java.io.InputStream,
+                       cap: Int = SHELL_OUTPUT_CAP): Pair<String, Boolean> {
+            val buf = java.io.ByteArrayOutputStream()
+            val chunk = ByteArray(16384)
+            var truncated = false
+            while (true) {
+                val want = minOf(chunk.size, cap + 1 - buf.size())
+                if (want <= 0) { truncated = true; break }
+                val n = input.read(chunk, 0, want)
+                if (n < 0) break
+                if (buf.size() + n > cap) {
+                    buf.write(chunk, 0, cap - buf.size())
+                    truncated = true
+                    break
+                }
+                buf.write(chunk, 0, n)
+            }
+            return String(buf.toByteArray(), Charsets.UTF_8) to truncated
+        }
+
+        fun cappedText(raw: String, truncated: Boolean): String {
+            val text = raw.trim()
+            return when {
+                truncated -> text + SHELL_TRUNCATED_MARKER
+                text.isEmpty() -> "OK"
+                else -> text
+            }
+        }
+
         fun shell(ctx: Context, command: String): String = try {
             val stream = get(ctx).openStream("shell:$command")
-            val out = stream.openInputStream().bufferedReader().readText()
+            val (out, truncated) = readCapped(stream.openInputStream())
             stream.close()
             Store.put(ctx, Store.K_ADB_STATE, "connected")
             BridgeLog.add(ctx, "ADB shell (command not logged)")
-            out.trim().ifEmpty { "OK" }
+            cappedText(out, truncated)
         } catch (e: Exception) {
             // A failed shell proves the stored "connected" was
             // stale — downgrade so no surface stays false-green.

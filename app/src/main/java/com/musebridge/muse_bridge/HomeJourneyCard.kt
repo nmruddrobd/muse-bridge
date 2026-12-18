@@ -154,7 +154,7 @@ object HomeJourneyCard {
             val fbOk = if (fb != null && tok != null) {
                 try {
                     val space = BridgeClient.sha256Hex(tok)
-                    val u = java.net.URL("$fb/s/$space/selftest.json")
+                    val u = java.net.URL("$fb/s/$space/selftest.json?print=silent")
                     val c = u.openConnection() as java.net.HttpURLConnection
                     c.requestMethod = "PUT"; c.doOutput = true
                     c.connectTimeout = 8000; c.readTimeout = 8000

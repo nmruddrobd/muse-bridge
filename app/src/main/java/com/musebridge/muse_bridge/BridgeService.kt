@@ -62,6 +62,21 @@ class BridgeService : Service() {
     // session c node while connected.
     @Volatile private var requestStream: FirebaseSse? = null
     @Volatile private var requestStreamKey: String? = null
+    // Push receiver stream: s/<space>/push/request.json (VM->phone
+    // Drive push lane). SSE wake-up + polling fallback, same
+    // pattern as the request stream.
+    @Volatile private var pushStream: FirebaseSse? = null
+    @Volatile private var pushStreamKey: String? = null
+    private var lastPushPollMs = 0L
+    // Session byte budget (500 KB Drive rule): an SSH session's
+    // size is unknowable in advance, so plain bytes are counted
+    // in both directions against a 2 MB cap. File-shaped work
+    // must use the Drive lane, never the session. Warn state at
+    // 75%; at the cap the session closes with a clear
+    // drive_lane_required error (presence + last_session_error).
+    private val sessionBytes = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile private var sessionBudgetWarned = false
+    @Volatile private var lastSessionError: String? = null
     @Volatile private var sessionStream: FirebaseSse? = null
     private val sessionLock = Any()
     private val chunkLock = Any()
@@ -161,6 +176,7 @@ class BridgeService : Service() {
         if (instance == this) instance = null
         running = false
         stopRequestStream()
+        stopPushStream()
         closeSession()
         super.onDestroy()
     }
@@ -169,6 +185,7 @@ class BridgeService : Service() {
         running = false
         BulkTransfer.clearSession()
         stopRequestStream()
+        stopPushStream()
         closeSession()
         thread {
             try {
@@ -521,7 +538,7 @@ class BridgeService : Service() {
                     continue
                 }
                 val nowMs = System.currentTimeMillis()
-                if (nowMs - lastPresenceWrite > 30000) {
+                if (nowMs - lastPresenceWrite > 60000) {
                     writeFirebasePresence(fb, token)
                     lastPresenceWrite = nowMs
                     // If MIUI killed UiTreeService, re-enable it via
@@ -545,6 +562,13 @@ class BridgeService : Service() {
                     healthProbes(scriptUrl, token)
                 }
                 ensureRequestStream(fb, token)
+                ensurePushStream(fb, token)
+                SetupZipUpdate.maybeCheckAsync(this, fb, token)
+                if (pushStream?.healthy != true &&
+                    nowMs - lastPushPollMs > 5000) {
+                    lastPushPollMs = nowMs
+                    PushReceiver.checkAsync(this, authBlocked)
+                }
                 if (sessionId == null) {
                     // Firebase only. The request SSE stream is
                     // the fast path; 1s polling is only the
@@ -682,6 +706,10 @@ class BridgeService : Service() {
                     if (requestStream?.healthy == true) "healthy"
                     else "polling-fallback")
                 .put("answered_ms", lastAnsweredMs)
+                .put("session_bytes", sessionBytes.get())
+                .put("session_cap_bytes", SESSION_BYTE_CAP)
+                .put("session_budget_warn", sessionBudgetWarned)
+                .put("last_session_error", lastSessionError ?: "")
                 .put("flush_put_ms", lastFlushPutMs)
                 .put("sshd", when (lastSshdAwake) {
                     true -> "awake"
@@ -743,6 +771,32 @@ class BridgeService : Service() {
         requestStream?.stop()
         requestStream = null
         requestStreamKey = null
+    }
+
+    /** Keep one SSE stream on the push request node; the event is
+     *  only a wake-up — PushReceiver re-reads request.json through
+     *  its checked path and dedupes by nonce, so partial events
+     *  can never start a half-known push. */
+    private fun ensurePushStream(fb: String, token: String) {
+        val space = BridgeClient.sha256Hex(token)
+        val key = "$fb|$space"
+        if (pushStreamKey == key && pushStream != null) return
+        stopPushStream()
+        pushStreamKey = key
+        val stream = FirebaseSse("$fb/s/$space/push/request.json") { _, _, _ ->
+            if (running && !BridgeClient.tokenExpired(this) &&
+                Store.get(this, Store.K_FB_URL) == fb) {
+                PushReceiver.checkAsync(this, authBlocked)
+            }
+        }
+        pushStream = stream
+        thread(name = "bridge-push-sse", isDaemon = true) { stream.run() }
+    }
+
+    private fun stopPushStream() {
+        pushStream?.stop()
+        pushStream = null
+        pushStreamKey = null
     }
 
     private fun pollFirebaseRequest(fb: String): Boolean {
@@ -817,6 +871,8 @@ class BridgeService : Service() {
             firebase = "$fb/s/$space/$session"
             sessionStartedMs = System.currentTimeMillis()
             lastActivityMs = sessionStartedMs
+            sessionBytes.set(0L)
+            sessionBudgetWarned = false
             sessionLabel = req.optString("label", "Muse")
             lastCallerSeq = 0
             phoneSeq = 0
@@ -951,6 +1007,11 @@ class BridgeService : Service() {
                 if (next <= 3) BridgeLog.add(this,
                     "firebase c$next ${bytes.size}B: " +
                         "(bytes not logged)")
+                if (!countSessionBytes(bytes.size.toLong())) {
+                    // Budget exceeded: chunk not delivered, session
+                    // closed with the Drive-lane error.
+                    return
+                }
                 try {
                     socket?.getOutputStream()?.apply {
                         write(bytes); flush()
@@ -970,6 +1031,60 @@ class BridgeService : Service() {
             setState("Session ended")
             closeSession()
         }
+    }
+
+    /** Count plain session bytes (both directions) against the
+     *  2 MB cap. Returns false when the cap is exceeded: the
+     *  caller must not deliver/flush that piece. Warn state is
+     *  surfaced in presence + notification at 75%. */
+    private fun countSessionBytes(n: Long): Boolean {
+        val total = sessionBytes.addAndGet(n)
+        if (!sessionBudgetWarned &&
+            total >= SESSION_BYTE_CAP * 3 / 4) {
+            sessionBudgetWarned = true
+            BridgeLog.add(this,
+                "Session data high (${total / 1024} KB of " +
+                    "${SESSION_BYTE_CAP / (1024 * 1024)} MB) — " +
+                    "large files must use the Drive lane")
+            setState("Session data high — large files via Drive lane")
+        }
+        if (total > SESSION_BYTE_CAP) {
+            exceedSessionBudget()
+            return false
+        }
+        return true
+    }
+
+    /** Close the session at the byte cap with a clear error the
+     *  caller can read: presence last_session_error plus
+     *  s/<space>/last_session_error.json (outside the session
+     *  node, which closeSession deletes). Never a silent cut,
+     *  and never an SSH/Firebase fallback for the file. */
+    private fun exceedSessionBudget() {
+        val message = "drive_lane_required: session byte budget " +
+            "exceeded (${sessionBytes.get()} of $SESSION_BYTE_CAP bytes) " +
+            "— move files via the Drive bulk/push lane, not SSH"
+        lastSessionError = message
+        BridgeLog.add(this, "Session closed: $message")
+        setState("Session closed: 2 MB budget — use Drive lane")
+        val token = Store.get(this, Store.K_MUSE_TOKEN)
+        val fb = Store.get(this, Store.K_FB_URL)?.trimEnd('/')
+        if (token != null && fb != null) {
+            val space = BridgeClient.sha256Hex(token)
+            val body = JSONObject()
+                .put("error", "drive_lane_required")
+                .put("message", message)
+                .put("session", sessionId ?: "")
+                .put("bytes", sessionBytes.get())
+                .put("cap_bytes", SESSION_BYTE_CAP)
+                .put("at", System.currentTimeMillis())
+                .toString()
+            thread(name = "bridge-budget-error", isDaemon = true) {
+                httpJson("PUT",
+                    "$fb/s/$space/last_session_error.json", body)
+            }
+        }
+        closeSession()
     }
 
     /** Delete caller chunks already delivered to sshd, in batches,
@@ -1051,8 +1166,8 @@ class BridgeService : Service() {
 
     private fun httpJson(method: String, url: String, body: String?): String? {
         return try {
-            val conn = java.net.URL(url).openConnection()
-                as java.net.HttpURLConnection
+            val conn = java.net.URL(FirebaseRest.silentUrl(method, url))
+                .openConnection() as java.net.HttpURLConnection
             conn.requestMethod = method
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
@@ -1068,7 +1183,9 @@ class BridgeService : Service() {
             val text = (if (code in 200..299) conn.inputStream
                 else conn.errorStream)?.bufferedReader()
                 ?.use { it.readText() }
-            if (code in 200..299) text else null
+            // print=silent writes answer 204 with no body: that
+            // is success, reported as "" (callers test != null).
+            if (code in 200..299) (text ?: "") else null
         } catch (e: Exception) { null }
     }
 
@@ -1132,6 +1249,12 @@ class BridgeService : Service() {
         var off = 0
         while (off < bytes.size) {
             val end = minOf(off + 60000, bytes.size)
+            if (!countSessionBytes((end - off).toLong())) {
+                // Budget exceeded: this piece is not flushed and
+                // the session is already closing with the
+                // Drive-lane error.
+                return true
+            }
             phoneSeq++
             val b64 = BridgeCrypto.encrypt(token,
                 bytes.copyOfRange(off, end))
@@ -1231,7 +1354,9 @@ class BridgeService : Service() {
         // Prune consumed session chunks in batches of this many, so
         // a reconnect snapshot holds at most a batch, not the
         // whole session.
-        const val PRUNE_EVERY = 8
+        const val PRUNE_EVERY = 2
+        // 2 MB plain-byte session cap, both directions combined.
+        const val SESSION_BYTE_CAP = 2L * 1024 * 1024
         const val CHANNEL = "bridge"
         const val NOTIF_ID = 42
         const val ACTION_STOP = "com.musebridge.STOP"

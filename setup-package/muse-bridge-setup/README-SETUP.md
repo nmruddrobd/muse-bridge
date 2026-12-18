@@ -21,6 +21,13 @@ yourself up automatically. Read this file first, then `SKILL.md`.
   session + shell channel alive so repeat commands take ~0.5s
   instead of a fresh ~4s connect. **This is where the speed is;
   without it every command pays the cold connect.**
+- `tools/bulk_pull.py` / `tools/bulk_push.py` — large-file lane:
+  anything over 500 KB (or unknown size), either direction,
+  travels via encrypted Google Drive chunks, never SSH/Firebase
+  (CONNECT.md §5/§5b in the repo)
+- `tools/vmfiles.py` — VM files watcher for the app's
+  📁 Muse manager (signed requests, Drive lane over 500 KB,
+  daily setup-zip update check)
 - `phone-connect/phone-ssh.sh` + `proxy_connect.py` — direct SSH
   helper for when a network path to the phone exists (optional)
 - `tools/collage.py` — combine screenshots into one grid image

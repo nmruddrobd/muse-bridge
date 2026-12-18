@@ -156,6 +156,16 @@ class OpenWithActivity : Activity() {
             val order = window.sortedBy {
                 kotlin.math.abs(items.indexOf(it) - index)
             }
+            // Aggregate routing: the whole window's bytes decide
+            // the lane, not each file alone (500 KB Drive rule).
+            // Cached neighbours travel nowhere, so they do not
+            // count; any unknown size forces Drive for all.
+            val forceDrive = VmFilesClient.aggregateForceDrive(
+                window.filter { item ->
+                    val cached = File(dir, item.name)
+                    !(cached.isFile && item.size > 0 &&
+                        cached.length() == item.size)
+                }.map { it.size })
             var doneCount = 0
             for (item in order) {
                 if (cancelled) break
@@ -174,6 +184,7 @@ class OpenWithActivity : Activity() {
                         tmp.outputStream().use { out ->
                             VmFilesClient.downloadToStream(
                                 this, item.path, out,
+                                forceDrive = forceDrive,
                                 onStatus = { lane ->
                                     handler.post {
                                         status.text = "Downloading " +

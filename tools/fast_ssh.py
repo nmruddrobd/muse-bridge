@@ -22,6 +22,14 @@ Speed design (2026-12-14, goal: beat fresh Tailscale SSH ~5.3s):
   and burning Firebase quota. The phone prunes c/<seq> the same
   way; old peers are unaffected because neither side ever re-reads
   a delivered chunk.
+- 500 KB law (owner rule): this SSH session rides Firebase, so it
+  is for terminal bytes only. A byte counter (sent + received
+  plain bytes) warns at ~400 KB and hard-aborts past 500 KB, per
+  command and per session, with a Drive-lane error. File-shaped
+  work must not start here at all: >500 KB or unknown size goes
+  via bulk_push.py / bulk_pull.py (Google Drive), never cat/SFTP/
+  screencap over this session. Firebase writes use print=silent
+  so RTDB echoes do not burn download quota.
 
 Usage: fast_ssh.py [command...]
 """
@@ -36,7 +44,26 @@ CFG_PATH = os.path.join(HERE, "..", "bridge-access.json")
 CFG = json.load(open(CFG_PATH))
 
 
+import re
+_SCRIPT_RE = re.compile(
+    r"^https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec$")
+_FB_RE = re.compile(
+    r"^https://[a-z0-9-]+(-default-rtdb)?\."
+    r"(firebaseio\.com|[a-z0-9-]+\.firebasedatabase\.app)$")
+
+
+def _save_cfg():
+    tmp = CFG_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(CFG, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CFG_PATH)
+
+
 def call(action, **kw):
+    if not _SCRIPT_RE.match(CFG.get("url", "")):
+        raise SystemExit("bridge-access.json url is not a "
+                         "script.google.com deployment URL")
     body = json.dumps({"token": CFG["token"], "action": action, **kw}).encode()
     req = urllib.request.Request(CFG["url"], data=body,
         headers={"Content-Type": "application/json"})
@@ -63,7 +90,7 @@ def encrypt(plain):
 
 def decrypt(value):
     if not value.startswith("enc1:"):
-        return base64.b64decode(value)
+        raise ValueError("unencrypted chunk refused")
     packed = base64.b64decode(value[len("enc1:"):])
     return AESGCM(_key()).decrypt(packed[:12], packed[12:], None)
 
@@ -99,12 +126,35 @@ def _connection(host):
     return conn
 
 
+# 500 KB law: warn at ~400 KB, hard-abort past 500 KB of plain
+# SSH bytes (sent + received), per command and per session.
+BUDGET_WARN_BYTES = 400 * 1024
+BUDGET_CAP_BYTES = 500 * 1024
+BUDGET_ERROR = (
+    "SSH byte budget exceeded (>500 KB over Firebase). This "
+    "session is for terminal bytes only: move files via the "
+    "Google Drive lane (tools/bulk_push.py VM->phone, "
+    "tools/bulk_pull.py phone->VM), never cat/SFTP/screencap "
+    "over SSH. No fallback was used.")
+_last_budget_abort = 0.0  # monotonic time of the last abort here
+
+
+class BudgetExceeded(IOError):
+    """The 500 KB Firebase byte budget was exceeded; the session
+    was closed. Callers must NOT retry the command over SSH —
+    retrying would burn the same bytes again. Use the Drive lane."""
+
+
 def http(method, url, data=None):
     """One Firebase REST call on a reused connection.
 
     Retries once on a stale keep-alive connection; every call here
     is idempotent (same path, same value), so retry is safe.
+    Writes use print=silent: RTDB otherwise echoes the written
+    value back and that echo counts as download quota.
     """
+    if method in ("PUT", "PATCH", "DELETE") and "print=" not in url:
+        url += ("&" if "?" in url else "?") + "print=silent"
     parts = urllib.parse.urlsplit(url)
     path = parts.path + (f"?{parts.query}" if parts.query else "")
     body = json.dumps(data).encode() if data is not None else None
@@ -181,6 +231,12 @@ class FastSocket:
         self._closed = False
         self._stream_ok = False
         self._stream_seen = 0.0
+        # 500 KB law counters: plain bytes sent + received.
+        self.session_bytes = 0
+        self.command_bytes = 0
+        self._warned_session = False
+        self._warned_command = False
+        self._budget_error = None
         threading.Thread(target=self._stream, daemon=True).start()
         threading.Thread(target=self._poll, daemon=True).start()
 
@@ -188,15 +244,71 @@ class FastSocket:
     # reconnect snapshot holds at most a batch, not the session.
     PRUNE_EVERY = 8
 
+    def reset_command_budget(self):
+        """Start a fresh per-command count (run_command calls this;
+        the per-session count keeps running)."""
+        with self.lock:
+            self.command_bytes = 0
+            self._warned_command = False
+
+    def _count_locked(self, n):
+        """Add n plain bytes; warn ~400 KB, abort past 500 KB.
+        Caller holds self.lock. Returns True if still in budget."""
+        self.session_bytes += n
+        self.command_bytes += n
+        if self.session_bytes > BUDGET_CAP_BYTES or \
+                self.command_bytes > BUDGET_CAP_BYTES:
+            if self._budget_error is None:
+                self._budget_error = BudgetExceeded(BUDGET_ERROR)
+                print(f"[fast_ssh] {BUDGET_ERROR}", file=sys.stderr)
+            return False
+        if self.session_bytes >= BUDGET_WARN_BYTES and \
+                not self._warned_session:
+            self._warned_session = True
+            print(f"[fast_ssh] warning: session at "
+                  f"{self.session_bytes // 1024} KB of the 500 KB "
+                  "Firebase budget; use the Drive lane for files",
+                  file=sys.stderr)
+        if self.command_bytes >= BUDGET_WARN_BYTES and \
+                not self._warned_command:
+            self._warned_command = True
+            print(f"[fast_ssh] warning: command at "
+                  f"{self.command_bytes // 1024} KB of the 500 KB "
+                  "Firebase budget; use the Drive lane for files",
+                  file=sys.stderr)
+        return True
+
+    def _abort_budget(self):
+        """Close the session after a budget abort (idempotent)."""
+        global _last_budget_abort
+        _last_budget_abort = time.monotonic()
+        self.alive = False
+        if not self._closed:
+            self._closed = True
+            try:
+                http("PUT", f"{self.base}/c/closed.json", "1")
+            except Exception:
+                pass
+
     def _deliver(self, seq, raw):
+        over = False
         with self.lock:
             if seq <= self.pseq or seq in self.pending:
                 return
             self.pending[seq] = raw
             while self.pseq + 1 in self.pending:
                 chunk = decrypt(self.pending.pop(self.pseq + 1))
-                self.buf += chunk
                 self.pseq += 1
+                if not self._count_locked(len(chunk)):
+                    # Past the cap: do not deliver this chunk (or
+                    # any later one); recv() raises BudgetExceeded
+                    # once the already-buffered bytes drain.
+                    over = True
+                    break
+                self.buf += chunk
+        if over:
+            self._abort_budget()
+            return
         self._maybe_prune()
 
     def _maybe_prune(self):
@@ -309,6 +421,15 @@ class FastSocket:
             time.sleep(0.05 if time.time() - last_chunk < 10 else 0.3)
 
     def sendall(self, data):
+        with self.lock:
+            if self._budget_error is not None:
+                raise self._budget_error
+            in_budget = self._count_locked(len(data))
+        if not in_budget:
+            # Refuse before the chunk is written: the bytes that
+            # would cross 500 KB never reach Firebase.
+            self._abort_budget()
+            raise self._budget_error
         self.seq += 1
         http("PUT", f"{self.base}/c/{self.seq}.json", encrypt(data))
         return len(data)
@@ -323,6 +444,8 @@ class FastSocket:
                     out = bytes(self.buf[:n])
                     del self.buf[:n]
                     return out
+                if self._budget_error is not None:
+                    raise self._budget_error
             time.sleep(0.01)
         raise socket.timeout("fast lane recv timeout")
 
@@ -331,6 +454,8 @@ class FastSocket:
 
     def close(self):
         self.alive = False
+        if self._closed:
+            return
         self._closed = True
         try:
             http("PUT", f"{self.base}/c/closed.json", "1")
@@ -341,15 +466,18 @@ class FastSocket:
 def fb_url(refresh=False):
     """Firebase base URL, cached in bridge-access.json (mode 600)."""
     if not refresh and CFG.get("fb_url"):
-        return CFG["fb_url"].rstrip("/"), True
+        fb = CFG["fb_url"].rstrip("/")
+        if not _FB_RE.match(fb):
+            raise SystemExit("cached fb_url is not a Firebase "
+                             "database URL; refusing to use it")
+        return fb, True
     fb = call("info")["info"]["fb_url"].rstrip("/")
+    if not _FB_RE.match(fb):
+        raise SystemExit("info returned a non-Firebase fb_url; "
+                         "refusing to use it")
     if CFG.get("fb_url") != fb:
         CFG["fb_url"] = fb
-        tmp = CFG_PATH + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(CFG, f)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, CFG_PATH)
+        _save_cfg()
     return fb, False
 
 
@@ -376,6 +504,28 @@ def request_session(fb, lane, session, wait_s=20):
     except Exception:
         pass
     return None
+
+
+class _PinnedHostKeyPolicy(paramiko.MissingHostKeyPolicy):
+    """Trust-on-first-use host-key pinning: the first fingerprint
+    seen is saved in bridge-access.json; a later mismatch fails
+    closed instead of silently trusting a new key."""
+
+    def missing_host_key(self, client, hostname, key):
+        fp = hashlib.sha256(key.asbytes()).hexdigest()
+        known = CFG.get("ssh_host_key_sha256")
+        if known and known != fp:
+            raise paramiko.SSHException(
+                "SSH host key changed (pinned fingerprint "
+                "mismatch) — refusing to connect. If you "
+                "reinstalled Termux, remove ssh_host_key_sha256 "
+                "from bridge-access.json and retry.")
+        if not known:
+            CFG["ssh_host_key_sha256"] = fp
+            _save_cfg()
+            print("[ssh host key pinned on first use]",
+                  file=sys.stderr)
+        client.get_host_keys().add(hostname, key.get_name(), key)
 
 
 def connect_ssh(t0=None):
@@ -418,22 +568,22 @@ def connect_ssh(t0=None):
             "SSH asleep on phone: Termux/sshd is not running. "
             "Open Termux on the phone (sshd starts with it), "
             "then retry.")
+    if isinstance(answered, str) and answered.startswith("token_"):
+        raise SystemExit(
+            f"Bridge refused: {answered}. The token was revoked "
+            "or expired — ask the owner for a fresh pair from "
+            "Connect Muse.")
     if answered is not True:
-        payload = json.dumps({"session": session, "transport": "fast"})
-        rid = call("request_connect", payload=payload)["request_id"]
-        while True:
-            st = call("get_request", request_id=rid)
-            if st["status"] == "answered":
-                break
-            if st["status"] not in ("pending",):
-                raise SystemExit(st)
-            time.sleep(1.5)
+        raise SystemExit(
+            "Bridge did not answer over Firebase. There is no "
+            "Sheet fallback: check the app live map (Firebase "
+            "problem / bridge OFF) and finish setup step 6.")
     print(f"[answered in {time.time() - t0:.1f}s]", file=sys.stderr)
     # No dummy keys: app and caller both parse the array shape
     # RTDB returns for numeric chunk keys (proven live).
     sock = FastSocket(f"{fb}/s/{lane}/{session}")
     client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    client.set_missing_host_key_policy(_PinnedHostKeyPolicy())
     if not CFG.get("ssh_user"):
         raise SystemExit("bridge-access.json needs ssh_user "
                          "(output of whoami in Termux)")
@@ -443,10 +593,22 @@ def connect_ssh(t0=None):
         timeout=60, banner_timeout=60, auth_timeout=60,
         look_for_keys=False, allow_agent=False)
     print(f"[ssh up in {time.time() - t0:.1f}s]", file=sys.stderr)
+    client._fast_sock = sock  # for run_command's budget reset
     return client, sock
 
 
-def run_command(client, cmd, timeout=120):
+def run_command(client, cmd, timeout=120, sock=None):
+    if _last_budget_abort and \
+            time.monotonic() - _last_budget_abort < 60:
+        # A command just blew the 500 KB budget in this process.
+        # Warm-daemon style retry-on-failure would re-run it over a
+        # fresh session and burn the same Firebase bytes again, so
+        # refuse exec-channel retries for a minute. (The warm shell
+        # path itself is unaffected; only this retry path is.)
+        raise BudgetExceeded(BUDGET_ERROR)
+    sock = sock or getattr(client, "_fast_sock", None)
+    if sock is not None:
+        sock.reset_command_budget()
     _, out, err = client.exec_command(cmd, timeout=timeout)
     stdout = out.read().decode(errors="replace")
     stderr = err.read().decode(errors="replace")
@@ -457,7 +619,15 @@ def main():
     t0 = time.time()
     client, sock = connect_ssh(t0)
     cmd = " ".join(sys.argv[1:]) or "whoami; hostname; date"
-    stdout, stderr, code = run_command(client, cmd)
+    try:
+        stdout, stderr, code = run_command(client, cmd, sock=sock)
+    except Exception:
+        sock.close()
+        if sock._budget_error is not None:
+            # Paramiko may wrap the socket error; the budget
+            # message is the one the user must see.
+            raise SystemExit(BUDGET_ERROR)
+        raise
     sys.stdout.write(stdout)
     sys.stderr.write(stderr)
     client.close()

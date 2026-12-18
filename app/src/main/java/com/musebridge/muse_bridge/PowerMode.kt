@@ -118,11 +118,35 @@ object PowerMode {
             m.isAccessible = true
             val process = m.invoke(null, arrayOf("sh", "-c", command), null, null)
                 as Process
-            val out = process.inputStream.bufferedReader().readText()
-            val err = process.errorStream.bufferedReader().readText()
+            // 256 KB total cap across stdout+stderr (500 KB Drive
+            // rule). Both streams are drained on their own threads
+            // so a chatty stderr cannot deadlock the process; past
+            // the cap the process is destroyed, never buffered.
+            var outPair: Pair<String, Boolean> = "" to false
+            var errPair: Pair<String, Boolean> = "" to false
+            val outThread = Thread {
+                outPair = AdbClient.readCapped(process.inputStream,
+                    AdbClient.SHELL_OUTPUT_CAP)
+            }
+            val errThread = Thread {
+                errPair = AdbClient.readCapped(process.errorStream,
+                    AdbClient.SHELL_OUTPUT_CAP)
+            }
+            outThread.start(); errThread.start()
+            outThread.join(120_000); errThread.join(5_000)
+            if (outPair.second || errPair.second ||
+                outPair.first.length + errPair.first.length >
+                AdbClient.SHELL_OUTPUT_CAP) {
+                try { process.destroy() } catch (_: Exception) { }
+            }
             process.waitFor()
             BridgeLog.add(ctx, "Shizuku shell (command not logged)")
-            (out + err).trim().ifEmpty { "OK" }
+            val combined = outPair.first + errPair.first
+            val overCap = combined.length > AdbClient.SHELL_OUTPUT_CAP
+            AdbClient.cappedText(
+                if (overCap) combined.take(AdbClient.SHELL_OUTPUT_CAP)
+                else combined,
+                outPair.second || errPair.second || overCap)
         } catch (e: Exception) {
             "ERROR ${e.message}"
         }

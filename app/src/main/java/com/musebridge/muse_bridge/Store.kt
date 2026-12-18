@@ -60,6 +60,10 @@ object Store {
     const val K_VMFILES_KEYS = "vmfiles_keys" // JSON label -> VM files key
     const val K_PHONE_TREE_URI = "phone_tree_uri" // SAF tree the owner picked for Muse manager
     const val K_PHONE_TREE_DOC = "phone_tree_doc" // last phone folder (document id) in that tree
+    const val K_SETUP_ZIP_SHA = "setup_zip_sha256" // "<versionCode>:<sha256>" of embedded setup zip
+    const val K_SETUP_ZIP_CHECK_AT = "setup_zip_update_check_at" // last daily update_check signal (ms)
+    const val K_SETUP_ZIP_ACK_AT = "setup_zip_ack_at" // last watcher toolsSha256 match seen (ms)
+    const val K_SETUP_ZIP_ACK_SHA = "setup_zip_ack_sha" // toolsSha256 the watcher last acked
 
     // Speed (owner, 2026-12-13: settings tabs were slow):
     // every get() used to reload the KeyStore and decrypt

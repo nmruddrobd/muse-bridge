@@ -22,6 +22,14 @@ Speed design (2026-12-14, goal: beat fresh Tailscale SSH ~5.3s):
   and burning Firebase quota. The phone prunes c/<seq> the same
   way; old peers are unaffected because neither side ever re-reads
   a delivered chunk.
+- 500 KB law (owner rule): this SSH session rides Firebase, so it
+  is for terminal bytes only. A byte counter (sent + received
+  plain bytes) warns at ~400 KB and hard-aborts past 500 KB, per
+  command and per session, with a Drive-lane error. File-shaped
+  work must not start here at all: >500 KB or unknown size goes
+  via bulk_push.py / bulk_pull.py (Google Drive), never cat/SFTP/
+  screencap over this session. Firebase writes use print=silent
+  so RTDB echoes do not burn download quota.
 
 Usage: fast_ssh.py [command...]
 """
@@ -118,12 +126,35 @@ def _connection(host):
     return conn
 
 
+# 500 KB law: warn at ~400 KB, hard-abort past 500 KB of plain
+# SSH bytes (sent + received), per command and per session.
+BUDGET_WARN_BYTES = 400 * 1024
+BUDGET_CAP_BYTES = 500 * 1024
+BUDGET_ERROR = (
+    "SSH byte budget exceeded (>500 KB over Firebase). This "
+    "session is for terminal bytes only: move files via the "
+    "Google Drive lane (tools/bulk_push.py VM->phone, "
+    "tools/bulk_pull.py phone->VM), never cat/SFTP/screencap "
+    "over SSH. No fallback was used.")
+_last_budget_abort = 0.0  # monotonic time of the last abort here
+
+
+class BudgetExceeded(IOError):
+    """The 500 KB Firebase byte budget was exceeded; the session
+    was closed. Callers must NOT retry the command over SSH —
+    retrying would burn the same bytes again. Use the Drive lane."""
+
+
 def http(method, url, data=None):
     """One Firebase REST call on a reused connection.
 
     Retries once on a stale keep-alive connection; every call here
     is idempotent (same path, same value), so retry is safe.
+    Writes use print=silent: RTDB otherwise echoes the written
+    value back and that echo counts as download quota.
     """
+    if method in ("PUT", "PATCH", "DELETE") and "print=" not in url:
+        url += ("&" if "?" in url else "?") + "print=silent"
     parts = urllib.parse.urlsplit(url)
     path = parts.path + (f"?{parts.query}" if parts.query else "")
     body = json.dumps(data).encode() if data is not None else None
@@ -200,6 +231,12 @@ class FastSocket:
         self._closed = False
         self._stream_ok = False
         self._stream_seen = 0.0
+        # 500 KB law counters: plain bytes sent + received.
+        self.session_bytes = 0
+        self.command_bytes = 0
+        self._warned_session = False
+        self._warned_command = False
+        self._budget_error = None
         threading.Thread(target=self._stream, daemon=True).start()
         threading.Thread(target=self._poll, daemon=True).start()
 
@@ -207,15 +244,71 @@ class FastSocket:
     # reconnect snapshot holds at most a batch, not the session.
     PRUNE_EVERY = 8
 
+    def reset_command_budget(self):
+        """Start a fresh per-command count (run_command calls this;
+        the per-session count keeps running)."""
+        with self.lock:
+            self.command_bytes = 0
+            self._warned_command = False
+
+    def _count_locked(self, n):
+        """Add n plain bytes; warn ~400 KB, abort past 500 KB.
+        Caller holds self.lock. Returns True if still in budget."""
+        self.session_bytes += n
+        self.command_bytes += n
+        if self.session_bytes > BUDGET_CAP_BYTES or \
+                self.command_bytes > BUDGET_CAP_BYTES:
+            if self._budget_error is None:
+                self._budget_error = BudgetExceeded(BUDGET_ERROR)
+                print(f"[fast_ssh] {BUDGET_ERROR}", file=sys.stderr)
+            return False
+        if self.session_bytes >= BUDGET_WARN_BYTES and \
+                not self._warned_session:
+            self._warned_session = True
+            print(f"[fast_ssh] warning: session at "
+                  f"{self.session_bytes // 1024} KB of the 500 KB "
+                  "Firebase budget; use the Drive lane for files",
+                  file=sys.stderr)
+        if self.command_bytes >= BUDGET_WARN_BYTES and \
+                not self._warned_command:
+            self._warned_command = True
+            print(f"[fast_ssh] warning: command at "
+                  f"{self.command_bytes // 1024} KB of the 500 KB "
+                  "Firebase budget; use the Drive lane for files",
+                  file=sys.stderr)
+        return True
+
+    def _abort_budget(self):
+        """Close the session after a budget abort (idempotent)."""
+        global _last_budget_abort
+        _last_budget_abort = time.monotonic()
+        self.alive = False
+        if not self._closed:
+            self._closed = True
+            try:
+                http("PUT", f"{self.base}/c/closed.json", "1")
+            except Exception:
+                pass
+
     def _deliver(self, seq, raw):
+        over = False
         with self.lock:
             if seq <= self.pseq or seq in self.pending:
                 return
             self.pending[seq] = raw
             while self.pseq + 1 in self.pending:
                 chunk = decrypt(self.pending.pop(self.pseq + 1))
-                self.buf += chunk
                 self.pseq += 1
+                if not self._count_locked(len(chunk)):
+                    # Past the cap: do not deliver this chunk (or
+                    # any later one); recv() raises BudgetExceeded
+                    # once the already-buffered bytes drain.
+                    over = True
+                    break
+                self.buf += chunk
+        if over:
+            self._abort_budget()
+            return
         self._maybe_prune()
 
     def _maybe_prune(self):
@@ -328,6 +421,15 @@ class FastSocket:
             time.sleep(0.05 if time.time() - last_chunk < 10 else 0.3)
 
     def sendall(self, data):
+        with self.lock:
+            if self._budget_error is not None:
+                raise self._budget_error
+            in_budget = self._count_locked(len(data))
+        if not in_budget:
+            # Refuse before the chunk is written: the bytes that
+            # would cross 500 KB never reach Firebase.
+            self._abort_budget()
+            raise self._budget_error
         self.seq += 1
         http("PUT", f"{self.base}/c/{self.seq}.json", encrypt(data))
         return len(data)
@@ -342,6 +444,8 @@ class FastSocket:
                     out = bytes(self.buf[:n])
                     del self.buf[:n]
                     return out
+                if self._budget_error is not None:
+                    raise self._budget_error
             time.sleep(0.01)
         raise socket.timeout("fast lane recv timeout")
 
@@ -350,6 +454,8 @@ class FastSocket:
 
     def close(self):
         self.alive = False
+        if self._closed:
+            return
         self._closed = True
         try:
             http("PUT", f"{self.base}/c/closed.json", "1")
@@ -487,10 +593,22 @@ def connect_ssh(t0=None):
         timeout=60, banner_timeout=60, auth_timeout=60,
         look_for_keys=False, allow_agent=False)
     print(f"[ssh up in {time.time() - t0:.1f}s]", file=sys.stderr)
+    client._fast_sock = sock  # for run_command's budget reset
     return client, sock
 
 
-def run_command(client, cmd, timeout=120):
+def run_command(client, cmd, timeout=120, sock=None):
+    if _last_budget_abort and \
+            time.monotonic() - _last_budget_abort < 60:
+        # A command just blew the 500 KB budget in this process.
+        # Warm-daemon style retry-on-failure would re-run it over a
+        # fresh session and burn the same Firebase bytes again, so
+        # refuse exec-channel retries for a minute. (The warm shell
+        # path itself is unaffected; only this retry path is.)
+        raise BudgetExceeded(BUDGET_ERROR)
+    sock = sock or getattr(client, "_fast_sock", None)
+    if sock is not None:
+        sock.reset_command_budget()
     _, out, err = client.exec_command(cmd, timeout=timeout)
     stdout = out.read().decode(errors="replace")
     stderr = err.read().decode(errors="replace")
@@ -501,7 +619,15 @@ def main():
     t0 = time.time()
     client, sock = connect_ssh(t0)
     cmd = " ".join(sys.argv[1:]) or "whoami; hostname; date"
-    stdout, stderr, code = run_command(client, cmd)
+    try:
+        stdout, stderr, code = run_command(client, cmd, sock=sock)
+    except Exception:
+        sock.close()
+        if sock._budget_error is not None:
+            # Paramiko may wrap the socket error; the budget
+            # message is the one the user must see.
+            raise SystemExit(BUDGET_ERROR)
+        raise
     sys.stdout.write(stdout)
     sys.stderr.write(stderr)
     client.close()

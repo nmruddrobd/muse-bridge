@@ -110,7 +110,8 @@ object VmFilesClient {
     }
 
     private fun httpOnce(method: String, url: String, body: String? = null): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+        val conn = (URL(FirebaseRest.silentUrl(method, url))
+            .openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 8000
             readTimeout = 15000
@@ -188,6 +189,20 @@ object VmFilesClient {
         ByteArray(bytes).also { SecureRandom().nextBytes(it) }
             .joinToString("") { "%02x".format(it) }
 
+    /** Aggregate routing (500 KB Drive rule): a batch/window whose
+     *  total is over 500 KB, or that contains any unknown size
+     *  (<= 0 means the list could not confirm it), travels via
+     *  Drive as a whole — never file-by-file over Firebase. */
+    fun aggregateForceDrive(sizes: Collection<Long>): Boolean {
+        var total = 0L
+        for (size in sizes) {
+            if (size <= 0L) return true
+            total += size
+            if (total > DRIVE_THRESHOLD) return true
+        }
+        return false
+    }
+
     // ------------------------------------------------------------ calls --
 
     /** True when the watcher heartbeat is fresher than 120 seconds —
@@ -256,34 +271,108 @@ object VmFilesClient {
         }
     }
 
-    /** Download a whole file. Files over 500 KB travel via the Drive
-     *  lane only; if the size cannot be confirmed or the bridge
-     *  script (Drive lane) is not set up, this fails with a clear
-     *  error instead of falling back to Firebase chunks — a large
-     *  file must never burn the Firebase quota. Known-small files
-     *  use 48 KB Firebase chunks. [onStatus] names the lane honestly
-     *  for the progress UI. Returns total bytes. */
+    // -------------------------------------------------------- pagination --
+
+    /** True when the watcher's metadata byte budget trimmed this
+     *  list/delta/search response. A trimmed page is a prefix: only
+     *  continue from next_offset, and a trimmed delta is partial —
+     *  never apply it, fall back to list pages instead. */
+    fun isPaginated(r: JSONObject): Boolean = r.optBoolean("paginated")
+
+    /** Server offset of the next list page, or null when this page
+     *  completes the folder. Uses the watcher's next_offset when
+     *  present: a budget-trimmed page is shorter than the requested
+     *  limit, so offset + limit would skip entries. Old watchers
+     *  without it fall back to offset + entries received. A page
+     *  that makes no progress returns null instead of looping. */
+    fun nextOffset(r: JSONObject, entriesInPage: Int): Int? {
+        if (entriesInPage <= 0) return null
+        val offset = r.optInt("offset", 0)
+        val next = if (r.has("next_offset")) r.optInt("next_offset")
+            else offset + entriesInPage
+        val total = r.optInt("total", -1)
+        if (next <= offset) return null
+        if (total >= 0 && next >= total) return null
+        if (total < 0 && !r.optBoolean("truncated") &&
+            !r.optBoolean("paginated")) return null
+        return next
+    }
+
+    /** List a whole folder, following next_offset page by page.
+     *  For callers that must not silently miss entries (picker
+     *  destinations, recursive transfer): one capped or trimmed
+     *  page would drop the rest. Returns the first response with
+     *  "entries" replaced by every page concatenated (children,
+     *  storage, etag stay from page one); "truncated"/"paginated"
+     *  stay true only if [maxEntries] stopped the walk early or a
+     *  page made no progress. Blocking: worker thread only. */
+    fun listAll(ctx: Context, path: String, params: JSONObject,
+                timeoutMs: Long = REQUEST_TIMEOUT_MS,
+                maxEntries: Int = Int.MAX_VALUE): JSONObject {
+        var offset = params.optInt("offset", 0)
+        var first: JSONObject? = null
+        var lastNext = offset
+        var complete = false
+        val all = org.json.JSONArray()
+        var pages = 0
+        while (pages < 10_000) {  // safety bound, never a silent cap
+            val p = JSONObject(params.toString()).put("offset", offset)
+            if (pages > 0) p.put("depth", 1)  // preload is page-one only
+            val r = request(ctx, "list", path, p, timeoutMs)
+            if (first == null) first = r
+            val arr = r.optJSONArray("entries")
+            val count = arr?.length() ?: 0
+            if (arr != null) for (i in 0 until count) all.put(arr.opt(i))
+            pages++
+            lastNext = offset + count
+            val next = nextOffset(r, count)
+            if (next == null) {
+                complete = count > 0 || r.optInt("total", -1) == 0
+                break
+            }
+            lastNext = next
+            if (all.length() >= maxEntries) break
+            offset = next
+        }
+        return first!!.put("entries", all)
+            .put("truncated", !complete)
+            .put("paginated", !complete)
+            .put("next_offset", lastNext)
+    }
+
+    /** Download a whole file. Routing law (500 KB Drive rule):
+     *  known > 500 KB, unknown size, or [forceDrive] (aggregate
+     *  batch/window) -> Drive lane only; known <= 500 KB may use
+     *  48 KB Firebase chunks. Unknown never errors and never
+     *  guesses Firebase: the watcher stats the file itself inside
+     *  drive_download and reports the real size back. If the
+     *  bridge script (Drive lane) is not set up, a Drive-routed
+     *  download fails with a clear error instead of falling back
+     *  to Firebase chunks. [onStatus] names the lane honestly for
+     *  the progress UI. Returns total bytes. */
     fun downloadToStream(ctx: Context, path: String, out: OutputStream,
                          onStatus: (String) -> Unit = {},
+                         forceDrive: Boolean = false,
                          onProgress: (Long, Long) -> Unit = { _, _ -> }): Long {
-        val size = try {
+        var size = try {
             request(ctx, "stat", path).optLong("size", -1)
         } catch (_: Exception) { -1L }
         if (size < 0) {
-            throw VmFilesException(
-                "Could not confirm the file size (the VM watcher may " +
-                "be offline), so the download was stopped instead of " +
-                "risking a large file over Firebase. Try again when " +
-                "the watcher is online.")
+            // One retry: a raced/transient stat must not push a
+            // known-small file onto Drive, but a still-unknown
+            // size routes Drive, never Firebase.
+            size = try {
+                request(ctx, "stat", path).optLong("size", -1)
+            } catch (_: Exception) { -1L }
         }
-        if (size > DRIVE_THRESHOLD) {
+        if (forceDrive || size < 0 || size > DRIVE_THRESHOLD) {
             if (scriptUrl(ctx) == null) {
                 throw VmFilesException(
-                    "This file is larger than 500 KB, so it must " +
-                    "travel via Google Drive — but the bridge script " +
-                    "is not set up yet. Finish the Bridge Setup in " +
-                    "Settings, then try again. It will not be sent " +
-                    "over Firebase.")
+                    "This download must travel via Google Drive " +
+                    "(over 500 KB, unknown size, or part of a large " +
+                    "batch) — but the bridge script is not set up " +
+                    "yet. Finish the Bridge Setup in Settings, then " +
+                    "try again. It will not be sent over Firebase.")
             }
             onStatus("via Google Drive")
             return downloadViaDrive(ctx, path, size, out, onProgress)
@@ -323,25 +412,56 @@ object VmFilesClient {
         return offset
     }
 
-    /** Upload a stream: hash pass is the caller's job (it owns the
-     *  source); here we stream chunks and commit with that hash. */
+    /** Upload a stream. Routing law (500 KB Drive rule): known
+     *  > 500 KB or [forceDrive] (aggregate batch) -> Drive lane;
+     *  known <= 500 KB may use Firebase chunks. Unknown size
+     *  (size < 0 or no hash) never errors and never guesses: the
+     *  stream is spooled to a local temp file first — local disk
+     *  is free, Firebase is not — measured and hashed there, then
+     *  routed by the measured size. A Drive-routed upload with
+     *  no bridge script fails clearly, never via Firebase. */
     fun uploadStream(ctx: Context, path: String, size: Long, sha256: String,
                      openStream: () -> InputStream, overwrite: Boolean,
                      onStatus: (String) -> Unit = {},
+                     forceDrive: Boolean = false,
                      onProgress: (Long, Long) -> Unit = { _, _ -> }) {
-        if (size < 0) {
-            throw VmFilesException(
-                "The file size is unknown, so the upload was stopped " +
-                "instead of risking a large file over Firebase.")
+        if (size < 0 || sha256.isBlank()) {
+            val spool = File(ctx.cacheDir,
+                "vmf_spool_${randomHex(6)}.bin")
+            try {
+                val digest = MessageDigest.getInstance("SHA-256")
+                var measured = 0L
+                openStream().use { input ->
+                    FileOutputStream(spool).use { output ->
+                        val buf = ByteArray(262144)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            output.write(buf, 0, n)
+                            digest.update(buf, 0, n)
+                            measured += n
+                        }
+                    }
+                }
+                val measuredSha = digest.digest()
+                    .joinToString("") { "%02x".format(it) }
+                uploadStream(ctx, path, measured, measuredSha,
+                    openStream = { FileInputStream(spool) },
+                    overwrite = overwrite, onStatus = onStatus,
+                    forceDrive = forceDrive, onProgress = onProgress)
+            } finally {
+                spool.delete()
+            }
+            return
         }
-        if (size > DRIVE_THRESHOLD) {
+        if (forceDrive || size > DRIVE_THRESHOLD) {
             if (scriptUrl(ctx) == null) {
                 throw VmFilesException(
-                    "This file is larger than 500 KB, so it must " +
-                    "travel via Google Drive — but the bridge script " +
-                    "is not set up yet. Finish the Bridge Setup in " +
-                    "Settings, then try again. It will not be sent " +
-                    "over Firebase.")
+                    "This upload must travel via Google Drive " +
+                    "(over 500 KB or part of a large batch) — but " +
+                    "the bridge script is not set up yet. Finish " +
+                    "the Bridge Setup in Settings, then try again. " +
+                    "It will not be sent over Firebase.")
             }
             onStatus("via Google Drive")
             uploadViaDrive(ctx, path, size, sha256, openStream, overwrite,
@@ -413,18 +533,42 @@ object VmFilesClient {
         val script = scriptUrl(ctx)
             ?: throw VmFilesException("Bridge script not set up")
         val token = token(ctx)
-        val transferId = "vmf" + randomHex(10)
-        val totalChunks = ((size + DRIVE_CHUNK_BYTES - 1) /
-            DRIVE_CHUNK_BYTES).toInt()
-        val urls = (0 until totalChunks).map { idx ->
-            DriveClient.initResumable(ctx, script, token,
-                "${transferId.take(16)}_$idx.bin")
+        // Unknown size: the watcher stats the file itself and only
+        // needs at least as many resumable URLs as 32 MB chunks
+        // (extra minted sessions simply expire unused). Start
+        // small and escalate only if it answers too_many_chunks,
+        // up to its 128-chunk / 4 GB ceiling.
+        val urlCounts = if (size >= 0) {
+            listOf(maxOf(1, ((size + DRIVE_CHUNK_BYTES - 1) /
+                DRIVE_CHUNK_BYTES).toInt()))
+        } else {
+            listOf(4, 16, 64, 128)
         }
-        val result = request(ctx, "drive_download", path, JSONObject()
-            .put("transfer_id", transferId)
-            .put("upload_urls", urls.joinToString("\n")),
-            timeoutMs = driveTimeoutMs(size))
-        val chunks = result.optJSONArray("chunks")
+        var transferId = ""
+        var result: JSONObject? = null
+        var lastError: VmFilesException? = null
+        for (count in urlCounts) {
+            transferId = "vmf" + randomHex(10)
+            val urls = (0 until count).map { idx ->
+                DriveClient.initResumable(ctx, script, token,
+                    "${transferId.take(16)}_$idx.bin")
+            }
+            try {
+                result = request(ctx, "drive_download", path, JSONObject()
+                    .put("transfer_id", transferId)
+                    .put("upload_urls", urls.joinToString("\n")),
+                    timeoutMs = driveTimeoutMs(maxOf(size,
+                        count * DRIVE_CHUNK_BYTES)))
+                break
+            } catch (e: VmFilesException) {
+                if (e.message != "too_many_chunks") throw e
+                lastError = e
+            }
+        }
+        val resultObj = result ?: throw (lastError
+            ?: VmFilesException("drive_download failed"))
+        val knownSize = resultObj.optLong("size", size)
+        val chunks = resultObj.optJSONArray("chunks")
             ?: throw VmFilesException("drive_download returned no chunks")
         val whole = MessageDigest.getInstance("SHA-256")
         var done = 0L
@@ -456,7 +600,7 @@ object VmFilesClient {
                             out.write(buf, 0, n)
                             whole.update(buf, 0, n)
                             done += n
-                            onProgress(done, size)
+                            onProgress(done, knownSize)
                         }
                     }
                 } finally {
@@ -473,7 +617,7 @@ object VmFilesClient {
             throw e
         }
         out.flush()
-        val expected = result.optString("sha256")
+        val expected = resultObj.optString("sha256")
         if (expected.isNotEmpty() &&
             whole.digest().joinToString("") { "%02x".format(it) } != expected) {
             throw VmFilesException("Final SHA-256 mismatch")

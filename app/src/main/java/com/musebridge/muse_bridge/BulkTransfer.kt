@@ -46,6 +46,24 @@ object BulkTransfer {
 
     fun hasPendingApproval(transferId: String): Boolean = approvals.containsKey(transferId)
 
+    /** One Drive transfer at a time across bulk pull and push
+     *  receive: they share the approval overlay and the persisted
+     *  orphan-cleanup list. */
+    fun tryBeginTransfer(): Boolean =
+        activeTransferLock.compareAndSet(false, true)
+
+    fun endTransfer() {
+        activeTransferLock.set(false)
+    }
+
+    /** Persist Drive chunk ids so a crash/kill mid-transfer is
+     *  cleaned up by cleanupOrphans on next start. */
+    fun persistInFlightIds(ctx: Context, fileIds: Collection<String>) =
+        persistInFlight(ctx, fileIds)
+
+    fun clearPersistedIds(ctx: Context) =
+        Store.remove(ctx, Store.K_BULK_STATE)
+
     fun allowSession(minutes: Int = 15) {
         approvedUntilMs = System.currentTimeMillis() + minutes * 60_000L
     }
@@ -115,7 +133,7 @@ object BulkTransfer {
         if (totalSize <= 0L) return "ERROR empty transfer"
         if (!Regex("^[A-Za-z0-9_-]{8,64}$").matches(transferId)) return "ERROR invalid transferId"
         if (Store.get(ctx, Store.K_BRIDGE_ON) != "1") return "ERROR bridge is off"
-        if (!activeTransferLock.compareAndSet(false, true)) {
+        if (!tryBeginTransfer()) {
             return "ERROR another bulk transfer is already running"
         }
 
@@ -127,13 +145,13 @@ object BulkTransfer {
 
         fbPut("$base/state.json", "\"pending\"")
         val approved = try {
-            awaitUserApproval(ctx, transferId, fileName, totalSize, totalSha256.take(12), metered)
+            awaitApproval(ctx, transferId, fileName, totalSize, totalSha256.take(12), metered)
         } catch (e: Exception) {
-            activeTransferLock.set(false)
+            endTransfer()
             throw e
         }
         if (!approved) {
-            activeTransferLock.set(false)
+            endTransfer()
             fbPut("$base/state.json", "\"cancelled\"")
             return "ERROR transfer denied or timed out"
         }
@@ -246,18 +264,22 @@ object BulkTransfer {
         } finally {
             tmpEnc.delete()
             activeProgress = null
-            activeTransferLock.set(false)
+            endTransfer()
             onStatus?.invoke("Waiting for callers")
         }
     }
 
-    private fun awaitUserApproval(
+    /** Shared approval gate: bulk pull and push receive both honour
+     *  the owner's bulk auto-approve setting / 15-minute session,
+     *  else the overlay (Accessibility on) or notification. */
+    fun awaitApproval(
         ctx: Context,
         transferId: String,
         fileName: String,
         totalSize: Long,
         shaShort: String,
-        metered: Boolean
+        metered: Boolean,
+        actionLabel: String = "encrypted Drive upload"
     ): Boolean {
         if (Store.get(ctx, "bulk_auto_approve") == "1" ||
             System.currentTimeMillis() < approvedUntilMs) {
@@ -272,7 +294,7 @@ object BulkTransfer {
         try {
             if (acc != null) {
                 // Accessibility ON: show in-app/overlay card, keep phone notification OFF.
-                BulkApprovalOverlay.show(acc, transferId, fileName, sizeLabel, shaShort, metered)
+                BulkApprovalOverlay.show(acc, transferId, fileName, sizeLabel, shaShort, metered, actionLabel)
             } else {
                 // Accessibility OFF: fall back to high-priority phone notification.
                 if (nm.getNotificationChannel(APPROVAL_CHANNEL) == null) {
@@ -326,7 +348,7 @@ object BulkTransfer {
                     .setSmallIcon(R.drawable.ic_bridge_notif)
                     .setColor(Color.rgb(45, 212, 191))
                     .setContentTitle("Muse wants $fileName ($sizeLabel)")
-                    .setContentText("Allow encrypted upload via Drive? SHA: $shaShort…$note")
+                    .setContentText("Allow $actionLabel? SHA: $shaShort…$note")
                     .setCategory(Notification.CATEGORY_MESSAGE)
                     .setDefaults(Notification.DEFAULT_ALL)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -417,7 +439,8 @@ object BulkTransfer {
 
     private fun fbPut(url: String, jsonBody: String): Boolean {
         return try {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(FirebaseRest.silentUrl("PUT", url))
+                .openConnection() as HttpURLConnection).apply {
                 requestMethod = "PUT"
                 doOutput = true
                 connectTimeout = 10_000

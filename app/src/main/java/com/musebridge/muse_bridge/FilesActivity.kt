@@ -44,7 +44,7 @@ import java.security.MessageDigest
  *  are view/download only (watcher enforces it); delete is quarantine.
  *
  *  v3: compact chrome (slim top bar, sticky clickable breadcrumb,
- *  icon-only actions), server-side pagination (100/page, ListView row
+ *  icon-only actions), server-side pagination (100/page, next_offset, ListView row
  *  recycling — no RecyclerView dependency in this app), persisted
  *  snapshot for instant re-entry with background refresh diffing rows
  *  in place, skeleton/spinner loading that always stops on error. */
@@ -79,6 +79,7 @@ class FilesActivity : Activity() {
     private val entries = mutableListOf<Entry>()
     private var total = -1                 // -1 = unknown yet
     private var baseOffset = 0             // entries dropped from window head
+    private var nextOffset: Int? = null    // server next_offset; null = derive/complete
     private val cache = mutableMapOf<String, PageData>()
     private var online: Boolean? = null
     private var statusLine = ""
@@ -1071,7 +1072,7 @@ class FilesActivity : Activity() {
         if (::searchBox.isInitialized) searchBox.setText("")
         selecting = false
         selected.clear()
-        baseOffset = 0
+        baseOffset = 0; nextOffset = null
         pageError = null
         val cached = cache[path] ?: loadSnapshot(path)
         entries.clear()
@@ -1091,12 +1092,8 @@ class FilesActivity : Activity() {
     }
 
     private fun listParams(offset: Int, depth: Int): JSONObject =
-        JSONObject()
-            .put("offset", offset)
-            .put("limit", PAGE)
-            .put("sort", sortMode)
-            .put("show_hidden", showHidden)
-            .put("depth", depth)
+        JSONObject().put("offset", offset).put("limit", PAGE)
+            .put("sort", sortMode).put("show_hidden", showHidden).put("depth", depth)
 
     /** First page (offset 0) + depth-2 preload of subfolders. When a
      *  snapshot/cache is already on screen this runs in the background
@@ -1109,8 +1106,7 @@ class FilesActivity : Activity() {
         }
         val forPath = path
         val etagAtStart = currentEtag
-        val manifestEntries = if (baseOffset == 0)
-            entries.take(PAGE).toList() else emptyList()
+        val manifestEntries = if (baseOffset == 0) entries.take(PAGE).toList() else emptyList()
         val gen = ++refreshGen
         loading = true
         if (!background) listError = null
@@ -1137,8 +1133,9 @@ class FilesActivity : Activity() {
                 if (fresh) {
                     var r: JSONObject? = null
                     var handled = false
-                    // Delta first: unchanged = touch nothing; changed =
-                    // only added/removed/changed rows move.
+                    // Delta first: unchanged = touch nothing; changed = only
+                    // named rows move. Paginated delta is partial: skip it,
+                    // the list pages below are the fallback.
                     if (etagAtStart != null && baseOffset == 0 &&
                         (manifestEntries.isNotEmpty() || total == 0)) {
                         try {
@@ -1155,8 +1152,7 @@ class FilesActivity : Activity() {
                                     .put("etag", etagAtStart)
                                     .put("manifest", manifest),
                                 timeoutMs = 30_000)
-                            val dEtag = d.optString("etag")
-                                .ifEmpty { etagAtStart }
+                            val dEtag = d.optString("etag").ifEmpty { etagAtStart }
                             val dTotal = d.optInt("total", total)
                             FilesUi.parseStorage(d)?.let { storage = it }
                             when {
@@ -1173,8 +1169,8 @@ class FilesActivity : Activity() {
                                         }
                                     }
                                 }
-                                d.has("added") || d.has("removed") ||
-                                    d.has("changed") -> {
+                                (d.has("added") || d.has("removed") || d.has("changed")) &&
+                                    !VmFilesClient.isPaginated(d) -> {
                                     handled = true
                                     val added = parseEntries(
                                         d.optJSONArray("added"), forPath)
@@ -1226,6 +1222,7 @@ class FilesActivity : Activity() {
                     val newTotal = r.optInt("total",
                         if (r.optBoolean("truncated")) -1 else firstPage.size)
                     val newEtag = r.optString("etag").ifEmpty { null }
+                    val firstNext = VmFilesClient.nextOffset(r, firstPage.size)
                     FilesUi.parseStorage(r)?.let { storage = it }
                     val children = r.optJSONObject("children")
                     val childEtags = r.optJSONObject("children_etags")
@@ -1234,22 +1231,18 @@ class FilesActivity : Activity() {
                         val keys = children.keys()
                         while (keys.hasNext()) {
                             val name = keys.next()
-                            val childPath = if (forPath.isEmpty()) name
-                                else "$forPath/$name"
-                            val childEntries = parseEntries(
-                                children.optJSONArray(name), childPath)
+                            val childPath = if (forPath.isEmpty()) name else "$forPath/$name"
+                            val childEntries = parseEntries(children.optJSONArray(name), childPath)
                             cache[childPath] = PageData(childEntries,
-                                if (childEntries.size < PAGE)
-                                    childEntries.size else -1,
-                                childEtags?.optString(name)
-                                    ?.ifEmpty { null })
+                                if (childEntries.size < PAGE) childEntries.size else -1,
+                                childEtags?.optString(name)?.ifEmpty { null })
                         }
                     }
                     handler.post {
                         if (gen == refreshGen) {
                             loading = false
                             if (path == forPath) {
-                                applyFirstPage(firstPage, newTotal, newEtag)
+                                applyFirstPage(firstPage, newTotal, newEtag, firstNext)
                                 listError = null
                                 pageError = null
                                 statusLine = ""
@@ -1280,7 +1273,7 @@ class FilesActivity : Activity() {
      *  diffed by full path, changed/new rows flash, already-loaded
      *  later pages stay, and the ListView keeps its scroll. */
     private fun applyFirstPage(firstPage: List<Entry>, newTotal: Int,
-                               newEtag: String? = null) {
+                               newEtag: String? = null, next: Int? = null) {
         val (firstVisible, topOffset) = pendingOrCurrentScroll()
         val oldByPath = entries.associateBy { it.fullPath }
         changedPaths.clear()
@@ -1305,6 +1298,10 @@ class FilesActivity : Activity() {
             while (entries.size > total) entries.removeAt(entries.lastIndex)
         }
         currentEtag = newEtag
+        // Continue from next_offset (trimmed page is short), but kept
+        // tail rows already cover past it: fetch beyond the screen only.
+        nextOffset = next?.let { if (entries.size <= it) it
+            else entries.size.takeIf { sz -> total < 0 || sz < total } }
         cache[path] = PageData(entries.toList(), total, currentEtag)
         saveSnapshot(path, PageData(entries.toList(), total, currentEtag))
         if (::adapter.isInitialized) adapter.notifyDataSetChanged()
@@ -1361,7 +1358,7 @@ class FilesActivity : Activity() {
         if (total >= 0 && entries.size > total) {
             while (entries.size > total) entries.removeAt(entries.lastIndex)
         }
-        currentEtag = newEtag
+        currentEtag = newEtag; nextOffset = null  // boundary shifted; derive
         cache[path] = PageData(entries.toList(), total, currentEtag)
         saveSnapshot(path, PageData(entries.toList(), total, currentEtag))
         if (::adapter.isInitialized) adapter.notifyDataSetChanged()
@@ -1372,8 +1369,8 @@ class FilesActivity : Activity() {
     private fun maybeLoadNextPage() {
         if (pageLoading || loading || searchResults != null) return
         if (!bridgeOn() || !VmFilesClient.hasKey(this)) return
-        val loaded = baseOffset + entries.size
-        if (total >= 0 && loaded >= total) return
+        val offset = nextOffset ?: (baseOffset + entries.size)
+        if (total >= 0 && offset >= total) return
         if (entries.isEmpty()) return
         pageLoading = true
         render()
@@ -1382,12 +1379,13 @@ class FilesActivity : Activity() {
         Thread {
             var error: String? = null
             var page: List<Entry> = emptyList()
-            var newTotal = total
+            var newTotal = total; var pageNext: Int? = null
             try {
                 val r = VmFilesClient.request(this, "list", forPath,
-                    listParams(loaded, 1), timeoutMs = 30_000)
+                    listParams(offset, 1), timeoutMs = 30_000)
                 page = parseEntries(r.optJSONArray("entries"), forPath)
                 newTotal = r.optInt("total", total)
+                pageNext = VmFilesClient.nextOffset(r, page.size)
                 FilesUi.parseStorage(r)?.let { storage = it }
             } catch (e: Exception) {
                 error = e.message ?: "watcher_error"
@@ -1403,9 +1401,8 @@ class FilesActivity : Activity() {
                         val have = entries.map { it.fullPath }.toSet()
                         entries.addAll(page.filter { it.fullPath !in have })
                         if (newTotal >= 0) total = newTotal
-                        if (page.isEmpty() && total < 0) {
-                            total = baseOffset + entries.size
-                        }
+                        nextOffset = pageNext
+                        if (page.isEmpty()) total = baseOffset + entries.size
                         cache[path] = PageData(entries.toList(), total,
                             currentEtag)
                         saveSnapshot(path, PageData(entries.toList(),
@@ -1482,7 +1479,7 @@ class FilesActivity : Activity() {
                         o.optString("path")))
                 }
                 results = list
-                truncated = r.optBoolean("truncated")
+                truncated = r.optBoolean("truncated") || VmFilesClient.isPaginated(r)
             } catch (e: Exception) {
                 error = e.message ?: "search_failed"
             }
@@ -1492,7 +1489,7 @@ class FilesActivity : Activity() {
                     searchResults = results ?: emptyList()
                     searchError = error
                     statusLine = if (truncated)
-                        "Search shows the first 200 matches." else ""
+                        "Search shows the first ${results?.size ?: 0} matches." else ""
                 }
                 render()
             }
@@ -1501,7 +1498,7 @@ class FilesActivity : Activity() {
 
     private fun toggleHidden() {
         showHidden = !showHidden; cache.clear()  // pages are flag-specific
-        entries.clear(); total = -1; baseOffset = 0
+        entries.clear(); total = -1; baseOffset = 0; nextOffset = null
         pageError = null; currentEtag = null
         loadSnapshot(path)?.let { snap -> entries.addAll(snap.entries)
             total = snap.total; currentEtag = snap.etag }
@@ -1516,7 +1513,7 @@ class FilesActivity : Activity() {
         // Server-side sort: pagination restarts from page one.
         entries.clear()
         total = -1
-        baseOffset = 0
+        baseOffset = 0; nextOffset = null
         pageError = null
         currentEtag = null
         loadSnapshot(path)?.let { snap ->
@@ -1897,7 +1894,8 @@ class FilesActivity : Activity() {
                             var lane = ""
                             VmFilesClient.downloadToStream(
                                 this, entry.fullPath, it,
-                                onStatus = { lane = " ($it)" }) { done, total ->
+                                onStatus = { lane = " ($it)" },
+                                forceDrive = VmFilesClient.aggregateForceDrive(files.map { f -> f.size })) { done, total ->
                                 handler.post {
                                     statusLine =
                                         "Downloading ${entry.name}$lane: " +

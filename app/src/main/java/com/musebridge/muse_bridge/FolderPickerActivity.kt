@@ -54,6 +54,9 @@ class FolderPickerActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var move = false
     private var sources: List<Source> = emptyList()
+    // Aggregate lane for the whole batch (500 KB Drive rule):
+    // total > 500 KB or any unknown/dir size -> Drive for all.
+    private var batchForceDrive = false
     private var pickingSource = false          // phone source selection phase
     private var tab = "vm"                     // destination tab
     private var vmPath = ""
@@ -534,12 +537,14 @@ class FolderPickerActivity : Activity() {
         Thread {
             var error: String? = null
             try {
-                // Capped page: dirs sort first, so destinations are
-                // in the first 500 even in a huge folder.
-                val r = VmFilesClient.request(this, "list", path,
+                // Follow next_offset across pages (a budget-trimmed
+                // page is short): destinations must not silently
+                // vanish past page one. Capped at 5000 entries; dirs
+                // sort first, so destinations land well before that.
+                val r = VmFilesClient.listAll(this, path,
                     JSONObject().put("offset", 0).put("limit", 500)
                         .put("sort", "name").put("depth", 2),
-                    timeoutMs = 45_000)
+                    timeoutMs = 45_000, maxEntries = 5000)
                 val entries = parseEntries(r.optJSONArray("entries"))
                 vmCache[path] = entries
                 val children = r.optJSONObject("children")
@@ -734,6 +739,8 @@ class FolderPickerActivity : Activity() {
 
     private fun runTransfer() {
         cancelled = false
+        batchForceDrive = VmFilesClient.aggregateForceDrive(
+            sources.map { if (it.dir) -1L else it.size })
         val destTab = tab
         val destVmPath = vmPath
         val destPhoneDoc = phoneStack.lastOrNull()?.first
@@ -908,6 +915,7 @@ class FolderPickerActivity : Activity() {
             val sha = digest.digest().joinToString("") { "%02x".format(it) }
             var lane = ""
             VmFilesClient.uploadStream(this, dest, size, sha,
+                forceDrive = batchForceDrive,
                 openStream = {
                     contentResolver.openInputStream(uri)
                         ?: throw Exception("Could not reopen ${src.name}.")
@@ -969,7 +977,11 @@ class FolderPickerActivity : Activity() {
             }
             val newDocId = DocumentsContract.getDocumentId(dirUri)
             if (src.kind == "vm") {
-                val r = VmFilesClient.request(this, "list", src.vmPath)
+                // Whole folder, every page: one capped/trimmed page
+                // would silently drop children, then move deletes
+                // the source folder with them still inside.
+                val r = VmFilesClient.listAll(this, src.vmPath,
+                    JSONObject().put("limit", 500), timeoutMs = 45_000)
                 val arr = r.optJSONArray("entries")
                 if (arr != null) for (i in 0 until arr.length()) {
                     if (cancelled) throw Cancelled()
@@ -1018,6 +1030,7 @@ class FolderPickerActivity : Activity() {
                 var lane = ""
                 written = VmFilesClient.downloadToStream(
                     this, src.vmPath, stream,
+                    forceDrive = batchForceDrive,
                     onStatus = { lane = " ($it)" }) { done, total ->
                     progress(name + lane, done, total)
                 }

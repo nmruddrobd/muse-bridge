@@ -14,12 +14,26 @@ memory/identity files) are read/download only — enforced here, not in
 the app. Delete always quarantines into ~/workspace/delete/, never
 permanent. Config: ~/workspace/vmfiles/config.json {fb_url, token, key}
 mode 600. Only external dependency: cryptography (same as bulk_pull.py).
+
+500 KB law (owner rule): size is checked before any byte moves.
+Known >500 KB or unknown size -> Google Drive lane only; known
+<=500 KB may use Firebase. Read/download slices refuse large files
+outright, upload_begin requires a declared size, metadata responses
+are byte-budgeted and paginated, and every Firebase write uses
+print=silent so RTDB echoes do not burn download quota.
+
+Daily tools update: the app writes vmfiles/update_check.json
+(enc1 {zipSha256, ts}); the watcher downloads the setup zip from
+GitHub raw (never Firebase), applies tools/*.py only if the zip
+SHA-256 matches the signal, acks via presence {toolsSha256}, and
+restarts itself. Hash mismatch = refuse + log, nothing executed.
 """
 import argparse
 import base64
 import fnmatch
 import hashlib
 import hmac
+import io
 import json
 import os
 import pathlib
@@ -32,6 +46,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zipfile
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 VERSION = 1
@@ -41,6 +56,15 @@ DOWNLOAD_CHUNK_CAP = 49152  # 48 KB raw per download_chunk (b64 + enc1 fits)
 # the Drive lane only, never through Firebase chunks (either way).
 FIREBASE_FILE_CAP = 500 * 1024
 EDIT_CAP = FIREBASE_FILE_CAP  # edit content rides Firebase too
+UPLOAD_CHUNK_CAP = DOWNLOAD_CHUNK_CAP  # one Firebase chunk, either way
+# Metadata (list/delta/search) rides Firebase too: the whole enc1
+# response on the wire must stay within this budget; anything bigger
+# is paginated (truncated + paginated flags, next_offset to continue),
+# never shipped as one oversized response.
+METADATA_WIRE_BUDGET = 256 * 1024
+# Largest plain JSON whose enc1 form ("enc1:" + base64(iv+ct+tag))
+# still fits the wire budget.
+METADATA_PLAIN_BUDGET = ((METADATA_WIRE_BUDGET - 5) // 4) * 3 - 28
 STAT_SHA_CAP = 50 * 1024 * 1024
 LIST_CAP = 1000
 TS_WINDOW = 120            # seconds, both directions
@@ -48,6 +72,20 @@ DRIVE_CHUNK_BYTES = 32 * 1024 * 1024  # plain bytes per Drive chunk
 DRIVE_MAX_CHUNKS = 128                 # 4 GB ceiling per transfer
 ALLOWED_DRIVE_HOSTS = ("drive.google.com", "drive.usercontent.google.com")
 HEARTBEAT_SEC = 30
+# Daily setup-zip update check: the app writes
+# s/<space>/vmfiles/update_check.json (enc1 {zipSha256, ts}) about
+# once a day; the watcher compares it with the zip hash it last
+# applied, downloads the setup zip from GitHub raw (HTTPS, never
+# Firebase), applies it ONLY if its SHA-256 matches the signal,
+# acks via presence {toolsSha256}, and restarts itself (execv).
+# Hash mismatch = refuse + log, files untouched, nothing executed.
+UPDATE_ZIP_URL = ("https://raw.githubusercontent.com/nmruddrobd/"
+                  "muse-bridge/main/setup-package/muse-bridge-setup.zip")
+UPDATE_CHECK_SEC = 3600        # poll the tiny signal at most hourly
+UPDATE_SIGNAL_MAX_AGE = 7 * 86400
+UPDATE_ZIP_MAX_BYTES = 5 * 1024 * 1024
+UPDATE_FILE_MAX_BYTES = 2 * 1024 * 1024
+UPDATE_REFUSED_RETRY_SEC = 86400  # same bad hash: retry next day
 
 SECRET_BASENAMES = {
     "bridge-access.json", "memory.md", "user.md", "soul.md",
@@ -204,6 +242,10 @@ class Watcher:
         self._uploads: dict[str, dict] = {}
         self._done_ids: dict[str, float] = {}
         self._lock = threading.Lock()
+        # Where the caller tools live (this file's directory); the
+        # daily update check refreshes the .py tools in place here.
+        self.install_dir = pathlib.Path(__file__).resolve().parent
+        self._last_update_check = 0.0
 
     # ------------------------------------------------------------ paths --
     def resolve(self, relpath: str) -> pathlib.Path:
@@ -306,6 +348,25 @@ class Watcher:
                          f"{e['size']}|{e['mtime']}")
         return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
+    @staticmethod
+    def _json_len(obj) -> int:
+        return len(json.dumps(obj, ensure_ascii=False,
+                              separators=(",", ":")).encode("utf-8"))
+
+    @classmethod
+    def _fit_prefix(cls, items: list, byte_budget: int) -> list:
+        """Longest prefix of items whose serialized JSON fits the
+        budget (per-item sizes summed, so no O(n^2) re-dumps)."""
+        used = 2  # the surrounding [ ]
+        kept = []
+        for item in items:
+            cost = cls._json_len(item) + 1  # item + comma
+            if kept and used + cost > byte_budget:
+                break
+            kept.append(item)
+            used += cost
+        return kept
+
     def _page(self, path: str, params: dict):
         """Sorted page of a folder, shared by list and delta so both
         always agree on ordering and pagination."""
@@ -335,7 +396,13 @@ class Watcher:
         limit = max(1, min(limit, 500))
         total = len(entries)
         page = entries[offset:offset + limit]
-        return target, page, total, offset, limit, show_hidden
+        # Metadata byte budget: even a legal page (500 long names)
+        # can serialize past the budget; trim to a prefix and flag
+        # pagination instead of shipping one oversized response.
+        # Reserve room for the wrapper (etag/storage/flags).
+        fitted = self._fit_prefix(page, METADATA_PLAIN_BUDGET - 2048)
+        paginated = len(fitted) < len(page)
+        return target, fitted, total, offset, limit, show_hidden, paginated
 
     def _storage(self) -> dict:
         """VM home filesystem usage for the app header (total/used/free
@@ -348,17 +415,25 @@ class Watcher:
             return {"total": 0, "used": 0, "free": 0}
 
     def op_list(self, path: str, params: dict) -> dict:
-        target, page, total, offset, limit, show_hidden = \
+        target, page, total, offset, limit, show_hidden, paginated = \
             self._page(path, params)
         result = {"path": path, "entries": page, "total": total,
                   "offset": offset, "limit": limit,
                   "etag": self._page_etag(page, total, show_hidden),
                   "storage": self._storage(),
-                  "truncated": offset + len(page) < total}
+                  "truncated": offset + len(page) < total,
+                  # paginated: the byte budget trimmed this page;
+                  # continue from next_offset, not offset + limit.
+                  "paginated": paginated,
+                  "next_offset": offset + len(page)}
         if int(params.get("depth") or 1) >= 2 and offset == 0:
             # Preload: first-level subfolder lists in the same round trip,
             # so tapping into a subfolder opens instantly from app cache.
+            # Preload is a cache nicety, so it yields to the byte
+            # budget first: sublists that no longer fit are dropped
+            # whole (the app fetches that folder on tap instead).
             children = {}
+            used = self._json_len(result)
             subdirs = [e for e in page if e["dir"]][:PRELOAD_SUBDIRS]
             for e in subdirs:
                 sub_path = (path.rstrip("/") + "/" + e["name"]).lstrip("/")
@@ -366,8 +441,16 @@ class Watcher:
                     sub = self._list_entries(target / e["name"], sub_path)
                 except OSError:
                     continue
-                children[e["name"]] = [x for x in sub
-                                       if self._visible(x, show_hidden)][:200]
+                visible = [x for x in sub
+                           if self._visible(x, show_hidden)][:200]
+                cost = self._json_len(e["name"]) + 1 \
+                    + self._json_len(visible) + 1
+                if used + cost > METADATA_PLAIN_BUDGET:
+                    result["paginated"] = True
+                    result["children_truncated"] = True
+                    continue
+                children[e["name"]] = visible
+                used += cost
             result["children"] = children
         return result
 
@@ -375,12 +458,12 @@ class Watcher:
         """Delta sync for one loaded page: the app says what it has
         (etag first, manifest if changed) and only the changes come
         back, so refresh never re-ships or re-renders the whole page."""
-        _target, page, total, offset, limit, show_hidden = \
+        _target, page, total, offset, limit, show_hidden, paginated = \
             self._page(path, params)
         etag = self._page_etag(page, total, show_hidden)
         if str(params.get("etag") or "") == etag:
             return {"unchanged": True, "etag": etag, "total": total,
-                    "storage": self._storage()}
+                    "storage": self._storage(), "paginated": paginated}
         manifest = params.get("manifest")
         if not isinstance(manifest, list):
             # No manifest to diff against: full page, like list.
@@ -388,7 +471,9 @@ class Watcher:
                     "storage": self._storage(),
                     "path": path, "entries": page, "offset": offset,
                     "limit": limit,
-                    "truncated": offset + len(page) < total}
+                    "truncated": offset + len(page) < total,
+                    "paginated": paginated,
+                    "next_offset": offset + len(page)}
         have = {}
         for item in manifest[:1000]:
             if isinstance(item, dict) and isinstance(item.get("name"), str):
@@ -404,9 +489,21 @@ class Watcher:
                     or self._as_int(old.get("mtime")) != entry["mtime"]):
                 changed.append(entry)
         removed = [name for name in have if name not in current]
-        return {"unchanged": False, "etag": etag, "total": total,
-                "storage": self._storage(),
-                "added": added, "removed": removed, "changed": changed}
+        result = {"unchanged": False, "etag": etag, "total": total,
+                  "storage": self._storage(),
+                  "added": added, "removed": removed, "changed": changed,
+                  "paginated": paginated}
+        if self._json_len(result) > METADATA_PLAIN_BUDGET:
+            # A huge diff must not ship as one oversized response.
+            # Trim the entry lists to the budget and flag it: the
+            # app then falls back to paginated list pages instead
+            # of trusting a partial delta.
+            share = (METADATA_PLAIN_BUDGET - 2048) // 3
+            result["added"] = self._fit_prefix(added, share)
+            result["changed"] = self._fit_prefix(changed, share)
+            result["removed"] = self._fit_prefix(removed, share)
+            result["paginated"] = True
+        return result
 
     def op_search(self, path: str, params: dict) -> dict:
         query = str(params.get("query") or "").strip().lower()
@@ -459,7 +556,11 @@ class Watcher:
                 if is_dir:
                     stack.append(child)
         results.sort(key=lambda e: (not e["dir"], e["path"].lower()))
-        return {"results": results, "truncated": truncated}
+        fitted = self._fit_prefix(results, METADATA_PLAIN_BUDGET - 1024)
+        paginated = len(fitted) < len(results)
+        return {"results": fitted,
+                "truncated": truncated or paginated,
+                "paginated": paginated}
 
     def op_stat(self, path: str, params: dict) -> dict:
         target = self.resolve(path)
@@ -481,40 +582,85 @@ class Watcher:
                 h.update(block)
         return h.hexdigest()
 
+    @staticmethod
+    def _clamp_len(params: dict, cap: int) -> int:
+        """Requested slice length clamped to 1..cap. A negative or
+        zero length must never reach fh.read() (read(-1) slurps the
+        whole file); a missing length means the cap."""
+        raw = params.get("len")
+        if raw is None:
+            return cap
+        try:
+            length = int(raw)
+        except (TypeError, ValueError):
+            raise OpError("bad_len")
+        return max(1, min(length, cap))
+
+    @staticmethod
+    def _clamp_offset(params: dict) -> int:
+        try:
+            return max(0, int(params.get("offset") or 0))
+        except (TypeError, ValueError):
+            raise OpError("bad_offset")
+
     def _read_slice(self, path: str, offset: int, length: int) -> dict:
         target = self.resolve(path)
         if not target.is_file():
             raise OpError("not_a_file")
-        size = target.stat().st_size
+        # Size check first, before any byte is read for Firebase:
+        # a file over 500 KB (or one whose size cannot be confirmed)
+        # travels via the Drive lane only, in slices too — repeated
+        # small reads of a large file are still a large transfer.
+        try:
+            size = target.stat().st_size
+        except OSError:
+            raise OpError("unknown_size_drive_lane")
+        if size > FIREBASE_FILE_CAP:
+            raise OpError("large_file_drive_lane")
+        length = max(1, min(int(length), READ_CAP))
         offset = max(0, int(offset))
         with open(target, "rb") as fh:
             fh.seek(offset)
             data = fh.read(length)
+        # Raced growth: if the file grew past the cap between stat
+        # and read, discard the slice instead of shipping it.
+        try:
+            if target.stat().st_size > FIREBASE_FILE_CAP:
+                raise OpError("large_file_drive_lane")
+        except OSError:
+            raise OpError("unknown_size_drive_lane")
         return {"data_b64": base64.b64encode(data).decode("ascii"),
                 "size": size, "offset": offset,
                 "eof": offset + len(data) >= size,
                 "secret": is_secret(path), "_target": target}
 
     def op_read(self, path: str, params: dict) -> dict:
-        length = min(int(params.get("len") or READ_CAP), READ_CAP)
-        result = self._read_slice(path, int(params.get("offset") or 0), length)
+        length = self._clamp_len(params, READ_CAP)
+        result = self._read_slice(path, self._clamp_offset(params), length)
         target = result.pop("_target")
         result["sha256"] = self._sha256(target)
         return result
 
     def op_download_chunk(self, path: str, params: dict) -> dict:
-        length = min(int(params.get("len") or DOWNLOAD_CHUNK_CAP),
-                     DOWNLOAD_CHUNK_CAP)
-        result = self._read_slice(path, int(params.get("offset") or 0), length)
+        length = self._clamp_len(params, DOWNLOAD_CHUNK_CAP)
+        result = self._read_slice(path, self._clamp_offset(params), length)
         result.pop("_target")
-        if result["size"] > FIREBASE_FILE_CAP:
-            # Refuse before any byte leaves: large files use the
-            # Drive lane (drive_download), never Firebase chunks.
-            raise OpError("large_file_drive_lane")
         return result
 
     def op_upload_begin(self, path: str, params: dict) -> dict:
-        if int(params.get("size") or 0) > FIREBASE_FILE_CAP:
+        # Declared size is required up front (size check first):
+        # unknown size routes to the Drive lane, never to Firebase
+        # chunks on a guess. The app spool-measures when its source
+        # has no size column, then declares the measured size here
+        # (small) or uses drive_upload_commit (large/unknown).
+        raw_size = params.get("size")
+        try:
+            size = int(raw_size)
+        except (TypeError, ValueError):
+            raise OpError("unknown_size_drive_lane")
+        if raw_size is None or isinstance(raw_size, bool) or size < 0:
+            raise OpError("unknown_size_drive_lane")
+        if size > FIREBASE_FILE_CAP:
             # Large files arrive via the Drive lane
             # (drive_upload_commit), never Firebase chunks.
             raise OpError("large_file_drive_lane")
@@ -525,7 +671,7 @@ class Watcher:
         tmp = tmp_dir / upload_id
         tmp.touch()
         self._uploads[upload_id] = {
-            "path": path, "size": int(params.get("size") or 0),
+            "path": path, "size": size,
             "sha256": str(params.get("sha256") or ""), "tmp": tmp,
         }
         return {"upload_id": upload_id}
@@ -538,9 +684,26 @@ class Watcher:
 
     def op_upload_chunk(self, path: str, params: dict) -> dict:
         up = self._upload(params)
-        data = base64.b64decode(params.get("data_b64") or "")
+        try:
+            data = base64.b64decode(params.get("data_b64") or "",
+                                    validate=True)
+        except (ValueError, TypeError):
+            raise OpError("bad_chunk")
+        if len(data) > UPLOAD_CHUNK_CAP:
+            # Per-chunk cap: one Firebase chunk is at most 48 KB
+            # raw, so a single request can never smuggle a large
+            # file past the declared-size check.
+            raise OpError("chunk_too_large")
+        offset = self._clamp_offset(params)
+        if offset + len(data) > up["size"]:
+            # Beyond the declared (already cap-checked) size: the
+            # declaration lied or the source grew. Stop here; the
+            # file belongs on the Drive lane.
+            raise OpError("large_file_drive_lane"
+                          if offset + len(data) > FIREBASE_FILE_CAP
+                          else "size_mismatch")
         with open(up["tmp"], "r+b") as fh:
-            fh.seek(int(params.get("offset") or 0))
+            fh.seek(offset)
             fh.write(data)
         received = up["tmp"].stat().st_size
         if received > FIREBASE_FILE_CAP:
@@ -719,6 +882,12 @@ class Watcher:
                 finally:
                     plain_tmp.unlink(missing_ok=True)
                     enc_tmp.unlink(missing_ok=True)
+        if target.stat().st_size != size:
+            # Grew/shrank while chunking: the sha/size just shipped
+            # no longer describe the file. Fail clearly so the app
+            # retries on the Drive lane; never patch it up over
+            # Firebase.
+            raise OpError("size_changed")
         return {"size": size, "sha256": whole.hexdigest(),
                 "chunks": chunks, "lane": "drive"}
 
@@ -731,7 +900,16 @@ class Watcher:
         if is_secret(path):
             raise OpError("secret_read_only")
         tid = self._drive_transfer_id(params)
-        size = int(params.get("size") or 0)
+        # This is already the Drive lane (where unknown-size files
+        # belong), but the commit still needs the exact measured
+        # size to verify assembly; a missing size is an error here,
+        # never a reason to fall back to Firebase chunks.
+        try:
+            size = int(params.get("size"))
+        except (TypeError, ValueError):
+            raise OpError("unknown_size_drive_lane")
+        if size < 0:
+            raise OpError("unknown_size_drive_lane")
         expected_sha = str(params.get("sha256") or "")
         try:
             chunks = json.loads(str(params.get("chunks") or "[]"))
@@ -740,6 +918,12 @@ class Watcher:
         if not isinstance(chunks, list) or not chunks \
                 or len(chunks) > DRIVE_MAX_CHUNKS:
             raise OpError("bad_chunks")
+        declared = [c.get("bytes") for c in chunks
+                    if isinstance(c, dict)]
+        if len(declared) == len(chunks) and all(
+                isinstance(b, int) and b >= 0 for b in declared) \
+                and sum(declared) != size:
+            raise OpError("size_mismatch")
         if dest.exists() and not params.get("overwrite"):
             raise OpError("exists")
         tmp_dir = self.state_dir / "tmp"
@@ -912,17 +1096,188 @@ class Watcher:
                 raise OpError("nonce_reused")
             self._nonces[nonce] = now + TS_WINDOW * 2
 
+    # ---------------------------------------------------- update check --
+    def _update_state(self) -> dict:
+        try:
+            state = json.loads((self.state_dir / "update-state.json")
+                               .read_text(encoding="utf-8"))
+            return state if isinstance(state, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_update_state(self, state: dict) -> None:
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_dir / "update-state.json.tmp"
+            tmp.write_text(json.dumps(state), encoding="utf-8")
+            os.replace(tmp, self.state_dir / "update-state.json")
+        except OSError:
+            pass
+
+    def tools_sha256(self) -> str:
+        """SHA-256 of the setup zip last applied ('' if none yet);
+        acked to the app in every presence heartbeat."""
+        return str(self._update_state().get("toolsSha256") or "")
+
+    def _fetch_update_signal(self):
+        raw = self._fb("GET", "update_check")
+        if not raw:
+            return None
+        return json.loads(enc1_decrypt(self.token, raw))
+
+    @staticmethod
+    def _download_update_zip(url: str) -> bytes:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme != "https" or \
+                (parsed.hostname or "") != "raw.githubusercontent.com":
+            raise OpError("bad_update_url")
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "MuseBridge-VmFiles/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = resp.read(UPDATE_ZIP_MAX_BYTES + 1)
+        if len(data) > UPDATE_ZIP_MAX_BYTES:
+            raise OpError("update_zip_too_large")
+        return data
+
+    def _apply_update_zip(self, zip_bytes: bytes) -> bool:
+        """Install tools/*.py from a SHA-verified setup zip into the
+        install dir. Only plain-named .py files under a tools/
+        folder are taken (no traversal, no other paths); each write
+        is atomic and the replaced file is backed up under
+        state_dir/tool-backups/. Returns True if anything changed.
+        Caller must have verified the zip hash first — nothing from
+        an unverified zip is ever written or executed."""
+        changed = False
+        backup_dir = self.state_dir / "tool-backups" / \
+            time.strftime("%Y%m%d-%H%M%S")
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            for info in zf.infolist():
+                parts = [p for p in info.filename.split("/")
+                         if p not in ("", ".")]
+                if len(parts) < 2 or parts[-2] != "tools" \
+                        or not parts[-1].endswith(".py") \
+                        or not all(c.isalnum() or c in "_-."
+                                   for c in parts[-1]) \
+                        or ".." in parts:
+                    continue
+                if info.file_size > UPDATE_FILE_MAX_BYTES:
+                    raise OpError("update_file_too_large")
+                data = zf.read(info)
+                dest = self.install_dir / parts[-1]
+                if dest.is_file() and dest.read_bytes() == data:
+                    continue
+                if dest.is_file():
+                    backup_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(dest, backup_dir / parts[-1])
+                tmp = dest.with_name(dest.name + ".update-tmp")
+                tmp.write_bytes(data)
+                os.replace(tmp, dest)
+                changed = True
+        return changed
+
+    def _restart_self(self) -> None:
+        os.execv(sys.executable,
+                 [sys.executable,
+                  str(pathlib.Path(__file__).resolve()),
+                  *sys.argv[1:]])
+
+    def check_for_update(self, fetch_signal=None, download=None,
+                         restart=None, ack=None) -> str:
+        """One daily-update check. Returns a status string:
+        no_signal | current | updated | updated_restart |
+        refused_hash | refused_stale | error. fetch/download/restart
+        are injectable for tests; production uses Firebase signal +
+        GitHub raw download + execv restart."""
+        fetch_signal = fetch_signal or self._fetch_update_signal
+        download = download or self._download_update_zip
+        restart = restart or self._restart_self
+        ack = ack or self.heartbeat
+        try:
+            signal = fetch_signal()
+        except Exception:
+            return "error"
+        if not isinstance(signal, dict) or not signal.get("zipSha256"):
+            return "no_signal"
+        want = str(signal["zipSha256"]).lower()
+        if len(want) != 64 or not all(c in "0123456789abcdef"
+                                      for c in want):
+            self.audit("update_check", want[:16], "refused:bad_hash")
+            return "refused_hash"
+        ts = signal.get("ts")
+        if not isinstance(ts, (int, float)) or \
+                abs(time.time() - ts) > UPDATE_SIGNAL_MAX_AGE:
+            self.audit("update_check", want[:16], "refused:stale")
+            return "refused_stale"
+        state = self._update_state()
+        if state.get("toolsSha256") == want:
+            return "current"
+        if state.get("refusedSha256") == want and \
+                time.time() - float(state.get("refusedAt") or 0) \
+                < UPDATE_REFUSED_RETRY_SEC:
+            return "refused_hash"  # already refused today; no re-download
+        try:
+            zip_bytes = download(UPDATE_ZIP_URL)
+        except Exception as exc:
+            self.audit("update_check", want[:16],
+                       f"error:download:{type(exc).__name__}")
+            return "error"
+        got = hashlib.sha256(zip_bytes).hexdigest()
+        if got != want:
+            # Never execute/install an unverified zip.
+            state["refusedSha256"] = want
+            state["refusedAt"] = int(time.time())
+            self._save_update_state(state)
+            self.audit("update_check", want[:16],
+                       f"refused:hash_mismatch got={got[:16]}")
+            return "refused_hash"
+        try:
+            changed = self._apply_update_zip(zip_bytes)
+        except Exception as exc:
+            self.audit("update_check", want[:16],
+                       f"error:apply:{type(exc).__name__}")
+            return "error"
+        state["toolsSha256"] = want
+        state.pop("refusedSha256", None)
+        state.pop("refusedAt", None)
+        self._save_update_state(state)
+        self.audit("update_check", want[:16],
+                   "updated" if changed else "current_files")
+        try:
+            ack()  # ack toolsSha256 in presence before any restart
+        except Exception:
+            pass
+        if changed:
+            restart()
+            return "updated_restart"
+        return "updated"
+
+    def maybe_check_for_update(self) -> None:
+        now = time.monotonic()
+        if now - self._last_update_check < UPDATE_CHECK_SEC:
+            return
+        self._last_update_check = now
+        try:
+            self.check_for_update()
+        except Exception:
+            pass  # an update hiccup must never kill the watcher
+
     # --------------------------------------------------------- firebase --
     def _url(self, node: str) -> str:
         return f"{self.fb_url}/s/{self.space}/vmfiles/{node}.json"
 
     def _fb(self, method: str, node: str, value=None):
         data = None if value is None else json.dumps(value).encode("utf-8")
+        url = self._url(node)
+        if method in ("PUT", "PATCH", "DELETE"):
+            # print=silent: RTDB otherwise echoes the written value
+            # back, and that echo counts as download quota — roughly
+            # doubling every write. The watcher never reads it.
+            url += "?print=silent"
         last = None
         for attempt in range(4):  # Firebase drops connections sometimes
             try:
                 request = urllib.request.Request(
-                    self._url(node), data=data, method=method,
+                    url, data=data, method=method,
                     headers={"Content-Type": "application/json"})
                 with urllib.request.urlopen(request, timeout=30) as resp:
                     body = resp.read()
@@ -933,8 +1288,12 @@ class Watcher:
         raise last
 
     def heartbeat(self) -> None:
-        payload = json.dumps({"at": int(time.time()),
-                              "version": VERSION}).encode("utf-8")
+        payload = json.dumps({
+            "at": int(time.time()), "version": VERSION,
+            # Ack for the daily setup-zip update check: SHA-256 of
+            # the zip last applied ('' until the first update).
+            "toolsSha256": self.tools_sha256(),
+        }).encode("utf-8")
         self._fb("PUT", "presence", enc1_encrypt(self.token, payload))
 
     def process_pending(self) -> int:
@@ -958,8 +1317,9 @@ class Watcher:
                 response = {"ok": False, "error": "bad_request"}
             try:
                 self._fb("PUT", f"resp/{req_id}",
-                         enc1_encrypt(self.token,
-                                      json.dumps(response).encode("utf-8")))
+                         enc1_encrypt(self.token, json.dumps(
+                             response, ensure_ascii=False,
+                             separators=(",", ":")).encode("utf-8")))
                 self._fb("DELETE", f"req/{req_id}")
                 done += 1
             except Exception:
@@ -991,6 +1351,7 @@ class Watcher:
         while True:
             try:
                 self.process_pending()
+                self.maybe_check_for_update()
                 backoff = 2
                 self._wait_sse(HEARTBEAT_SEC)
             except Exception:
@@ -1044,6 +1405,9 @@ def main() -> int:
     if args.once:
         watcher.heartbeat()
         print(f"processed {watcher.process_pending()} request(s)")
+        # No execv in --once mode; the next real start runs new code.
+        print(f"update check: "
+              f"{watcher.check_for_update(restart=lambda: None)}")
         return 0
     watcher.run()
     return 0

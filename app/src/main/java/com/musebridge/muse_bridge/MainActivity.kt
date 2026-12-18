@@ -1080,7 +1080,7 @@ class MainActivity : Activity() {
                         while (keys.hasNext()) {
                             val k = keys.next()
                             if (k !in listOf("selftest", "request", "presence")) {
-                                val d = java.net.URL("$fb/s/$space/$k.json")
+                                val d = java.net.URL("$fb/s/$space/$k.json?print=silent")
                                     .openConnection() as java.net.HttpURLConnection
                                 d.requestMethod = "DELETE"; d.responseCode
                             }
@@ -1109,12 +1109,12 @@ class MainActivity : Activity() {
             val tok = Store.get(this, Store.K_MUSE_TOKEN)
             firebaseOk = if (fb != null && tok != null) try {
                 val space = BridgeClient.sha256Hex(tok)
-                val u = java.net.URL("$fb/s/$space/selftest.json")
+                val u = java.net.URL("$fb/s/$space/selftest.json?print=silent")
                 val c = u.openConnection() as java.net.HttpURLConnection
                 c.requestMethod = "PUT"; c.doOutput = true
                 c.outputStream.use { it.write("\"ok\"".toByteArray()) }
                 val ok = c.responseCode in 200..299
-                val d = java.net.URL("$fb/s/$space/selftest.json")
+                val d = java.net.URL("$fb/s/$space/selftest.json?print=silent")
                     .openConnection() as java.net.HttpURLConnection
                 d.requestMethod = "DELETE"; d.responseCode
                 ok

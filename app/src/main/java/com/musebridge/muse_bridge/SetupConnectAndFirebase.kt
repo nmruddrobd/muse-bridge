@@ -781,7 +781,7 @@ internal fun SetupActivity.testFirebase(fb: String, status: TextView?,
             val space = BridgeClient.sha256Hex(token)
             var httpCode = 0
             val ok = try {
-                val u = java.net.URL("$fb/s/$space/selftest.json")
+                val u = java.net.URL("$fb/s/$space/selftest.json?print=silent")
                 val c = u.openConnection() as java.net.HttpURLConnection
                 c.requestMethod = "PUT"; c.doOutput = true
                 c.connectTimeout = 8000; c.readTimeout = 8000
@@ -789,7 +789,7 @@ internal fun SetupActivity.testFirebase(fb: String, status: TextView?,
                 httpCode = c.responseCode
                 val good = httpCode in 200..299
                 if (good) {
-                    val d = java.net.URL("$fb/s/$space/selftest.json")
+                    val d = java.net.URL("$fb/s/$space/selftest.json?print=silent")
                         .openConnection() as java.net.HttpURLConnection
                     d.requestMethod = "DELETE"; d.responseCode
                 }

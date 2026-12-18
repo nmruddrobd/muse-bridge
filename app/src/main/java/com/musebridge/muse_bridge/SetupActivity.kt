@@ -755,7 +755,7 @@ class SetupActivity : Activity() {
                 try {
                     val token = Store.get(this, Store.K_MUSE_TOKEN) ?: ""
                     val space = BridgeClient.sha256Hex(token)
-                    val u = java.net.URL("$fbUrl/s/$space/selftest.json")
+                    val u = java.net.URL("$fbUrl/s/$space/selftest.json?print=silent")
                     val c = u.openConnection() as java.net.HttpURLConnection
                     c.requestMethod = "PUT"; c.doOutput = true
                     c.connectTimeout = 8000; c.readTimeout = 8000
