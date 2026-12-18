@@ -45,6 +45,12 @@
         <activity android:name=".KeyListActivity" android:exported="false" />
         <activity android:name=".FilesActivity" android:exported="false" />
         <activity android:name=".FolderPickerActivity" android:exported="false" />
+        <activity android:name=".OpenWithActivity" android:exported="false" />
+        <provider
+            android:name=".VmFilesProvider"
+            android:authorities="${applicationId}.vmfiles"
+            android:exported="true"
+            android:grantUriPermissions="true" />
         <activity android:name=".UsageActivity" android:exported="false" />
         <activity android:name=".GuideActivity" android:exported="false" />
         <activity android:name=".SetupActivity" android:exported="false" />

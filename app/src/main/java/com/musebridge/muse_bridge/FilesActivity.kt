@@ -5,8 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -29,7 +27,6 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.HorizontalScrollView
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
@@ -38,7 +35,6 @@ import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 
@@ -117,9 +113,6 @@ class FilesActivity : Activity() {
     private val selected = mutableSetOf<String>()   // full paths
     private var selecting = false
 
-    private val thumbs = mutableMapOf<String, Bitmap>()
-    private val thumbLoading = mutableSetOf<String>()
-
     private var pendingDownload: Entry? = null
     private var pendingUploadUri: Uri? = null
     private var pendingUploadName: String? = null
@@ -131,7 +124,6 @@ class FilesActivity : Activity() {
         private const val REQ_PICKER = 73
         private const val REQ_BATCH_TREE = 74
         private const val TEXT_CAP = 262144
-        private const val IMAGE_CAP = 2 * 1024 * 1024
         private const val PAGE = 100
         private const val MAX_PAGES_IN_MEMORY = 20
         private const val SNAPSHOT_CAP_BYTES = 20L * 1024 * 1024
@@ -811,12 +803,11 @@ class FilesActivity : Activity() {
             val p = Ui.palette(this@FilesActivity)
             val row = (convertView as? LinearLayout) ?: buildRow()
             val check = row.getChildAt(0) as CheckBox
-            val thumb = row.getChildAt(1) as ImageView
-            val icon = row.getChildAt(2) as TextView
-            val texts = row.getChildAt(3) as LinearLayout
+            val icon = row.getChildAt(1) as TextView
+            val texts = row.getChildAt(2) as LinearLayout
             val nameView = texts.getChildAt(0) as TextView
             val metaView = texts.getChildAt(1) as TextView
-            val dots = row.getChildAt(4) as TextView
+            val dots = row.getChildAt(3) as TextView
             row.animate().cancel()
             row.animate().withEndAction(null)
             row.clearAnimation()
@@ -824,7 +815,6 @@ class FilesActivity : Activity() {
             if (skeleton) {
                 // Pulsing placeholder rows while the first page loads.
                 check.visibility = View.GONE
-                thumb.visibility = View.GONE
                 icon.text = "▭"
                 icon.setTextColor(p.surfaceStroke)
                 nameView.text = "▬▬▬▬▬▬▬▬▬▬"
@@ -849,17 +839,10 @@ class FilesActivity : Activity() {
             check.visibility = if (selecting) View.VISIBLE else View.GONE
             check.isChecked = entry.fullPath in selected
             check.setOnClickListener { toggleSelect(entry) }
-            val bmp = thumbs[entry.fullPath]
-            if (bmp != null) {
-                thumb.visibility = View.VISIBLE
-                thumb.setImageBitmap(bmp)
-                icon.visibility = View.GONE
-            } else {
-                thumb.visibility = View.GONE
-                icon.visibility = View.VISIBLE
-                icon.text = FilesUi.iconFor(entry.name, entry.dir, entry.secret)
-                maybeLoadThumb(entry)
-            }
+            // Type icon only — no thumbnail preview downloads in the
+            // list (bandwidth); tapping opens the viewer instead.
+            icon.visibility = View.VISIBLE
+            icon.text = FilesUi.iconFor(entry.name, entry.dir, entry.secret)
             nameView.text = entry.name + if (entry.secret) "  🔒" else ""
             nameView.setTextColor(p.text)
             metaView.text = buildString {
@@ -904,14 +887,6 @@ class FilesActivity : Activity() {
             row.addView(CheckBox(this@FilesActivity).apply {
                 isFocusable = false
             })
-            row.addView(ImageView(this@FilesActivity).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                layoutParams = LinearLayout.LayoutParams(
-                    Ui.cdp(this@FilesActivity, 34),
-                    Ui.cdp(this@FilesActivity, 34))
-                    .apply { setMargins(0, 0,
-                        Ui.cdp(this@FilesActivity, 8), 0) }
-            })
             row.addView(TextView(this@FilesActivity).apply {
                 textSize = Ui.sp(this@FilesActivity, 18f)
                 gravity = Gravity.CENTER
@@ -954,34 +929,6 @@ class FilesActivity : Activity() {
         else selected.add(entry.fullPath)
         if (selected.isEmpty()) selecting = false
         render()
-    }
-
-    private fun maybeLoadThumb(entry: Entry) {
-        if (entry.dir || !FilesUi.isImage(entry.name)) return
-        if (entry.size <= 0 || entry.size > IMAGE_CAP) return
-        if (entry.fullPath in thumbs || entry.fullPath in thumbLoading) return
-        if (thumbLoading.size >= 4) return
-        thumbLoading.add(entry.fullPath)
-        Thread {
-            try {
-                val out = ByteArrayOutputStream()
-                VmFilesClient.downloadToStream(this, entry.fullPath, out)
-                val bytes = out.toByteArray()
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                if (bmp != null) {
-                    val scaled = Bitmap.createScaledBitmap(bmp, 96, 96, true)
-                    handler.post {
-                        thumbs[entry.fullPath] = scaled
-                        thumbLoading.remove(entry.fullPath)
-                        // Update rows in place; never rebuild the page.
-                        if (::adapter.isInitialized)
-                            adapter.notifyDataSetChanged()
-                    }
-                    return@Thread
-                }
-            } catch (_: Exception) { }
-            handler.post { thumbLoading.remove(entry.fullPath) }
-        }.start()
     }
 
     // ------------------------------------------------------------- snapshot --
@@ -1534,6 +1481,9 @@ class FilesActivity : Activity() {
         val items = mutableListOf(
             FilesUi.MenuItem("👁", "View") { viewEntry(entry) },
             FilesUi.MenuItem("⬇", "Download") { pickDownload(entry) })
+        if (!entry.dir) items += FilesUi.MenuItem("↗", "Open with") {
+            viewEntry(entry)
+        }
         if (!entry.secret) {
             items += FilesUi.MenuItem("✏", "Rename") { renameEntry(entry) }
             items += FilesUi.MenuItem("📋", "Copy") {
@@ -1590,55 +1540,28 @@ class FilesActivity : Activity() {
         }
     }
 
+    /** Tap a file: no in-app viewer — download it plus neighbouring
+     *  same-extension files from this folder into cache, then open
+     *  it in an external app (chooser by MIME type) so Next/Prev
+     *  works inside that app over the cached neighbours. */
     private fun viewEntry(entry: Entry) {
         if (entry.dir) { openEntry(entry); return }
-        val full = entry.fullPath
-        if (FilesUi.isImage(entry.name)) {
-            if (entry.size > IMAGE_CAP) {
-                Ui.dialog(this, entry.name,
-                    "This image is ${FilesUi.fmtSize(entry.size)} — too " +
-                    "large to preview here. Download it instead.", "OK", {})
-                return
-            }
-            var bytes: ByteArray? = null
-            runAsync({
-                val out = ByteArrayOutputStream()
-                VmFilesClient.downloadToStream(this, full, out)
-                bytes = out.toByteArray()
-            }) {
-                val bmp = bytes?.let {
-                    BitmapFactory.decodeByteArray(it, 0, it.size)
-                }
-                if (bmp == null) {
-                    showError("Could not decode that image.")
-                } else {
-                    val iv = ImageView(this).apply {
-                        setImageBitmap(bmp)
-                        adjustViewBounds = true
-                    }
-                    FilesUi.contentDialog(this, entry.name, iv)
-                }
-            }
-            return
-        }
-        var text: String? = null
-        var truncated = false
-        runAsync({
-            val r = VmFilesClient.request(this, "read", full, JSONObject()
-                .put("offset", 0).put("len", TEXT_CAP))
-            val data = android.util.Base64.decode(
-                r.optString("data_b64"), android.util.Base64.DEFAULT)
-            if (data.contains(0)) {
-                throw VmFilesClient.VmFilesException(
-                    "This looks like a binary file — download it instead.")
-            }
-            text = String(data, Charsets.UTF_8)
-            truncated = !r.optBoolean("eof")
-        }) {
-            Ui.dialog(this, entry.name,
-                (text ?: "") + if (truncated)
-                    "\n\n… (first 256 KB shown)" else "", "OK", {})
-        }
+        val parent = entry.fullPath.substringBeforeLast('/', "")
+        val ext = FilesUi.ext(entry.name)
+        val siblings = showingEntries().filter {
+            !it.dir && FilesUi.ext(it.name) == ext &&
+                it.fullPath.substringBeforeLast('/', "") == parent
+        }.ifEmpty { listOf(entry) }
+        val idx = siblings.indexOfFirst { it.fullPath == entry.fullPath }
+            .coerceAtLeast(0)
+        startActivity(Intent(this, OpenWithActivity::class.java).apply {
+            putExtra("names", siblings.map { it.name }.toTypedArray())
+            putExtra("paths", siblings.map { it.fullPath }.toTypedArray())
+            putExtra("sizes", siblings.map { it.size }.toLongArray())
+            putExtra("index", idx)
+            putExtra("folder", parent)
+            putExtra("account", VmFilesClient.activeLabel(this@FilesActivity))
+        })
     }
 
     private fun editEntry(entry: Entry) {

@@ -27,6 +27,38 @@ object FilesUi {
     fun isImage(name: String): Boolean =
         ext(name) in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
 
+    fun isVideo(name: String): Boolean =
+        ext(name) in setOf("mp4", "mkv", "webm", "mov", "avi", "3gp", "m4v")
+
+    fun isAudio(name: String): Boolean =
+        ext(name) in setOf("mp3", "wav", "ogg", "m4a", "flac", "aac", "opus")
+
+    fun isText(name: String): Boolean = ext(name) in setOf(
+        "md", "txt", "log", "srt", "csv", "json", "xml", "html", "css",
+        "js", "ts", "kt", "kts", "java", "py", "sh", "c", "cpp", "h",
+        "rs", "go", "gradle", "toml", "yaml", "yml", "ini", "properties")
+
+    /** MIME type from extension, for the Open-with chooser. */
+    fun mimeFor(name: String): String = when (ext(name)) {
+        "png" -> "image/png"; "jpg", "jpeg" -> "image/jpeg"
+        "gif" -> "image/gif"; "webp" -> "image/webp"
+        "bmp" -> "image/bmp"; "svg" -> "image/svg+xml"
+        "mp4", "m4v" -> "video/mp4"; "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"; "mov" -> "video/quicktime"
+        "avi" -> "video/x-msvideo"; "3gp" -> "video/3gpp"
+        "mp3" -> "audio/mpeg"; "wav" -> "audio/wav"
+        "ogg", "opus" -> "audio/ogg"; "m4a" -> "audio/mp4"
+        "flac" -> "audio/flac"; "aac" -> "audio/aac"
+        "pdf" -> "application/pdf"
+        "zip" -> "application/zip"
+        "apk" -> "application/vnd.android.package-archive"
+        "json" -> "application/json"
+        "html" -> "text/html"; "css" -> "text/css"
+        "csv" -> "text/csv"; "xml" -> "text/xml"
+        else -> if (isText(name)) "text/plain"
+            else "application/octet-stream"
+    }
+
     fun iconFor(name: String, dir: Boolean, secret: Boolean): String {
         if (secret) return "🔒"
         if (dir) return "📁"
