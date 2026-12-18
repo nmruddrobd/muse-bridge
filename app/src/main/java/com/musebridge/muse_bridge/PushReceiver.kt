@@ -800,16 +800,10 @@ object PushReceiver {
                     (shellError?.let { " (shell: $it)" } ?: ""))
         }
         val installer = pm.packageInstaller
-        val params = PackageInstaller.SessionParams(
-            PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        params.setAppPackageName(pkg)
-        if (Build.VERSION.SDK_INT >= 31) {
-            try {
-                params.setRequireUserAction(
-                    PackageInstaller.SessionParams
-                        .USER_ACTION_NOT_REQUIRED)
-            } catch (_: Exception) { }
-        }
+        // Silent self-update: USER_ACTION_NOT_REQUIRED + update
+        // ownership claim (see UpdateChecker.silentSessionParams).
+        // Confirm card only if the system still demands user action.
+        val params = UpdateChecker.silentSessionParams(ctx, pkg)
         val sessionId = installer.createSession(params)
         val session = installer.openSession(sessionId)
         var committed = false

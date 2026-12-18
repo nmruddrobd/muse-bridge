@@ -72,6 +72,18 @@ DRIVE_CHUNK_BYTES = 32 * 1024 * 1024  # plain bytes per Drive chunk
 DRIVE_MAX_CHUNKS = 128                 # 4 GB ceiling per transfer
 ALLOWED_DRIVE_HOSTS = ("drive.google.com", "drive.usercontent.google.com")
 HEARTBEAT_SEC = 30
+# A heartbeat must finish well inside the app's 120 s stale window.
+# The generic Firebase helper retries 4 x 30 s, which can keep one
+# presence write busy for ~2 minutes; heartbeat therefore uses its
+# own short timeout/retry budget. If even that wedges (DNS/proxy or
+# socket hang), the watchdog restarts the process instead of leaving
+# a live-but-silent watcher behind.
+HEARTBEAT_TIMEOUT_SEC = 8
+HEARTBEAT_ATTEMPTS = 2
+HEARTBEAT_STUCK_SEC = 45
+HEARTBEAT_STALE_SEC = 150
+HEARTBEAT_WATCHDOG_SEC = 5
+HEARTBEAT_RESTART_COOLDOWN_SEC = 300
 # Daily setup-zip update check: the app writes
 # s/<space>/vmfiles/update_check.json (enc1 {zipSha256, ts}) about
 # once a day; the watcher compares it with the zip hash it last
@@ -246,6 +258,16 @@ class Watcher:
         # daily update check refreshes the .py tools in place here.
         self.install_dir = pathlib.Path(__file__).resolve().parent
         self._last_update_check = 0.0
+        # Heartbeat state is deliberately separate from request work:
+        # a long Drive/file operation must never delay presence.
+        self._heartbeat_lock = threading.Lock()
+        self._heartbeat_state_lock = threading.Lock()
+        self._heartbeat_attempt_started = 0.0  # monotonic, 0 = idle
+        self._heartbeat_last_ok = time.monotonic()
+        self._heartbeat_thread: threading.Thread | None = None
+        self._watchdog_thread: threading.Thread | None = None
+        self._tools_sha_cache = ""
+        self._tools_sha_cached_at = 0.0
 
     # ------------------------------------------------------------ paths --
     def resolve(self, relpath: str) -> pathlib.Path:
@@ -1111,13 +1133,20 @@ class Watcher:
             tmp = self.state_dir / "update-state.json.tmp"
             tmp.write_text(json.dumps(state), encoding="utf-8")
             os.replace(tmp, self.state_dir / "update-state.json")
+            self._tools_sha_cached_at = 0.0
         except OSError:
             pass
 
     def tools_sha256(self) -> str:
         """SHA-256 of the setup zip last applied ('' if none yet);
         acked to the app in every presence heartbeat."""
-        return str(self._update_state().get("toolsSha256") or "")
+        now = time.monotonic()
+        if now - self._tools_sha_cached_at < 60:
+            return self._tools_sha_cache
+        self._tools_sha_cache = str(
+            self._update_state().get("toolsSha256") or "")
+        self._tools_sha_cached_at = now
+        return self._tools_sha_cache
 
     def _fetch_update_signal(self):
         raw = self._fb("GET", "update_check")
@@ -1265,7 +1294,8 @@ class Watcher:
     def _url(self, node: str) -> str:
         return f"{self.fb_url}/s/{self.space}/vmfiles/{node}.json"
 
-    def _fb(self, method: str, node: str, value=None):
+    def _fb(self, method: str, node: str, value=None,
+            timeout: float = 30, attempts: int = 4):
         data = None if value is None else json.dumps(value).encode("utf-8")
         url = self._url(node)
         if method in ("PUT", "PATCH", "DELETE"):
@@ -1274,27 +1304,127 @@ class Watcher:
             # doubling every write. The watcher never reads it.
             url += "?print=silent"
         last = None
-        for attempt in range(4):  # Firebase drops connections sometimes
+        for attempt in range(max(1, attempts)):
             try:
                 request = urllib.request.Request(
                     url, data=data, method=method,
                     headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(request, timeout=30) as resp:
+                with urllib.request.urlopen(request,
+                                            timeout=timeout) as resp:
                     body = resp.read()
                 return json.loads(body) if body else None
             except Exception as exc:
                 last = exc
-                time.sleep(1 + attempt)
+                if attempt + 1 < attempts:
+                    time.sleep(min(1 + attempt, 3))
         raise last
 
     def heartbeat(self) -> None:
-        payload = json.dumps({
-            "at": int(time.time()), "version": VERSION,
-            # Ack for the daily setup-zip update check: SHA-256 of
-            # the zip last applied ('' until the first update).
-            "toolsSha256": self.tools_sha256(),
-        }).encode("utf-8")
-        self._fb("PUT", "presence", enc1_encrypt(self.token, payload))
+        """Write presence with a short, bounded network budget.
+
+        Serialized so an update-ack heartbeat cannot race the periodic
+        one and confuse watchdog state. Request handling never takes
+        this lock, so long file/Drive work cannot block presence.
+        """
+        with self._heartbeat_lock:
+            with self._heartbeat_state_lock:
+                self._heartbeat_attempt_started = time.monotonic()
+            try:
+                payload = json.dumps({
+                    "at": int(time.time()), "version": VERSION,
+                    # Ack for the daily setup-zip update check.
+                    "toolsSha256": self.tools_sha256(),
+                }).encode("utf-8")
+                self._fb("PUT", "presence",
+                         enc1_encrypt(self.token, payload),
+                         timeout=HEARTBEAT_TIMEOUT_SEC,
+                         attempts=HEARTBEAT_ATTEMPTS)
+                with self._heartbeat_state_lock:
+                    self._heartbeat_last_ok = time.monotonic()
+            finally:
+                with self._heartbeat_state_lock:
+                    self._heartbeat_attempt_started = 0.0
+
+    def _heartbeat_loop(self) -> None:
+        while True:
+            started = time.monotonic()
+            try:
+                self.heartbeat()
+            except Exception:
+                pass  # next tick retries; watchdog handles a wedge
+            elapsed = time.monotonic() - started
+            time.sleep(max(1.0, HEARTBEAT_SEC - elapsed))
+
+    def _watchdog_restart_due(self, now: float | None = None) -> str:
+        """Return a restart reason, or '' if heartbeat is healthy.
+
+        A merely failing network (attempts return with errors) does
+        not restart immediately; a wedged attempt or a long-stale
+        success does. Cooldown is persisted across execv so a dead
+        network cannot become a tight restart loop.
+        """
+        now = time.monotonic() if now is None else now
+        with self._heartbeat_state_lock:
+            attempt = self._heartbeat_attempt_started
+            last_ok = self._heartbeat_last_ok
+        if attempt and now - attempt > HEARTBEAT_STUCK_SEC:
+            reason = "heartbeat_stuck"
+        elif now - last_ok > HEARTBEAT_STALE_SEC:
+            reason = "heartbeat_stale"
+        else:
+            return ""
+        marker = self.state_dir / "heartbeat-watchdog.json"
+        try:
+            last = float(json.loads(marker.read_text(
+                encoding="utf-8")).get("lastRestartAt") or 0)
+        except Exception:
+            last = 0.0
+        if time.time() - last < HEARTBEAT_RESTART_COOLDOWN_SEC:
+            return ""
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            tmp = marker.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(
+                {"lastRestartAt": int(time.time()), "reason": reason}),
+                encoding="utf-8")
+            os.replace(tmp, marker)
+        except OSError:
+            pass
+        return reason
+
+    def _watchdog_loop(self, restart=None) -> None:
+        restart = restart or self._restart_self
+        while True:
+            time.sleep(HEARTBEAT_WATCHDOG_SEC)
+            try:
+                thread = self._heartbeat_thread
+                if thread is not None and not thread.is_alive():
+                    self.audit("heartbeat", "presence",
+                               "watchdog_restart:thread_dead")
+                    restart()
+                    return
+                reason = self._watchdog_restart_due()
+                if reason:
+                    self.audit("heartbeat", "presence",
+                               f"watchdog_restart:{reason}")
+                    restart()
+                    return
+            except Exception:
+                pass  # watchdog itself must never die on an error
+
+    def start_heartbeat(self) -> None:
+        if self._heartbeat_thread is None or \
+                not self._heartbeat_thread.is_alive():
+            self._heartbeat_thread = threading.Thread(
+                target=self._heartbeat_loop, name="vmfiles-heartbeat",
+                daemon=True)
+            self._heartbeat_thread.start()
+        if self._watchdog_thread is None or \
+                not self._watchdog_thread.is_alive():
+            self._watchdog_thread = threading.Thread(
+                target=self._watchdog_loop, name="vmfiles-watchdog",
+                daemon=True)
+            self._watchdog_thread.start()
 
     def process_pending(self) -> int:
         pending = self._fb("GET", "req")
@@ -1339,14 +1469,9 @@ class Watcher:
             time.sleep(min(seconds, 5))
 
     def run(self) -> None:
-        def beat():
-            while True:
-                try:
-                    self.heartbeat()
-                except Exception:
-                    pass
-                time.sleep(HEARTBEAT_SEC)
-        threading.Thread(target=beat, daemon=True).start()
+        # Presence + watchdog run independently of request handling;
+        # process_pending() below may spend minutes in Drive I/O.
+        self.start_heartbeat()
         backoff = 2
         while True:
             try:

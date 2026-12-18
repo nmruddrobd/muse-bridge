@@ -125,7 +125,7 @@ Nothing runs until you pick one and set it up.
 | ADB / Shizuku | Shell-level control: settings, app management, Termux setup help | Run shell commands with elevated rights |
 | Termux SSH | Your Muse runs commands in your Termux, key-authenticated | Full access to your Termux home and tools |
 | Notifications + full-screen intent | The always-on ON/OFF notice, approval prompts, update alerts | Show prompts that look urgent — check before tapping |
-| Install unknown apps | Self-update from GitHub Releases, only after you tap **Update now** and confirm Android's own install dialog | Install a tampered update if the release itself were compromised; Android still requires the same signing key |
+| Install unknown apps | Silent self-update: the app claims update ownership, so once it is its own installer of record, updates install with no dialog. A copy first installed by ADB/sideload may need one confirm tap; after that, silent | Install a tampered update if the release itself were compromised; Android still requires the same signing key |
 | Battery exemption, wake lock, boot start | Stay reachable for your Muse around the clock | Battery use; the bridge restarts itself after reboot |
 | Internet | Your Firebase, your Apps Script, GitHub update checks | — |
 

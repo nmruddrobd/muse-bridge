@@ -296,6 +296,48 @@ object UpdateChecker {
         dlg.show()
     }
 
+    /** Silent self-update session params, as far as Android allows.
+     *  USER_ACTION_NOT_REQUIRED (API 31+) asks for no confirm dialog;
+     *  setRequestUpdateOwnership (API 34+) claims update ownership so
+     *  this app becomes the installer of record and later updates are
+     *  silent too. Android only honours the silent path when this app
+     *  already is the installer of record (or holds ownership) — a
+     *  copy first installed by ADB/sideload may still need one user
+     *  confirm, surfaced by InstallReceiver as a fallback card. */
+    fun silentSessionParams(ctx: Context, pkg: String):
+            PackageInstaller.SessionParams {
+        val params = PackageInstaller.SessionParams(
+            PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(pkg)
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                params.setRequireUserAction(
+                    PackageInstaller.SessionParams
+                        .USER_ACTION_NOT_REQUIRED)
+            } catch (_: Exception) { }
+        }
+        if (Build.VERSION.SDK_INT >= 34) {
+            try { params.setRequestUpdateOwnership(true) }
+            catch (_: Exception) { }
+        }
+        try {
+            val installer = if (Build.VERSION.SDK_INT >= 30) {
+                ctx.packageManager.getInstallSourceInfo(pkg)
+                    .installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.packageManager.getInstallerPackageName(pkg)
+            }
+            BridgeLog.add(ctx,
+                "Silent update session for $pkg; " +
+                    "installer of record: ${installer ?: "unknown"}" +
+                    if (installer == ctx.packageName)
+                        " (this app — silent expected)"
+                    else " (not this app — one confirm may be needed)")
+        } catch (_: Exception) { }
+        return params
+    }
+
     private fun downloadAndInstall(
         ctx: Context,
         rel: ReleaseInfo,
@@ -323,8 +365,7 @@ object UpdateChecker {
                     done(false); return@thread
                 }
                 val pi = ctx.packageManager.packageInstaller
-                val params = PackageInstaller.SessionParams(
-                    PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                val params = silentSessionParams(ctx, ctx.packageName)
                 val sid = pi.createSession(params)
                 val session = pi.openSession(sid)
                 val total = c.contentLength

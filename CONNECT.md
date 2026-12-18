@@ -165,7 +165,12 @@ on overwrite; app default location if omitted), and deletes the
 Drive chunks. Known-small files (<= 500 KB) may also use this lane —
 one lane, simpler. Any failure is a clear error naming the step;
 there is no SSH/Firebase fallback. APK installs go through
-`--kind apk`, never SFTP.
+`--kind apk`, never SFTP. Self-updates are silent as far as Android
+allows: the install session requests no user action and claims
+update ownership, so once the app is its own installer of record,
+updates install with no dialog. A copy first installed by ADB or
+sideload may need one user confirm (the app shows an install card);
+after that, updates are silent.
 
 ## 6. VM files (📁 Muse manager)
 The app can browse and manage files in your VM through a watcher you keep
@@ -176,6 +181,13 @@ running there. When the owner gives you the setup message from the app:
 3. Run `python3 tools/vmfiles.py --install` and keep the watcher running
    under the guest service manager so it survives restarts.
 4. Confirm the heartbeat is fresh, then tell the owner it is ready.
+The heartbeat runs on its own thread with short network timeouts,
+independent of request/Drive work, and a self-watchdog restarts the
+watcher if presence ever wedges or goes stale — a live process with
+a dead heartbeat should not persist. When you replace `vmfiles.py`
+by hand, restart the running watcher process afterwards: the old
+process keeps running old code until it is restarted (the daily
+setup-zip update does this restart itself).
 Requests arrive signed with that key under `s/{sha256(token)}/vmfiles/`;
 the pair alone cannot use them. Secret files (keys, tokens, credentials,
 memory/identity files, the watcher config) are view/download only — the

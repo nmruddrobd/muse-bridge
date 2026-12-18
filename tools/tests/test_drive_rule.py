@@ -13,6 +13,8 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import types
 import zipfile
 
@@ -530,12 +532,66 @@ def fast_ssh_tests(root: pathlib.Path):
           "print=silent" in urls[0] and "print=silent" not in urls[1])
 
 
+# ---------------------------------------------------------- heartbeat --
+def heartbeat_tests(root: pathlib.Path):
+    w = vmfiles.Watcher({"fb_url": "https://x.firebaseio.com",
+                         "token": TOKEN, "key": "k", "root": str(root)})
+    calls = []
+    w._fb = lambda method, node, value=None, timeout=30, attempts=4: \
+        calls.append((method, node, timeout, attempts))
+    w.heartbeat()
+    check("heartbeat uses short bounded timeout/retry budget",
+          calls == [("PUT", "presence", vmfiles.HEARTBEAT_TIMEOUT_SEC,
+                     vmfiles.HEARTBEAT_ATTEMPTS)]
+          and w._heartbeat_attempt_started == 0.0
+          and w._heartbeat_last_ok > 0)
+
+    # A wedged attempt is a watchdog restart, then cooldown applies.
+    now = time.monotonic()
+    w._heartbeat_attempt_started = now - vmfiles.HEARTBEAT_STUCK_SEC - 1
+    w._heartbeat_last_ok = now
+    check("watchdog: stuck heartbeat attempt restarts",
+          w._watchdog_restart_due(now) == "heartbeat_stuck")
+    check("watchdog: restart cooldown prevents tight loop",
+          w._watchdog_restart_due(now) == "")
+
+    # Long-stale success also restarts (fresh watcher/state).
+    w2 = vmfiles.Watcher({"fb_url": "https://x.firebaseio.com",
+                          "token": TOKEN, "key": "k", "root": str(root)})
+    w2.state_dir = root / "workspace" / "vmfiles2"
+    w2._heartbeat_last_ok = now - vmfiles.HEARTBEAT_STALE_SEC - 1
+    check("watchdog: stale heartbeat restarts",
+          w2._watchdog_restart_due(now) == "heartbeat_stale")
+
+    # Heartbeat loop survives exceptions and keeps beating.
+    beats = []
+    def flaky():
+        beats.append(1)
+        if len(beats) < 3:
+            raise RuntimeError("network down")
+    w3 = vmfiles.Watcher({"fb_url": "https://x.firebaseio.com",
+                          "token": TOKEN, "key": "k", "root": str(root)})
+    w3.heartbeat = flaky
+    orig_sec = vmfiles.HEARTBEAT_SEC
+    vmfiles.HEARTBEAT_SEC = 0.01
+    try:
+        t = threading.Thread(target=w3._heartbeat_loop, daemon=True)
+        t.start()
+        deadline = time.time() + 2
+        while len(beats) < 3 and time.time() < deadline:
+            time.sleep(0.01)
+    finally:
+        vmfiles.HEARTBEAT_SEC = orig_sec
+    check("heartbeat loop never dies on exception", len(beats) >= 3)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         (root / "workspace").mkdir()
         watcher_tests(root)
         update_tests(root)
+        heartbeat_tests(root)
         bulk_push_tests(root)
         fast_ssh_tests(root)
     print(f"\nALL {len(PASS)} DRIVE-RULE TESTS PASSED")
