@@ -74,6 +74,10 @@ object PushReceiver {
     private class PushException(val step: String, message: String) :
         Exception(message)
 
+    /** User said no (or did not answer): a calm cancel signal,
+     *  not a failure. */
+    private class PushCancelled : Exception("cancelled")
+
     private data class Request(
         val name: String, val size: Long, val sha256: String,
         val kind: String, val target: String, val nonce: String
@@ -205,7 +209,7 @@ object PushReceiver {
         val state = fbGet("$base/state.json")?.let { parseEnc(it, token) }
         if (state != null && state.optString("transfer_id") == nonce) {
             return state.optString("state") in
-                setOf("done", "failed", "denied", "installing")
+                setOf("done", "failed", "denied", "cancelled", "installing")
         }
         return false
     }
@@ -242,10 +246,11 @@ object PushReceiver {
             else "Muse is sending you a file"
             val approved = BulkTransfer.awaitApproval(
                 ctx, req.nonce, req.name, req.size, req.sha256.take(12),
-                isMetered(ctx), action, title)
+                isMetered(ctx), action, title,
+                denyLabel = "Deny: nothing is saved on your phone.")
             if (!approved) {
-                writeState(base, token, req, "denied")
-                throw PushException("approval", "denied_or_timeout")
+                cancelled(ctx, base, token, req)
+                return
             }
             step = "drive_init"
             val count = chunkCount(req.size)
@@ -304,6 +309,8 @@ object PushReceiver {
             writeState(base, token, req, "done")
             BridgeLog.add(ctx,
                 "Push done: ${req.name} (${req.size} bytes, ${req.kind})")
+        } catch (e: PushCancelled) {
+            cancelled(ctx, base, token, req)
         } catch (e: PushException) {
             fail(ctx, base, token, req, e.step, e.message ?: "failed")
         } catch (e: Exception) {
@@ -344,8 +351,7 @@ object PushReceiver {
                     (commit.optString("transfer_id").isEmpty() ||
                         commit.optString("transfer_id") == req.nonce)) {
                     if (commit.optBoolean("cancel")) {
-                        throw PushException("waiting_commit",
-                            "cancelled by caller")
+                        throw PushCancelled()
                     }
                     return commit.optJSONArray("chunks")
                         ?: throw PushException("commit",
@@ -917,6 +923,17 @@ object PushReceiver {
             }
         }
         writeNode(base, "state", token, obj)
+    }
+
+    /** Clean cancelled state: no error field, done carries
+     *  cancelled=true so the caller exits calmly. */
+    private fun cancelled(ctx: Context, base: String, token: String,
+                          req: Request) {
+        writeState(base, token, req, "cancelled")
+        writeNode(base, "done", token,
+            baseDone(req, ok = false, final = true)
+                .put("cancelled", true))
+        BridgeLog.add(ctx, "Push cancelled: ${req.name}")
     }
 
     private fun fail(ctx: Context, base: String, token: String,

@@ -23,7 +23,7 @@ flat nodes, every payload an enc1 JSON string, writes print=silent):
         nonce is the transfer id ([A-Za-z0-9_-]{8,64}); ts epoch
         seconds, app rejects stale >1h.
     s/<space>/push/state.json    app -> caller:
-        {state: "pending"|"pending_busy"|"denied"|"waiting_commit"|
+        {state: "pending"|"pending_busy"|"cancelled"|"waiting_commit"|
          "downloading"|"writing"|"installing"|"done"|"failed",
          transfer_id, ...}
     s/<space>/push/urls.json     app -> caller:
@@ -97,6 +97,13 @@ _FB_RE = re.compile(
 
 class PushError(RuntimeError):
     """A push step failed; message names the step. No fallback."""
+
+
+EXIT_CANCELLED = 3
+
+
+class PushCancelled(Exception):
+    """The user denied/cancelled on the phone: calm, not an error."""
 
 
 # ---------------------------------------------------------------- enc1 --
@@ -405,9 +412,12 @@ def push_file(fb_url: str, token: str, path, name: str, size: int,
             if raw_state:
                 state = dec1_json(token, raw_state)
                 if state.get("transfer_id") == nonce and \
-                        state.get("state") in ("denied", "failed"):
+                        state.get("state") in ("denied", "cancelled"):
+                    raise PushCancelled()
+                if state.get("transfer_id") == nonce and \
+                        state.get("state") == "failed":
                     raise PushError(
-                        f"phone {state['state']} the push"
+                        "phone failed the push"
                         + (f": {state['error']}" if state.get("error")
                            else ""))
             raw_urls = fb("GET", f"{base}/urls.json")
@@ -482,6 +492,8 @@ def push_file(fb_url: str, token: str, path, name: str, size: int,
                         provisional = True
                         break
                     if done.get("final", True):
+                        if done.get("cancelled"):
+                            raise PushCancelled()
                         if not done.get("ok"):
                             raise PushError(
                                 "phone failed to finish the push"
@@ -495,7 +507,7 @@ def push_file(fb_url: str, token: str, path, name: str, size: int,
                     "retrying — nodes left in place)")
             time.sleep(delay)
             delay = min(delay * 1.5, 5.0)
-    except PushError:
+    except (PushError, PushCancelled):
         if not committed:
             # Terminal before commit: cancel so the app releases
             # the one-at-a-time slot and cleans minted Drive files.
@@ -619,6 +631,9 @@ def main(argv=None) -> int:
                   kind=args.kind, target=args.target,
                   approve_timeout=args.approve_timeout,
                   done_timeout=args.done_timeout)
+    except PushCancelled:
+        print("Cancelled by user on phone.")
+        return EXIT_CANCELLED
     except PushError as exc:
         print(f"bulk_push failed: {exc}", file=sys.stderr)
         print("No SSH/Firebase fallback was used (500 KB law).",

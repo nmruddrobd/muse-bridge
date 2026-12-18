@@ -32,7 +32,8 @@ object BulkApprovalOverlay {
         shaShort: String,
         metered: Boolean,
         actionLabel: String = "encrypted Drive upload",
-        titleLabel: String = "Muse is requesting a file from your phone"
+        titleLabel: String = "Muse is requesting a file from your phone",
+        denyLabel: String = "Deny: nothing leaves your phone."
     ) {
         main.post {
             dismissLocked()
@@ -42,38 +43,42 @@ object BulkApprovalOverlay {
 
             val card = LinearLayout(service).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(14), dp(16), dp(14))
+                setPadding(dp(12), dp(10), dp(12), dp(10))
                 background = GradientDrawable().apply {
                     setColor(p.surface)
-                    cornerRadius = 18f * d
+                    cornerRadius = 14f * d
                     setStroke(dp(1), p.accent)
                 }
                 elevation = 12f * d
             }
 
-            val badge = TextView(service).apply {
-                text = "MUSE BRIDGE · BULK TRANSFER"
-                setTextColor(p.accent)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-            }
             val title = TextView(service).apply {
                 text = titleLabel
                 setTextColor(p.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding(0, dp(4), 0, dp(2))
+                setPadding(0, 0, 0, dp(2))
             }
             val sub = TextView(service).apply {
                 val net = if (metered) " · Mobile data" else ""
-                text = "$fileName ($sizeLabel)\nAllow $actionLabel? SHA: $shaShort…$net"
+                text = "$fileName · $sizeLabel · SHA $shaShort…$net"
                 setTextColor(p.textDim)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding(0, 0, 0, dp(12))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, 0, 0, dp(2))
             }
-            card.addView(badge)
+            val deny = TextView(service).apply {
+                text = denyLabel
+                setTextColor(p.textDim)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, 0, 0, dp(8))
+            }
             card.addView(title)
             card.addView(sub)
+            card.addView(deny)
 
             val row = LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -83,16 +88,18 @@ object BulkApprovalOverlay {
                     text = label
                     isAllCaps = false
                     setTextColor(fg)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
                     background = GradientDrawable().apply {
                         setColor(bg)
-                        cornerRadius = 12f * d
+                        cornerRadius = 10f * d
                         if (bg == Color.TRANSPARENT) setStroke(dp(1), p.surfaceStroke)
                     }
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight).apply {
-                        marginEnd = dp(6)
+                    setPadding(dp(6), dp(4), dp(6), dp(4))
+                    minHeight = dp(40)
+                    minimumHeight = dp(40)
+                    layoutParams = LinearLayout.LayoutParams(0, dp(40), weight).apply {
+                        marginEnd = dp(4)
                     }
                     setOnClickListener { onClick() }
                 }
@@ -118,7 +125,7 @@ object BulkApprovalOverlay {
 
             val wrap = LinearLayout(service).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), 0, dp(14), 0)
+                setPadding(dp(10), 0, dp(10), 0)
                 addView(card, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -134,7 +141,7 @@ object BulkApprovalOverlay {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                y = dp(44)
+                y = dp(36)
             }
 
             try {

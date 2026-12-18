@@ -25,6 +25,12 @@ ENC2_MAGIC = b"enc2"
 ENC2_FRAME_SIZE = 1024 * 1024
 ALLOWED_DRIVE_HOSTS = ("drive.google.com", "drive.usercontent.google.com")
 
+EXIT_CANCELLED = 3
+
+
+class CancelledByUser(Exception):
+    """The user denied/cancelled on the phone: calm, not an error."""
+
 
 def derive_key(token: str) -> bytes:
     return hashlib.sha256(f"muse-bridge-enc-v1:{token}".encode("utf-8")).digest()
@@ -184,8 +190,10 @@ def pull_transfer(fb_url: str, token: str, transfer_id: str, out_dir: pathlib.Pa
             meta = json.loads(enc1_decrypt(token, raw_meta).decode("utf-8"))
             break
         state = fb_request("GET", f"{base}/state.json")
-        if state in ("failed", "cancelled"):
-            raise RuntimeError(f"Transfer ended early: {state}")
+        if state == "cancelled":
+            raise CancelledByUser()
+        if state == "failed":
+            raise RuntimeError("Transfer failed on the phone")
         time.sleep(1.5)
 
     name = pathlib.Path(meta["name"]).name
@@ -200,8 +208,10 @@ def pull_transfer(fb_url: str, token: str, transfer_id: str, out_dir: pathlib.Pa
         for idx in range(total_chunks):
             while True:
                 state = fb_request("GET", f"{base}/state.json")
-                if state in ("failed", "cancelled"):
-                    raise RuntimeError(f"Transfer {state} at chunk {idx}")
+                if state == "cancelled":
+                    raise CancelledByUser()
+                if state == "failed":
+                    raise RuntimeError(f"Transfer failed at chunk {idx}")
                 raw_chunk = fb_request("GET", f"{base}/chunk/{idx}.json")
                 if raw_chunk:
                     chunk = json.loads(enc1_decrypt(token, raw_chunk).decode("utf-8"))
@@ -302,7 +312,15 @@ def main():
     if not args.transfer_id:
         ap.error("--transfer-id required")
     acc = json.loads(pathlib.Path(args.access).read_text())
-    pull_transfer(acc["fb_url"], acc["token"], args.transfer_id, pathlib.Path(args.out_dir))
+    try:
+        pull_transfer(acc["fb_url"], acc["token"], args.transfer_id,
+                      pathlib.Path(args.out_dir))
+    except CancelledByUser:
+        print("Cancelled by user on phone.")
+        sys.exit(EXIT_CANCELLED)
+    except RuntimeError as exc:
+        print(f"bulk_pull failed: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -155,7 +155,7 @@ object BulkTransfer {
         if (!approved) {
             endTransfer()
             fbPut("$base/state.json", "\"cancelled\"")
-            return "ERROR transfer denied or timed out"
+            return "CANCELLED by user on phone"
         }
         fbPut("$base/state.json", "\"approved\"")
 
@@ -259,9 +259,15 @@ object BulkTransfer {
             }
             if (remaining.isEmpty()) Store.remove(ctx, Store.K_BULK_STATE)
             else persistInFlight(ctx, remaining)
-            val endState = if (cancelledIds.remove(transferId)) "cancelled" else "failed"
+            val wasCancelled = cancelledIds.remove(transferId) ||
+                e is InterruptedException
+            val endState = if (wasCancelled) "cancelled" else "failed"
             fbPut("$base/state.json", "\"$endState\"")
-            BridgeLog.add(ctx, "Bulk transfer $endState: ${e.message}")
+            if (wasCancelled) {
+                BridgeLog.add(ctx, "Bulk transfer cancelled: $fileName")
+                return "CANCELLED by user on phone"
+            }
+            BridgeLog.add(ctx, "Bulk transfer failed: ${e.message}")
             return "ERROR ${e.message}"
         } finally {
             tmpEnc.delete()
@@ -282,7 +288,8 @@ object BulkTransfer {
         shaShort: String,
         metered: Boolean,
         actionLabel: String = "encrypted Drive upload",
-        titleLabel: String = "Muse is requesting a file from your phone"
+        titleLabel: String = "Muse is requesting a file from your phone",
+        denyLabel: String = "Deny: nothing leaves your phone."
     ): Boolean {
         if (Store.get(ctx, "bulk_auto_approve") == "1" ||
             System.currentTimeMillis() < approvedUntilMs) {
@@ -299,7 +306,7 @@ object BulkTransfer {
                 // Accessibility ON: show in-app/overlay card, keep phone notification OFF.
                 BulkApprovalOverlay.show(
                     acc, transferId, fileName, sizeLabel, shaShort, metered,
-                    actionLabel, titleLabel)
+                    actionLabel, titleLabel, denyLabel)
             } else {
                 // Accessibility OFF: fall back to high-priority phone notification.
                 if (nm.getNotificationChannel(APPROVAL_CHANNEL) == null) {
@@ -354,11 +361,10 @@ object BulkTransfer {
                     .setColor(Color.rgb(45, 212, 191))
                     .setContentTitle(titleLabel)
                     .setContentText(
-                        "$fileName ($sizeLabel) — Allow $actionLabel? " +
-                            "SHA: $shaShort…$note")
+                        "$fileName · $sizeLabel · SHA $shaShort…$note")
                     .setStyle(Notification.BigTextStyle().bigText(
-                        "$fileName ($sizeLabel)\nAllow $actionLabel? " +
-                            "SHA: $shaShort…$note"))
+                        "$fileName · $sizeLabel · SHA $shaShort…$note\n" +
+                            denyLabel))
                     .setCategory(Notification.CATEGORY_MESSAGE)
                     .setDefaults(Notification.DEFAULT_ALL)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)

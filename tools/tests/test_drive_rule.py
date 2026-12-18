@@ -372,17 +372,17 @@ def bulk_push_tests(root: pathlib.Path):
           size == 12345 and "unknown" in route and cleanup is not None)
     cleanup.unlink(missing_ok=True)
 
-    # denied: clear error, node cleaned, no upload attempted
+    # denied: calm cancel signal, node cleaned, no upload attempted
     phone = FakePhone(TOKEN, approve=False)
     try:
         bulk_push.push_file(
             "https://x.firebaseio.com", TOKEN, src, "movie.bin",
             len(data), fb=phone.fb, drive_put=phone.drive_put,
             poll_interval=0.01, log=lambda *a, **k: None)
-        raise AssertionError("denied push should raise")
-    except bulk_push.PushError as exc:
-        check("bulk_push denied -> clear error + cancel sent",
-              "denied" in str(exc) and phone.cancel is not None
+        raise AssertionError("denied push should cancel calmly")
+    except bulk_push.PushCancelled:
+        check("bulk_push denied -> calm cancel + cancel sent",
+              phone.cancel is not None
               and phone.cancel["cancel"] is True
               and phone.uploaded == {})
 
