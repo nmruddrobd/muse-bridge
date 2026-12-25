@@ -14,7 +14,7 @@ import android.widget.LinearLayout
 import android.widget.Toast
 
 /** Discovers installed terminal apps without hardcoding a single
- *  package name or data path. */
+ *  package name or data path, and remembers the user's chosen app. */
 object TerminalApps {
 
     private val KNOWN_PACKAGES = listOf(
@@ -25,6 +25,10 @@ object TerminalApps {
         "com.termux.nightly"
     )
 
+    private val EXTRA_TERMINAL_HINTS = listOf(
+        "termux", "antigem", "terminal", "nethunter", "kali", "ashell"
+    )
+
     data class TerminalApp(
         val packageName: String,
         val label: String,
@@ -33,9 +37,12 @@ object TerminalApps {
 
     fun installed(ctx: Context): List<TerminalApp> {
         val pm = ctx.packageManager
+        val seen = LinkedHashSet<String>()
         val out = mutableListOf<TerminalApp>()
-        for (pkg in KNOWN_PACKAGES) {
-            val intent = pm.getLaunchIntentForPackage(pkg) ?: continue
+
+        fun tryAdd(pkg: String) {
+            if (pkg == ctx.packageName || !seen.add(pkg)) return
+            val intent = pm.getLaunchIntentForPackage(pkg) ?: return
             val label = try {
                 val ai = pm.getApplicationInfo(pkg, 0)
                 pm.getApplicationLabel(ai).toString().ifEmpty { pkg }
@@ -44,20 +51,49 @@ object TerminalApps {
             }
             out.add(TerminalApp(pkg, label, intent))
         }
+
+        // Put remembered package first if still installed.
+        CompanionWatch.rememberedTerminal(ctx)?.let { tryAdd(it) }
+        for (pkg in KNOWN_PACKAGES) tryAdd(pkg)
+
+        // Discover custom terminal/shell apps via MAIN/LAUNCHER query.
+        try {
+            val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            for (ri in pm.queryIntentActivities(mainIntent, 0)) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                val low = pkg.lowercase()
+                if (EXTRA_TERMINAL_HINTS.any { low.contains(it) }) {
+                    tryAdd(pkg)
+                }
+            }
+        } catch (_: Exception) { }
+
         return out
     }
 
     fun isAnyInstalled(ctx: Context): Boolean = installed(ctx).isNotEmpty()
 
-    fun primaryLabel(ctx: Context): String {
+    /** The user's remembered terminal app if set & installed, else the sole installed one. */
+    fun preferred(ctx: Context): TerminalApp? {
         val list = installed(ctx)
-        return when (list.size) {
-            1 -> list[0].label
-            else -> "your terminal"
+        val remembered = CompanionWatch.rememberedTerminal(ctx)
+        if (remembered != null) {
+            list.firstOrNull { it.packageName == remembered }?.let { return it }
         }
+        return if (list.size == 1) list[0] else null
+    }
+
+    fun primaryLabel(ctx: Context): String {
+        preferred(ctx)?.let { return it.label }
+        val list = installed(ctx)
+        return if (list.size == 1) list[0].label else "your terminal"
     }
 
     fun open(activity: Activity) {
+        preferred(activity)?.let {
+            activity.startActivity(it.launchIntent)
+            return
+        }
         val list = installed(activity)
         when (list.size) {
             0 -> Toast.makeText(
@@ -65,49 +101,71 @@ object TerminalApps {
                 "Open your terminal app",
                 Toast.LENGTH_SHORT
             ).show()
-            1 -> activity.startActivity(list[0].launchIntent)
-            else -> {
-                val p = Ui.palette(activity)
-                val card = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = Ui.rounded(activity, p.surface, 22, p.surfaceStroke)
-                    setPadding(
-                        Ui.dp(activity, 22), Ui.dp(activity, 20),
-                        Ui.dp(activity, 22), Ui.dp(activity, 14)
-                    )
-                }
-                Ui.text(card, "Open terminal", 19f, p.text, bold = true)
-                Ui.text(card, "Choose which terminal app to open.", 13.5f, p.textDim)
-                val dlg = AlertDialog.Builder(activity).setView(card).create()
-                dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                for (app in list) {
-                    Ui.ghostButton(card, app.label) {
-                        dlg.dismiss()
-                        activity.startActivity(app.launchIntent)
-                    }
-                }
-                val cancelRow = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.END
-                }
-                cancelRow.addView(Button(activity).apply {
-                    text = "Cancel"
-                    isAllCaps = false
-                    setTextColor(p.textDim)
-                    background = Ui.rounded(activity, Color.TRANSPARENT, 12, p.textDim)
-                    minHeight = Ui.dp(activity, 42)
-                    minimumHeight = Ui.dp(activity, 42)
-                    setPadding(Ui.dp(activity, 14), Ui.dp(activity, 4), Ui.dp(activity, 14), Ui.dp(activity, 4))
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { setMargins(0, Ui.dp(activity, 8), 0, Ui.dp(activity, 4)) }
-                    setOnClickListener { dlg.dismiss() }
-                })
-                card.addView(cancelRow)
-                dlg.show()
+            1 -> {
+                CompanionWatch.rememberTerminal(activity, list[0].packageName)
+                activity.startActivity(list[0].launchIntent)
+            }
+            else -> showChooserDialog(activity, launchOnPick = true, onPicked = null)
+        }
+    }
+
+    fun showChooserDialog(
+        activity: Activity,
+        launchOnPick: Boolean = false,
+        onPicked: ((TerminalApp?) -> Unit)? = null
+    ) {
+        val list = installed(activity)
+        val p = Ui.palette(activity)
+        val currentPkg = CompanionWatch.rememberedTerminal(activity)
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.rounded(activity, p.surface, 22, p.surfaceStroke)
+            setPadding(
+                Ui.dp(activity, 22), Ui.dp(activity, 20),
+                Ui.dp(activity, 22), Ui.dp(activity, 14)
+            )
+        }
+        Ui.text(card, "Choose terminal app", 19f, p.text, bold = true)
+        Ui.text(card, "Muse Bridge remembers this app for SSH checks and silent auto-wake.",
+            13.5f, p.textDim)
+        val dlg = AlertDialog.Builder(activity).setView(card).create()
+        dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        for (app in list) {
+            val suffix = if (app.packageName == currentPkg) " ✓" else ""
+            Ui.ghostButton(card, "${app.label}$suffix") {
+                CompanionWatch.rememberTerminal(activity, app.packageName)
+                dlg.dismiss()
+                onPicked?.invoke(app)
+                if (launchOnPick) activity.startActivity(app.launchIntent)
             }
         }
+        if (!launchOnPick && currentPkg != null) {
+            Ui.ghostButton(card, "Auto-detect from watcher") {
+                CompanionWatch.rememberTerminal(activity, null)
+                dlg.dismiss()
+                onPicked?.invoke(null)
+            }
+        }
+        val cancelRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        cancelRow.addView(Button(activity).apply {
+            text = "Cancel"
+            isAllCaps = false
+            setTextColor(p.textDim)
+            background = Ui.rounded(activity, Color.TRANSPARENT, 12, p.textDim)
+            minHeight = Ui.dp(activity, 42)
+            minimumHeight = Ui.dp(activity, 42)
+            setPadding(Ui.dp(activity, 14), Ui.dp(activity, 4), Ui.dp(activity, 14), Ui.dp(activity, 4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, Ui.dp(activity, 8), 0, Ui.dp(activity, 4)) }
+            setOnClickListener { dlg.dismiss() }
+        })
+        card.addView(cancelRow)
+        dlg.show()
     }
 
     fun showPasteCommandDialog(
@@ -117,8 +175,9 @@ object TerminalApps {
     ) {
         val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("terminal command", command))
+        val pref = preferred(activity)
         val apps = installed(activity)
-        val appName = if (apps.size == 1) apps[0].label else "your terminal app"
+        val appName = pref?.label ?: if (apps.size == 1) apps[0].label else "your terminal app"
         val msg = buildString {
             append("Command copied!\n\n")
             append("1. Open ").append(appName).append("\n")
@@ -128,10 +187,10 @@ object TerminalApps {
                 append("\n\n").append(tip)
             }
         }
-        val title = if (apps.size == 1) "Paste command in ${apps[0].label}"
-        else "Paste command in terminal"
+        val title = "Paste command in $appName"
         if (apps.isNotEmpty()) {
-            val openLabel = if (apps.size == 1) "Open ${apps[0].label}" else "Open terminal"
+            val openLabel = if (pref != null) "Open ${pref.label}"
+            else if (apps.size == 1) "Open ${apps[0].label}" else "Open terminal"
             Ui.dialog(
                 activity, title, msg,
                 openLabel, { open(activity) },

@@ -44,25 +44,33 @@ class UiTreeService : AccessibilityService() {
     // it still loads, then no further event fires (live,
     // 2026-12-13). Poll every 3s, but only while step 2 is
     // actually pending — Gmail picked and API not yet ON.
+    internal fun isSetupSessionLive(): Boolean {
+        val activeAt = Store.get(this, Store.K_SETUP_ACTIVE_AT)
+            ?.toLongOrNull() ?: 0L
+        return activeAt > 0L &&
+            System.currentTimeMillis() - activeAt <= 30 * 60_000L
+    }
+
+    fun lastUserTouchAgeMs(): Long {
+        val t = lastUserTouchAt
+        return if (t <= 0L) -1L else (System.currentTimeMillis() - t).coerceAtLeast(0L)
+    }
+
     internal val apiHandler =
         android.os.Handler(android.os.Looper.getMainLooper())
     private val apiPoll = object : Runnable {
         override fun run() {
+            val liveSession = isSetupSessionLive()
             try {
-                // Always watch while an email is picked: a
-                // later switch to Off must be noticed too,
-                // not only the first On (fix 2026-12-13).
-                if (EmailPicker.current(this@UiTreeService) != null) {
+                // Only inspect browser pages and pop SetupActivity
+                // while a setup session is actively open — never
+                // hijack the user's screen during everyday browsing.
+                if (liveSession && EmailPicker.current(this@UiTreeService) != null) {
                     detectApiOn(rootInActiveWindow
                         ?.packageName?.toString())
                     detectStep3(rootInActiveWindow
                         ?.packageName?.toString())
                 }
-                // Copy check expiry only: the Make-a-copy URL
-                // opens solely from a fresh list check that
-                // found no copy (openCopyLink), never on time
-                // alone — a timer could duplicate a copy that
-                // exists (plan 2026-12-13).
                 val armedAt = Store.get(this@UiTreeService,
                     Store.K_COPY_CHECK)?.toLongOrNull()
                 if (armedAt != null &&
@@ -70,16 +78,19 @@ class UiTreeService : AccessibilityService() {
                         5 * 60_000)
                     Store.remove(this@UiTreeService,
                         Store.K_COPY_CHECK)
-                // Setup automation cycle (docs/AUTOMATION-LOGIC.md):
-                // read screen, recognise state, one safe action.
-                autoSetup()
+                if (liveSession) autoSetup()
+                else AutoOverlay.setRunning(this@UiTreeService, false)
             } catch (e: Exception) { /* keep polling */ }
-            val fg = rootInActiveWindow?.packageName?.toString()
+            val fg = if (liveSession) rootInActiveWindow?.packageName?.toString() else null
             val inBrowser = fg == "com.android.chrome" || fg == "com.chrome.beta" ||
                 fg == "com.chrome.dev" || fg == "org.mozilla.firefox" ||
                 fg == "com.microsoft.emmx" || fg == "com.brave.browser" ||
                 fg == "com.sec.android.app.sbrowser"
-            apiHandler.postDelayed(this, if (inBrowser) 1000L else 3000L)
+            apiHandler.postDelayed(this, when {
+                !liveSession -> 10_000L
+                inBrowser -> 1000L
+                else -> 3000L
+            })
         }
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -90,9 +101,6 @@ class UiTreeService : AccessibilityService() {
                 AccessibilityEvent.TYPE_TOUCH_INTERACTION_START &&
             System.currentTimeMillis() > suppressTouchUntil) {
             val now = System.currentTimeMillis()
-            // Short pause for a stray touch; only repeated
-            // touching (user really working) earns a longer
-            // one, so automation still gets its turn.
             userTouchStreak =
                 if (now - lastUserTouchAt < 3000)
                     userTouchStreak + 1 else 1
@@ -101,6 +109,7 @@ class UiTreeService : AccessibilityService() {
             lastUserTouchAt = now
         }
         detectAutostart(event?.packageName?.toString())
+        if (!isSetupSessionLive()) return
         detectApiOn(event?.packageName?.toString())
         detectStep3(event?.packageName?.toString())
         val et = event?.eventType

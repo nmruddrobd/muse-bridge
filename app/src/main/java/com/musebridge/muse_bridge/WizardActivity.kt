@@ -208,7 +208,10 @@ class WizardActivity : Activity() {
                 "installed-not-running" -> "○ Installed, not running — tap to open"
                 else -> "○ Not installed — tap to get it" } }) {
             when {
-                PowerMode.shizukuGranted() -> { /* done: not clickable */ }
+                PowerMode.shizukuGranted() -> {
+                    CompanionWatch.rememberControlPath(
+                        this, PowerMode.PATH_SHIZUKU, "moe.shizuku.privileged.api")
+                }
                 !PowerMode.shizukuInstalled(this) -> {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW,
@@ -216,12 +219,18 @@ class WizardActivity : Activity() {
                     } catch (e: Exception) { openAppDetails() }
                 }
                 !PowerMode.shizukuRunning() -> {
+                    CompanionWatch.rememberControlPath(
+                        this, PowerMode.PATH_SHIZUKU, "moe.shizuku.privileged.api")
                     try {
                         startActivity(packageManager.getLaunchIntentForPackage(
                             "moe.shizuku.privileged.api"))
                     } catch (e: Exception) { openAppDetails() }
                 }
-                else -> PowerMode.requestShizuku()
+                else -> {
+                    CompanionWatch.rememberControlPath(
+                        this, PowerMode.PATH_SHIZUKU, "moe.shizuku.privileged.api")
+                    PowerMode.requestShizuku()
+                }
             }
         }
         section = adbBox
@@ -274,6 +283,10 @@ class WizardActivity : Activity() {
         // One test at a time, inside its own tab.
         section = shizukuBox
         Ui.ghostButton(section, "Test Shizuku") {
+            if (PowerMode.shizukuGranted()) {
+                CompanionWatch.rememberControlPath(
+                    this, PowerMode.PATH_SHIZUKU, "moe.shizuku.privileged.api")
+            }
             refreshStates()
             val msg = "Shizuku: ${PowerMode.shizukuState(this)}" +
                 (if (PowerMode.shizukuGranted())
@@ -286,8 +299,11 @@ class WizardActivity : Activity() {
         Ui.ghostButton(section, "Test ADB") {
             kotlin.concurrent.thread {
                 val msg = AdbClient.test(this)
-                HealthCheck.recordProbe(this, HealthCheck.ADB,
-                    msg.contains("✓"), msg)
+                val ok = msg.contains("✓")
+                if (ok) {
+                    CompanionWatch.rememberControlPath(this, PowerMode.PATH_ADB)
+                }
+                HealthCheck.recordProbe(this, HealthCheck.ADB, ok, msg)
                 runOnUiThread {
                     refreshStates()
                     Ui.dialog(this, "ADB test", msg, "OK", null)

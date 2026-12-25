@@ -59,7 +59,7 @@ object StepNotify {
         // background is blocked (live, 2026-12-13); a full-screen
         // intent is the sanctioned way. If the user has not
         // granted it, this degrades to a heads-up notification.
-        if (fullScreen) {
+        if (fullScreen && !Store.isQuietMode(ctx)) {
             b.setCategory(Notification.CATEGORY_CALL)
             b.setFullScreenIntent(open, true)
         }
@@ -85,10 +85,14 @@ object StepNotify {
         }
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
             as NotificationManager
-        if (nm.getNotificationChannel("steps") == null) {
+        val quiet = Store.isQuietMode(ctx)
+        val chId = if (quiet) "steps_quiet" else "steps"
+        if (nm.getNotificationChannel(chId) == null) {
             nm.createNotificationChannel(NotificationChannel(
-                "steps", "Setup steps",
-                NotificationManager.IMPORTANCE_HIGH))
+                chId,
+                if (quiet) "Bridge health (quiet)" else "Setup steps",
+                if (quiet) NotificationManager.IMPORTANCE_DEFAULT
+                else NotificationManager.IMPORTANCE_HIGH))
         }
         val open = PendingIntent.getActivity(ctx,
             7100 + item.id.hashCode() % 500,
@@ -112,19 +116,39 @@ object StepNotify {
                 PendingIntent.FLAG_IMMUTABLE)
         val text = "${item.title}: ${item.reason}. " +
             "Tap to redo that step."
-        val n = Notification.Builder(ctx, "steps")
+        val nb = Notification.Builder(ctx, chId)
             .setSmallIcon(R.drawable.ic_bridge_notif)
             .setContentTitle("⚠ ${item.title} needs attention")
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setColor(Color.rgb(239, 68, 68))
-            .setColorized(true)
+            .setColorized(!quiet)
             .setAutoCancel(true)
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "Fix", open)
-                .build())
-            .build()
-        nm.notify(7100 + item.id.hashCode() % 500, n)
+        // 1-tap direct companion launcher when a remembered app is installed.
+        if (item.fix == HealthCheck.Fix.TERMUX) {
+            TerminalApps.preferred(ctx)?.let { term ->
+                val launchPi = PendingIntent.getActivity(
+                    ctx, 7601,
+                    Intent(term.launchIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                nb.addAction(Notification.Action.Builder(
+                    null, "Open ${term.label}", launchPi).build())
+            }
+        } else if (item.fix == HealthCheck.Fix.POWER_SHIZUKU &&
+            PowerMode.shizukuInstalled(ctx)) {
+            ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                ?.let { shizIntent ->
+                    val shizPi = PendingIntent.getActivity(
+                        ctx, 7602,
+                        Intent(shizIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    nb.addAction(Notification.Action.Builder(
+                        null, "Open Shizuku", shizPi).build())
+                }
+        }
+        nb.addAction(Notification.Action.Builder(null, "Fix", open).build())
+        nm.notify(7100 + item.id.hashCode() % 500, nb.build())
     }
 
     fun clearHealth(ctx: Context, item: HealthCheck.Item) {

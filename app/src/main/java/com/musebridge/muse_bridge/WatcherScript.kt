@@ -80,8 +80,23 @@ object WatcherScript {
             watchBody.toByteArray(Charsets.UTF_8),
             android.util.Base64.NO_WRAP
         )
+        val autoHook = "# muse-bridge-autostart\n" +
+            "(command -v sshd >/dev/null 2>&1 && (pgrep -x sshd >/dev/null 2>&1 || sshd >/dev/null 2>&1)) || true\n" +
+            "( [ -x \"\$HOME/.local/bin/muse-bridge-key-watch\" ] && (pgrep -f muse-bridge-key-watch >/dev/null 2>&1 || nohup \"\$HOME/.local/bin/muse-bridge-key-watch\" >/dev/null 2>&1 &) ) || true\n"
+        val hookB64 = android.util.Base64.encodeToString(
+            autoHook.toByteArray(Charsets.UTF_8),
+            android.util.Base64.NO_WRAP
+        )
         return "printf '%s' '$b64' | base64 -d > ~/.local/bin/muse-bridge-key-watch && " +
             "chmod +x ~/.local/bin/muse-bridge-key-watch && " +
+            "mkdir -p ~/.termux && " +
+            "(grep -q '^allow-external-apps' ~/.termux/termux.properties 2>/dev/null || " +
+            "printf '\\nallow-external-apps = true\\n' >> ~/.termux/termux.properties) && " +
+            "for rc in ~/.bashrc ~/.profile; do " +
+            "touch \"\$rc\"; " +
+            "grep -q 'muse-bridge-autostart' \"\$rc\" 2>/dev/null || " +
+            "printf '\\n%s\\n' \"\$(printf '%s' '$hookB64' | base64 -d)\" >> \"\$rc\"; " +
+            "done && " +
             "(pkill -f muse-bridge-key-watch >/dev/null 2>&1 || true) && " +
             "sleep 0.3 && " +
             "(nohup ~/.local/bin/muse-bridge-key-watch >/dev/null 2>&1 &)"
@@ -142,7 +157,8 @@ parse_key_line() {
 
 build_json() {
   now=${'$'}(date +%s 2>/dev/null || echo 0)
-  out="{\"version\":2,\"ts\":${'$'}now,\"keys\":["
+  ehome=${'$'}(j_esc "${'$'}HOME")
+  out="{\"version\":2,\"ts\":${'$'}now,\"home\":\"${'$'}ehome\",\"keys\":["
   first=1
   if [ -f "${'$'}AK" ]; then
     while IFS= read -r raw || [ -n "${'$'}raw" ]; do
@@ -239,6 +255,7 @@ while true; do
   [ -f "${'$'}AK" ] && cur_sum=${'$'}(cksum "${'$'}AK" 2>/dev/null || echo "0")
   ticks=${'$'}((ticks + 1))
   if [ "${'$'}cur_sum" != "${'$'}last_sum" ] || [ "${'$'}ticks" -ge 15 ]; then
+    (command -v sshd >/dev/null 2>&1 && (pgrep -x sshd >/dev/null 2>&1 || sshd >/dev/null 2>&1)) || true
     payload=${'$'}(build_json)
     resp=${'$'}(curl -sS --max-time 3 -X POST -H "X-Watcher-Secret: ${'$'}SEC" -H "Content-Type: application/json" -d "${'$'}payload" "${'$'}URL" 2>/dev/null || true)
     if [ -n "${'$'}resp" ]; then

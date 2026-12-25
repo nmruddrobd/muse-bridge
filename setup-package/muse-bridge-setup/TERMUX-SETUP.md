@@ -17,7 +17,9 @@ is already installed.
    - Open Muse Bridge → **Guide** → paste your SSH public key → tap
      **Check key + copy one setup command**, then paste it in Termux.
    - It updates packages without asking, installs OpenSSH + OpenSSL,
-     appends the key safely (preserving existing keys), starts Watcher v2,
+     appends the key safely (preserving existing keys), enables
+     `allow-external-apps = true` + `~/.bashrc`/`~/.profile` autostart so
+     Muse Bridge can wake `sshd` and Watcher v2 silently in the background,
      creates host keys, starts `sshd` (port 8022), and ends with
      `BRIDGE-READY user=<whoami>`.
 3. Optional packages, only if a task needs them (check first,

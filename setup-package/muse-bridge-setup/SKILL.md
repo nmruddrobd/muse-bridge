@@ -16,6 +16,11 @@ the systems below already exist in Muse Bridge, use them.
      `long_press_node`, `set_text`, `scroll_node`,
      `global back|home|recents`, `gesture_swipe`, `gesture_pinch`,
      `shell <cmd>` (Shizuku/ADB-backed, see `SHIZUKU-COMMANDS.md`).
+   - **Headless management (never open Muse Bridge UI just to check or
+     recover):** `screen_state` (always check `user_active` before UI
+     work so you don't interrupt the owner), `reconnect`, `companions`,
+     `wake`, `health_probe`, `logs 40`, `doctor`, `quiet_mode on|off`,
+     `auto_wake on|off`, `pause_on_touch on|off`.
    - Or on-phone `adb` (`adb shell uiautomator dump` /
      `input tap`) via the same SSH when the bridge endpoint is down.
 2. **Diff-only reads.** After an action, read only what changed

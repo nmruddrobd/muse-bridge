@@ -301,29 +301,35 @@ object BulkTransfer {
         val reqId = APPROVAL_NOTIF_BASE + (transferId.hashCode() and 0xFF)
         val sizeLabel = formatSize(totalSize)
         val acc = UiTreeService.instance
+        val quiet = Store.isQuietMode(ctx)
         try {
-            if (acc != null) {
-                // Accessibility ON: show in-app/overlay card, keep phone notification OFF.
+            if (acc != null && !quiet) {
+                // Accessibility ON (non-quiet): show overlay card.
                 BulkApprovalOverlay.show(
                     acc, transferId, fileName, sizeLabel, shaShort, metered,
                     actionLabel, titleLabel, denyLabel)
             } else {
-                // Accessibility OFF: fall back to high-priority phone notification.
-                if (nm.getNotificationChannel(APPROVAL_CHANNEL) == null) {
+                // Quiet mode or Accessibility OFF: use notification drawer
+                // (never drop an overlay over the user's active screen).
+                val chId = if (quiet) "${APPROVAL_CHANNEL}_quiet" else APPROVAL_CHANNEL
+                if (nm.getNotificationChannel(chId) == null) {
                     val ch = NotificationChannel(
-                        APPROVAL_CHANNEL,
-                        "Bulk file approvals",
-                        NotificationManager.IMPORTANCE_HIGH
+                        chId,
+                        if (quiet) "Bulk file approvals (quiet)" else "Bulk file approvals",
+                        if (quiet) NotificationManager.IMPORTANCE_DEFAULT
+                        else NotificationManager.IMPORTANCE_HIGH
                     ).apply {
-                        enableVibration(true)
-                        vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
-                        setSound(
-                            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build()
-                        )
+                        if (!quiet) {
+                            enableVibration(true)
+                            vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
+                            setSound(
+                                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                            )
+                        }
                         lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     }
                     nm.createNotificationChannel(ch)
@@ -356,7 +362,7 @@ object BulkTransfer {
                         .putExtra("transfer_id", transferId),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-                val notif = Notification.Builder(ctx, APPROVAL_CHANNEL)
+                val nb = Notification.Builder(ctx, chId)
                     .setSmallIcon(R.drawable.ic_bridge_notif)
                     .setColor(Color.rgb(45, 212, 191))
                     .setContentTitle(titleLabel)
@@ -366,16 +372,17 @@ object BulkTransfer {
                         "$fileName · $sizeLabel · SHA $shaShort…$note\n" +
                             denyLabel))
                     .setCategory(Notification.CATEGORY_MESSAGE)
-                    .setDefaults(Notification.DEFAULT_ALL)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setContentIntent(openPi)
-                    .setFullScreenIntent(openPi, true)
                     .setOngoing(true)
                     .addAction(Notification.Action.Builder(null, "Allow 15m", sessionPi).build())
                     .addAction(Notification.Action.Builder(null, "Once", approvePi).build())
                     .addAction(Notification.Action.Builder(null, "Deny", denyPi).build())
-                    .build()
-                nm.notify(reqId, notif)
+                if (!quiet) {
+                    nb.setDefaults(Notification.DEFAULT_ALL)
+                    nb.setFullScreenIntent(openPi, true)
+                }
+                nm.notify(reqId, nb.build())
             }
 
             pending.latch.await(120, TimeUnit.SECONDS)

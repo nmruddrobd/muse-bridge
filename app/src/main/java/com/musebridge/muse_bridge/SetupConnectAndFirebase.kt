@@ -371,6 +371,8 @@ internal fun SetupActivity.pairCard(card: LinearLayout) {
         "pair message to Muse from Connect Muse.", 14f)
         .apply { gravity = Gravity.CENTER }
     Ui.primaryButton(card, "Continue to Connect Muse →") {
+        Store.remove(this, Store.K_SETUP_ACTIVE_AT)
+        AutoOverlay.setRunning(this, false)
         startActivity(Intent(this, TokensActivity::class.java))
         finish()
     }

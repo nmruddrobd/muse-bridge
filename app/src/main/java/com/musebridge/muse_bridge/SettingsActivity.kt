@@ -35,6 +35,89 @@ class SettingsActivity : Activity() {
             EmailPicker.pick(this)
         }
 
+        val compCard = Ui.card(root)
+        Ui.label(compCard, "Companion apps & Headless")
+        Ui.text(compCard, "Remembered companion apps & background behavior",
+            15.5f, p.text, bold = true)
+        Ui.text(compCard, "Muse Bridge remembers which terminal and power path " +
+            "you use, wakes them silently in the background when possible, and " +
+            "stays out of your screen in Quiet / Headless mode.",
+            13.5f, p.textDim)
+        fun terminalSummary(): String {
+            val saved = CompanionWatch.rememberedTerminal(this)
+            val pref = TerminalApps.preferred(this)
+            return when {
+                saved != null && pref != null -> "Terminal app: ${pref.label} ($saved)"
+                pref != null -> "Terminal app: ${pref.label} (auto-detected)"
+                else -> "Terminal app: Auto-detect from watcher"
+            }
+        }
+        val termView = Ui.text(compCard, terminalSummary(), 14f, p.accent, bold = true)
+        val powerPath = Store.get(this, "control_path")
+            ?: PowerMode.livePath(this) ?: "accessibility"
+        Ui.text(compCard, "Control / power path: $powerPath", 13.5f, p.textDim)
+        Ui.ghostButton(compCard, "Choose terminal app") {
+            TerminalApps.showChooserDialog(this, launchOnPick = false) {
+                termView.text = terminalSummary()
+            }
+        }
+
+        fun addSettingSwitch(
+            parent: LinearLayout,
+            title: String,
+            subtitle: String,
+            initial: Boolean,
+            onToggle: (Boolean) -> Unit
+        ) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, Ui.dp(this@SettingsActivity, 10),
+                    0, Ui.dp(this@SettingsActivity, 10))
+            }
+            val labelCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            Ui.text(labelCol, title, 15.5f, p.text, bold = true)
+            Ui.text(labelCol, subtitle, 13f, p.textDim)
+            val sw = Switch(this).apply {
+                isChecked = initial
+                setOnCheckedChangeListener { _, checked -> onToggle(checked) }
+            }
+            row.addView(labelCol)
+            row.addView(sw)
+            parent.addView(row)
+        }
+
+        addSettingSwitch(
+            compCard,
+            "Auto-wake companion apps",
+            "Silently wake sshd / Shizuku in the background without opening them on screen",
+            Store.isAutoWakeOn(this)
+        ) { checked ->
+            Store.put(this, Store.K_AUTO_WAKE, if (checked) "1" else "0")
+        }
+
+        addSettingSwitch(
+            compCard,
+            "Quiet / headless mode",
+            "Never pop Muse Bridge or floating cards over your screen uninvited",
+            Store.isQuietMode(this)
+        ) { checked ->
+            Store.put(this, Store.K_QUIET_MODE, if (checked) "1" else "0")
+        }
+
+        addSettingSwitch(
+            compCard,
+            "Pause UI taps while I touch screen",
+            "Hold automated taps for 5s whenever you are actively touching the phone",
+            Store.get(this, Store.K_PAUSE_ON_TOUCH) == "1"
+        ) { checked ->
+            Store.put(this, Store.K_PAUSE_ON_TOUCH, if (checked) "1" else "0")
+        }
+
         val updCard = Ui.card(root)
         Ui.label(updCard, "App updates")
         Ui.text(updCard, "Installed version: v${UpdateChecker.currentVersion(this)}",

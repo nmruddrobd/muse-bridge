@@ -64,6 +64,11 @@ object Store {
     const val K_SETUP_ZIP_CHECK_AT = "setup_zip_update_check_at" // last daily update_check signal (ms)
     const val K_SETUP_ZIP_ACK_AT = "setup_zip_ack_at" // last watcher toolsSha256 match seen (ms)
     const val K_SETUP_ZIP_ACK_SHA = "setup_zip_ack_sha" // toolsSha256 the watcher last acked
+    const val K_TERMINAL_PKG = "terminal_pkg" // remembered terminal package (Termux, AntiGem, etc.)
+    const val K_HELPER_PKG = "helper_pkg" // remembered power helper package (Shizuku, etc.)
+    const val K_AUTO_WAKE = "auto_wake_companions" // "0" = off, default "1" = silent auto-wake ON
+    const val K_QUIET_MODE = "headless_quiet_mode" // "1" (default after setup) = never hijack screen
+    const val K_PAUSE_ON_TOUCH = "pause_when_user_active" // "1" = block automated UI taps while user touches screen
 
     // Speed (owner, 2026-12-13: settings tabs were slow):
     // every get() used to reload the KeyStore and decrypt
@@ -137,4 +142,13 @@ object Store {
     /** Bridge live = deployed script URL + token saved for this email. */
     fun isSetUp(ctx: Context): Boolean =
         get(ctx, K_SCRIPT_URL) != null && get(ctx, K_MUSE_TOKEN) != null
+
+    /** Quiet / headless mode: once set up, default ON so Muse Bridge never
+     *  pops to the foreground or hijacks the screen uninvited. */
+    fun isQuietMode(ctx: Context): Boolean =
+        get(ctx, K_QUIET_MODE)?.let { it != "0" } ?: isSetUp(ctx)
+
+    /** Silent background companion wake (default ON). */
+    fun isAutoWakeOn(ctx: Context): Boolean =
+        get(ctx, K_AUTO_WAKE) != "0"
 }

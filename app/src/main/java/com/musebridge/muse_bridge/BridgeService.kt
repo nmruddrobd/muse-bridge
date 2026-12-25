@@ -7,7 +7,12 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,7 +72,6 @@ class BridgeService : Service() {
     // pattern as the request stream.
     @Volatile private var pushStream: FirebaseSse? = null
     @Volatile private var pushStreamKey: String? = null
-    private var lastPushPollMs = 0L
     // Session byte budget (500 KB Drive rule): an SSH session's
     // size is unknowable in advance, so plain bytes are counted
     // in both directions against a 2 MB cap. File-shaped work
@@ -96,6 +100,121 @@ class BridgeService : Service() {
     // transport and local endpoint stop honouring it too —
     // revocation must reach every path, not just the script.
     @Volatile private var authBlocked: String? = null
+    private val wakeSignal = Object()
+    @Volatile private var forcePresenceNow = false
+    @Volatile private var lastNetworkKey = ""
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private val wakeLockSync = Any()
+    @Volatile private var wakeLockUntilElapsed = 0L
+    private val presenceBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val probeBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val bgExec = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "bridge-bg-probe").apply { isDaemon = true }
+    }
+
+    internal fun currentStateText(): String = stateText
+
+    private fun pulseWakeLock(durationMs: Long = 12_000L) {
+        val now = SystemClock.elapsedRealtime()
+        if (wakeLockUntilElapsed - now > durationMs / 2) return
+        synchronized(wakeLockSync) {
+            try {
+                val pm = getSystemService(PowerManager::class.java) ?: return
+                val wl = wakeLock ?: pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK, "musebridge:transport"
+                ).apply { setReferenceCounted(false) }.also { wakeLock = it }
+                wl.acquire(durationMs)
+                wakeLockUntilElapsed = now + durationMs
+            } catch (_: Throwable) { }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        synchronized(wakeLockSync) {
+            try {
+                if (wakeLock?.isHeld == true) wakeLock?.release()
+            } catch (_: Throwable) { }
+            wakeLockUntilElapsed = 0L
+        }
+    }
+
+    private fun wakeLoop() {
+        synchronized(wakeSignal) { wakeSignal.notifyAll() }
+    }
+
+    private fun sleepInterruptibly(ms: Long) {
+        if (ms <= 0L) return
+        synchronized(wakeSignal) {
+            try { wakeSignal.wait(ms) } catch (_: InterruptedException) { }
+        }
+    }
+
+    internal fun forceReconnect(reason: String) {
+        if (!running) return
+        pulseWakeLock(12_000L)
+        BridgeLog.add(this, "Firebase reconnect ($reason)")
+        stopRequestStream()
+        stopPushStream()
+        val base = firebase
+        val gen = sessionGeneration
+        if (sessionId != null && base != null) {
+            sessionStream?.stop()
+            val stream = FirebaseSse("$base/c.json") { _, path, data ->
+                if (gen == sessionGeneration) onCallerChunkEvent(path, data)
+            }
+            sessionStream = stream
+            thread(name = "bridge-session-sse", isDaemon = true) { stream.run() }
+        }
+        forcePresenceNow = true
+        wakeLoop()
+    }
+
+    private fun registerNetWatch() {
+        if (netCallback != null) return
+        try {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val key = "${network.networkHandle}:up"
+                    if (key != lastNetworkKey) {
+                        lastNetworkKey = key
+                        forceReconnect("network-available")
+                    }
+                }
+                override fun onLost(network: Network) {
+                    lastNetworkKey = "lost"
+                    pulseWakeLock(8_000L)
+                    stopRequestStream()
+                    stopPushStream()
+                    wakeLoop()
+                }
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    caps: NetworkCapabilities
+                ) {
+                    val valid = caps.hasCapability(
+                        NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    val key = "${network.networkHandle}:$valid"
+                    if (valid && key != lastNetworkKey) {
+                        lastNetworkKey = key
+                        forceReconnect("network-validated")
+                    }
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            netCallback = cb
+        } catch (_: Throwable) { }
+    }
+
+    private fun unregisterNetWatch() {
+        val cb = netCallback ?: return
+        netCallback = null
+        try {
+            getSystemService(ConnectivityManager::class.java)
+                ?.unregisterNetworkCallback(cb)
+        } catch (_: Throwable) { }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -110,10 +229,15 @@ class BridgeService : Service() {
                 .apply { description = "Bridge on/off and live state" })
         startForeground(NOTIF_ID, buildNotification(),
             android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        registerNetWatch()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_RECONNECT -> {
+                forceReconnect("user-action")
+                return START_STICKY
+            }
             ACTION_STOP -> {
                 Store.put(this, Store.K_BRIDGE_ON, "0")
                 BridgeLog.add(this, "Bridge OFF")
@@ -151,12 +275,15 @@ class BridgeService : Service() {
         }
         Store.put(this, Store.K_BRIDGE_ON, "1")
         if (!running) BridgeLog.add(this, "Bridge ON")
-        if (!running) {
+        if (!running || worker?.isAlive != true) {
+            val firstStart = !running
             running = true
             worker = thread(name = "bridge-poll") { loop() }
-            thread(name = "ui-endpoint", isDaemon = true) { uiEndpoint() }
-            thread(name = "bulk-cleanup", isDaemon = true) {
-                BulkTransfer.cleanupOrphans(this)
+            if (firstStart) {
+                thread(name = "ui-endpoint", isDaemon = true) { uiEndpoint() }
+                thread(name = "bulk-cleanup", isDaemon = true) {
+                    BulkTransfer.cleanupOrphans(this)
+                }
             }
         }
         refreshNotification()
@@ -175,18 +302,25 @@ class BridgeService : Service() {
     override fun onDestroy() {
         if (instance == this) instance = null
         running = false
+        wakeLoop()
+        unregisterNetWatch()
         stopRequestStream()
         stopPushStream()
         closeSession()
+        releaseWakeLock()
+        try { bgExec.shutdownNow() } catch (_: Throwable) { }
         super.onDestroy()
     }
 
     private fun stopBridge() {
         running = false
+        wakeLoop()
+        unregisterNetWatch()
         BulkTransfer.clearSession()
         stopRequestStream()
         stopPushStream()
         closeSession()
+        releaseWakeLock()
         thread {
             try {
                 val url = Store.get(this, Store.K_SCRIPT_URL)
@@ -347,6 +481,7 @@ class BridgeService : Service() {
     }
 
     private fun handleUiCommand(cmd: String): String {
+        CompanionWatch.handleHeadlessCommand(this, this, cmd)?.let { return it }
         val tool = cmd.substringBefore(" ")
         val gated = mapOf("tap_node" to "tool_tap", "tap_text" to "tool_tap",
             "long_press_node" to "tool_tap", "set_text" to "tool_type",
@@ -355,6 +490,12 @@ class BridgeService : Service() {
         if (key != null && Store.get(this, key) == "0")
             return "ERROR $tool tool is OFF — enable it in Settings → Control"
         val svc = UiTreeService.instance
+        if (key != null && Store.get(this, Store.K_PAUSE_ON_TOUCH) == "1") {
+            val touchAge = svc?.lastUserTouchAgeMs() ?: -1L
+            if (touchAge in 0..5000L) {
+                return "BUSY user is actively touching the screen — wait a moment"
+            }
+        }
         val parts = cmd.split(" ", limit = 4)
         return when (parts[0]) {
             "doctor" -> {
@@ -365,15 +506,21 @@ class BridgeService : Service() {
                 sb.append("ui_control=").append(svc != null).append("\n")
                 sb.append("shizuku=").append(PowerMode.shizukuState(this)).append("\n")
                 sb.append("adb=").append(Store.get(this, Store.K_ADB_STATE) ?: "off").append("\n")
+                sb.append("companion_terminal=").append(
+                    CompanionWatch.rememberedTerminal(this) ?: "auto").append("\n")
+                sb.append("quiet_mode=").append(Store.isQuietMode(this)).append("\n")
+                sb.append("auto_wake=").append(Store.isAutoWakeOn(this)).append("\n")
                 sb.append("firebase_ready=").append(SetupState.firebaseReady(this)).append("\n")
                 sb.append("shell_tool=").append(Store.get(this, "tool_shell") == "1").append("\n")
                 sb.append("last_session=").append(Store.get(this, "last_session") ?: "none").append("\n")
                 sb.append("service_running=").append(isRunning()).append("\n")
                 sb.append("request_stream=").append(
-                    if (requestStream?.healthy == true) "healthy"
+                    if (requestStream?.isAliveAndFresh() == true) "healthy"
                     else "polling-fallback").append("\n")
+                sb.append("request_stream_silence_s=").append(
+                    requestStream?.silenceSeconds() ?: -1L).append("\n")
                 sb.append("session_stream=").append(
-                    if (sessionStream?.healthy == true) "healthy"
+                    if (sessionStream?.isAliveAndFresh() == true) "healthy"
                     else "polling-fallback").append("\n")
                 for (item in HealthCheck.evaluate(this)) {
                     sb.append("health.").append(item.id).append("=")
@@ -505,91 +652,102 @@ class BridgeService : Service() {
     }
 
     private fun loop() {
-        var lastPresenceWrite = 0L
-        var lastHealthProbe = 0L
-        var lastAccRescue = 0L
+        var lastPresenceElapsed = 0L
+        var lastHealthProbeElapsed = 0L
+        var lastAccRescueElapsed = 0L
+        var lastPushPollElapsed = 0L
         while (running) {
             try {
                 val scriptUrl = Store.get(this, Store.K_SCRIPT_URL)
                 val token = Store.get(this, Store.K_MUSE_TOKEN)
                 if (scriptUrl == null || token == null) {
                     setState("Setup not finished — open the app")
-                    Thread.sleep(15000)
+                    sleepInterruptibly(15000)
                     continue
                 }
                 if (BridgeClient.tokenExpired(this)) {
-                    // Recover state: Firebase space closed, shown
-                    // plainly on the map; no silent Sheet path.
                     Store.put(this, Store.K_FB_ERROR,
                         "Token expired — tap New token in Connect Muse")
                     setState("Token expired — tap New token")
-                    Thread.sleep(5000)
+                    sleepInterruptibly(5000)
                     continue
                 }
                 val fb = Store.get(this, Store.K_FB_URL)
                 if (fb == null) {
-                    // No Sheet fallback (owner's decision): without
-                    // Firebase there is no everyday transport. Say
-                    // so plainly; the live map shows the same.
                     Store.put(this, Store.K_FB_ERROR,
                         "Firebase not set up — finish setup step 6")
                     setState("Firebase not set up — finish step 6")
-                    Thread.sleep(5000)
+                    sleepInterruptibly(5000)
                     continue
                 }
-                val nowMs = System.currentTimeMillis()
-                if (nowMs - lastPresenceWrite > 60000) {
-                    writeFirebasePresence(fb, token)
-                    lastPresenceWrite = nowMs
-                    // If MIUI killed UiTreeService, re-enable it via
-                    // Shizuku/ADB at most once a minute.
-                    if (UiTreeService.instance == null &&
-                        nowMs - lastAccRescue > 60000 &&
-                        (PowerMode.shizukuGranted() ||
-                            PowerMode.adbConnected(this))) {
-                        lastAccRescue = nowMs
-                        try { PowerMode.autoEnableAccessibility(this) }
-                        catch (e: Exception) { }
+                val nowEl = SystemClock.elapsedRealtime()
+                val netUp = HealthCheck.internetOn(this)
+                if (netUp && (forcePresenceNow ||
+                        lastPresenceElapsed == 0L ||
+                        nowEl - lastPresenceElapsed > 60_000L)) {
+                    if (presenceBusy.compareAndSet(false, true)) {
+                        forcePresenceNow = false
+                        lastPresenceElapsed = nowEl
+                        bgExec.execute {
+                            try {
+                                writeFirebasePresence(fb, token)
+                                try { HealthCheck.checkTransitions(this) }
+                                catch (_: Exception) { }
+                            } catch (_: Throwable) {
+                            } finally {
+                                presenceBusy.set(false)
+                            }
+                        }
                     }
-                    // Health on the presence cycle (plan step 2):
-                    // cheap local checks every cycle, transition
-                    // ok->broken notifies even with app closed.
-                    try { HealthCheck.checkTransitions(this) }
-                    catch (e: Exception) { }
                 }
-                if (nowMs - lastHealthProbe > 300000) {
-                    lastHealthProbe = nowMs
-                    healthProbes(scriptUrl, token)
+                if (UiTreeService.instance == null &&
+                    nowEl - lastAccRescueElapsed > 60_000L &&
+                    (PowerMode.shizukuGranted() || PowerMode.adbConnected(this))) {
+                    lastAccRescueElapsed = nowEl
+                    bgExec.execute {
+                        try { PowerMode.autoEnableAccessibility(this) }
+                        catch (_: Throwable) { }
+                    }
+                }
+                if (lastHealthProbeElapsed == 0L ||
+                    nowEl - lastHealthProbeElapsed > 180_000L) {
+                    if (probeBusy.compareAndSet(false, true)) {
+                        lastHealthProbeElapsed = nowEl
+                        bgExec.execute {
+                            try {
+                                CompanionWatch.tryWakeAll(this, "health-cycle")
+                                healthProbes(scriptUrl, token)
+                            } catch (_: Throwable) {
+                            } finally {
+                                probeBusy.set(false)
+                            }
+                        }
+                    }
+                }
+                if (!netUp) {
+                    setState("Waiting for internet…")
+                    sleepInterruptibly(3000)
+                    continue
                 }
                 ensureRequestStream(fb, token)
                 ensurePushStream(fb, token)
                 SetupZipUpdate.maybeCheckAsync(this, fb, token)
-                if (pushStream?.healthy != true &&
-                    nowMs - lastPushPollMs > 5000) {
-                    lastPushPollMs = nowMs
+                if (pushStream?.isAliveAndFresh() != true &&
+                    nowEl - lastPushPollElapsed > 5000L) {
+                    lastPushPollElapsed = nowEl
                     PushReceiver.checkAsync(this, authBlocked)
                 }
                 if (sessionId == null) {
-                    // Firebase only. The request SSE stream is
-                    // the fast path; 1s polling is only the
-                    // fallback while the stream is unhealthy
-                    // (faster idle polling would keep the radio
-                    // awake all day and burn Firebase quota).
-                    // The Sheet is bootstrap/claim/token/log
-                    // only and is never polled for work.
-                    if (requestStream?.healthy == true) {
+                    if (requestStream?.isAliveAndFresh() == true) {
                         setState("Waiting for callers")
-                        Thread.sleep(500)
+                        sleepInterruptibly(500)
                     } else {
-                        setState("Waiting — polling fallback")
+                        setState("Reconnecting to Firebase…")
                         pollFirebaseRequest(fb)
-                        Thread.sleep(1000)
+                        sleepInterruptibly(1500)
                     }
                 } else {
-                    // Handshake watchdog: a session whose caller
-                    // never sends its first chunk (answered flag
-                    // lost, caller gave up) must not block the
-                    // bridge for the full 90s idle timeout.
+                    pulseWakeLock(15_000L)
                     if (synchronized(chunkLock) { lastCallerSeq } == 0 &&
                         System.currentTimeMillis() - sessionStartedMs >
                         20000) {
@@ -604,42 +762,45 @@ class BridgeService : Service() {
                         closeSession()
                         continue
                     }
-                    if (firebase == null) {
-                        // No Sheet stream exists any more.
+                    val base = firebase
+                    if (base == null) {
                         setState("Firebase problem — session closed")
                         closeSession()
                         continue
                     }
-                    // Flushing runs on its own thread (started
-                    // with the session) so sending never waits
-                    // behind receiving, or the other way round.
-                    // Receiving is SSE-first; next-chunk polling
-                    // runs only while the c stream is unhealthy
-                    // or a sequence gap needs filling.
+                    val sStream = sessionStream
+                    if (sStream == null || sStream.needsWatchdogRestart(60_000L)) {
+                        sStream?.stop()
+                        val gen = sessionGeneration
+                        val fresh = FirebaseSse("$base/c.json") { _, path, data ->
+                            if (gen == sessionGeneration) onCallerChunkEvent(path, data)
+                        }
+                        sessionStream = fresh
+                        thread(name = "bridge-session-sse", isDaemon = true) { fresh.run() }
+                    }
                     val gap = synchronized(chunkLock) {
                         pendingChunks.isNotEmpty() &&
                             !pendingChunks.containsKey(lastCallerSeq + 1)
                     }
-                    val worked = if (sessionStream?.healthy == true &&
-                        !gap) false else pollFirebase()
+                    val streamOk = sessionStream?.isAliveAndFresh() == true
+                    val worked = if (streamOk && !gap) false else pollFirebase()
                     if (!socketAlive) {
                         setState("Session ended")
                         closeSession()
                     }
-                    val idleMs = System.currentTimeMillis() -
-                        lastActivityMs
-                    Thread.sleep(when {
-                        sessionStream?.healthy == true && !gap -> 100
+                    val idleMs = System.currentTimeMillis() - lastActivityMs
+                    sleepInterruptibly(when {
+                        streamOk && !gap -> 100
                         worked -> 10
                         idleMs < 10000 -> 40
                         else -> 500
                     })
                 }
             } catch (e: InterruptedException) {
-                return
-            } catch (e: Exception) {
-                setState("Waiting — ${e.message?.take(40) ?: "network"}")
-                Thread.sleep(8000)
+                if (!running) return
+            } catch (t: Throwable) {
+                setState("Reconnecting — ${t.message?.take(36) ?: "recovering"}")
+                sleepInterruptibly(4000)
             }
         }
     }
@@ -703,8 +864,9 @@ class BridgeService : Service() {
                 .put("at", System.currentTimeMillis())
                 .put("session", sessionId ?: "")
                 .put("stream",
-                    if (requestStream?.healthy == true) "healthy"
+                    if (requestStream?.isAliveAndFresh() == true) "healthy"
                     else "polling-fallback")
+                .put("sse_silence_s", requestStream?.silenceSeconds() ?: -1L)
                 .put("answered_ms", lastAnsweredMs)
                 .put("session_bytes", sessionBytes.get())
                 .put("session_cap_bytes", SESSION_BYTE_CAP)
@@ -753,7 +915,14 @@ class BridgeService : Service() {
     private fun ensureRequestStream(fb: String, token: String) {
         val space = BridgeClient.sha256Hex(token)
         val key = "$fb|$space"
-        if (requestStreamKey == key && requestStream != null) return
+        val cur = requestStream
+        if (requestStreamKey == key && cur != null &&
+            !cur.needsWatchdogRestart(60_000L)) return
+        if (cur != null) {
+            pulseWakeLock(10_000L)
+            BridgeLog.add(this,
+                "SSE watchdog: restarting request stream (${cur.silenceSeconds()}s silent)")
+        }
         stopRequestStream()
         requestStreamKey = key
         val stream = FirebaseSse("$fb/s/$space/request.json") { _, _, _ ->
@@ -780,7 +949,9 @@ class BridgeService : Service() {
     private fun ensurePushStream(fb: String, token: String) {
         val space = BridgeClient.sha256Hex(token)
         val key = "$fb|$space"
-        if (pushStreamKey == key && pushStream != null) return
+        val cur = pushStream
+        if (pushStreamKey == key && cur != null &&
+            !cur.needsWatchdogRestart(65_000L)) return
         stopPushStream()
         pushStreamKey = key
         val stream = FirebaseSse("$fb/s/$space/push/request.json") { _, _, _ ->
@@ -858,12 +1029,17 @@ class BridgeService : Service() {
                 return false
             }
             if (!openSshSocket()) {
-                lastSshdAwake = false
-                httpJson("PUT", "$fb/s/$space/request/answered.json",
-                    "\"ssh_asleep\"")
-                setState("SSH asleep — open Termux")
-                return true
+                val woke = CompanionWatch.tryWakeSshBlocking(this, 2600L) &&
+                    openSshSocket()
+                if (!woke) {
+                    lastSshdAwake = false
+                    httpJson("PUT", "$fb/s/$space/request/answered.json",
+                        "\"ssh_asleep\"")
+                    setState("SSH asleep — open ${TerminalApps.primaryLabel(this)}")
+                    return true
+                }
             }
+            CompanionWatch.resetSshBackoff()
             sessionId = session
             BridgeMapView.TrafficPulses.record(
                 System.currentTimeMillis() - seenAt)
@@ -1338,16 +1514,28 @@ class BridgeService : Service() {
             this, 1,
             Intent(this, BridgeService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
+        val reconnectIntent = PendingIntent.getService(
+            this, 2,
+            Intent(this, BridgeService::class.java).setAction(ACTION_RECONNECT),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val degraded = stateText.startsWith("Reconnecting") ||
+            stateText.startsWith("Firebase problem") ||
+            stateText.startsWith("Waiting for internet")
+        val title = if (degraded) "Muse Bridge — ON (reconnecting)"
+        else "Muse Bridge — ON"
+        val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_bridge_notif)
             .setColor(android.graphics.Color.rgb(45, 212, 191))
-            .setContentTitle("Muse Bridge — ON")
+            .setContentTitle(title)
             .setContentText(stateText)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Turn off", stopIntent).build())
-            .addAction(Notification.Action.Builder(null, "Open app", openIntent).build())
-            .build()
+        if (degraded) {
+            b.addAction(Notification.Action.Builder(null, "Reconnect", reconnectIntent).build())
+        }
+        b.addAction(Notification.Action.Builder(null, "Open app", openIntent).build())
+        return b.build()
     }
 
     companion object {
@@ -1360,6 +1548,7 @@ class BridgeService : Service() {
         const val CHANNEL = "bridge"
         const val NOTIF_ID = 42
         const val ACTION_STOP = "com.musebridge.STOP"
+        const val ACTION_RECONNECT = "com.musebridge.RECONNECT"
         const val ACTION_BULK_ALLOW_SESSION = "com.musebridge.BULK_ALLOW_SESSION"
         const val ACTION_BULK_APPROVE = "com.musebridge.BULK_APPROVE"
         const val ACTION_BULK_DENY = "com.musebridge.BULK_DENY"

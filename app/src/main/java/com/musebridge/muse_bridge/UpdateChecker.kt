@@ -456,40 +456,46 @@ object UpdateChecker {
         }
 
         private fun showInstallConfirm(context: Context, confirm: Intent) {
-            // 1) Full-screen notification: tap = user action, so the
-            //    confirm activity launch is allowed.
+            val quiet = Store.isQuietMode(context)
+            // 1) Notification: tap = user action, so the confirm activity
+            //    launch is allowed. Quiet mode avoids full-screen/overlay hijack.
             try {
                 val nm = context.getSystemService(
                     NotificationManager::class.java)
+                val chId = if (quiet) "install_confirm_quiet" else "install_confirm"
                 if (Build.VERSION.SDK_INT >= 26 &&
-                    nm.getNotificationChannel("install_confirm") == null) {
+                    nm.getNotificationChannel(chId) == null) {
                     nm.createNotificationChannel(NotificationChannel(
-                        "install_confirm", "Install confirmation",
-                        NotificationManager.IMPORTANCE_HIGH).apply {
-                        enableVibration(true)
+                        chId,
+                        if (quiet) "Install confirmation (quiet)" else "Install confirmation",
+                        if (quiet) NotificationManager.IMPORTANCE_DEFAULT
+                        else NotificationManager.IMPORTANCE_HIGH).apply {
+                        if (!quiet) enableVibration(true)
                     })
                 }
                 val pi = PendingIntent.getActivity(
                     context, 9911, confirm,
                     PendingIntent.FLAG_UPDATE_CURRENT or
                         PendingIntent.FLAG_IMMUTABLE)
-                val notif = android.app.Notification.Builder(
-                    context, "install_confirm")
+                val nb = android.app.Notification.Builder(
+                    context, chId)
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setContentTitle("Muse is sending you an app update")
                     .setContentText("Tap to confirm the install")
-                    .setCategory(android.app.Notification.CATEGORY_CALL)
-                    .setPriority(android.app.Notification.PRIORITY_MAX)
                     .setAutoCancel(true)
                     .setContentIntent(pi)
-                    .setFullScreenIntent(pi, true)
-                    .build()
-                nm.notify(9911, notif)
+                if (!quiet) {
+                    nb.setCategory(android.app.Notification.CATEGORY_CALL)
+                    nb.setPriority(android.app.Notification.PRIORITY_MAX)
+                    nb.setFullScreenIntent(pi, true)
+                }
+                nm.notify(9911, nb.build())
             } catch (e: Exception) {
                 BridgeLog.add(context,
                     "Install confirm notification failed: ${e.message}")
             }
-            // 2) Accessibility overlay card with an Install button:
+            if (quiet) return
+            // 2) Accessibility overlay card with an Install button (only when quiet mode is OFF):
             //    the tap is a user interaction, so launching the
             //    confirm intent from it is allowed even on MIUI.
             val svc = UiTreeService.instance ?: return

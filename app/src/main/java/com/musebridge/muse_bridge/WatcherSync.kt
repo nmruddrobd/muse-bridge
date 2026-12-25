@@ -43,6 +43,7 @@ object WatcherSync {
             val obj = JSONObject(body)
             watcherVersion = obj.optInt("version", 2)
             lastSyncAt = System.currentTimeMillis()
+            CompanionWatch.autoDetectTerminalFromHome(ctx, obj.optString("home", ""))
             Store.put(ctx, Store.K_TERMUX_KEYS_JSON, body)
             for (l in listeners) {
                 try { l() } catch (_: Exception) {}

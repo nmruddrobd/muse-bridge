@@ -85,12 +85,21 @@ no token/hash. The token hash is the secret space address, so a
 Recover/New token changes only that address; never ask the user to
 edit or republish Firebase rules for a token change.
 
-## 4. Phone control (UI tree)
+## 4. Phone control (UI tree & headless management)
 On the phone, POST plain text to http://127.0.0.1:8766 with header
-X-Bridge-Token: <token>. Commands: capabilities, ui_tree,
-tap_node <i> <snapshot>, tap_text <words>, set_text, scroll_node,
-global back|home|recents, gesture_swipe, shell <command>.
-Tap replies are diff-only (+ added / - removed lines).
+X-Bridge-Token: <token>.
+- **Headless bridge & companion commands (no screen popup needed):**
+  `screen_state` (check `interactive`, `locked`, `foreground_pkg`, and
+  `user_active` before touching the screen!), `reconnect` (force fresh
+  Firebase SSE streams), `companions` (inspect remembered terminal/power
+  apps), `wake` (silently wake `sshd`/Shizuku/Accessibility in background),
+  `health_probe`, `logs [n]`, `doctor`, `keys`, `quiet_mode [on|off]`,
+  `auto_wake [on|off]`, `pause_on_touch [on|off]`, `set_terminal <pkg|auto>`.
+- **UI tree & shell commands:** `capabilities`, `ui_tree`,
+  `tap_node <i> <snapshot>`, `tap_text <words>`, `set_text`, `scroll_node`,
+  `global back|home|recents`, `gesture_swipe`, `shell <command>`.
+Tap replies are diff-only (+ added / - removed lines). If `BUSY` is returned,
+the user is actively touching the screen — wait before retrying.
 NEEDS_APPROVAL means a sensitive tap is blocked: ask the user
 for the 6-digit code in the phone notification, then send
 approve_tap <code> <label>. The code expires in 2 minutes,
