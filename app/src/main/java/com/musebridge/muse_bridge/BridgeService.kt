@@ -44,6 +44,9 @@ class BridgeService : Service() {
     @Volatile private var running = false
     @Volatile private var stateText = "Waiting for callers"
     private var worker: Thread? = null
+    private val uiLock = Any()
+    @Volatile private var uiThread: Thread? = null
+    @Volatile private var uiServer: java.net.ServerSocket? = null
 
     // Active session state
     @Volatile private var sessionId: String? = null
@@ -280,14 +283,33 @@ class BridgeService : Service() {
             running = true
             worker = thread(name = "bridge-poll") { loop() }
             if (firstStart) {
-                thread(name = "ui-endpoint", isDaemon = true) { uiEndpoint() }
                 thread(name = "bulk-cleanup", isDaemon = true) {
                     BulkTransfer.cleanupOrphans(this)
                 }
             }
         }
+        ensureUiEndpoint()
         refreshNotification()
         return START_STICKY
+    }
+
+    private fun ensureUiEndpoint() {
+        if (!running) return
+        synchronized(uiLock) {
+            if (uiThread?.isAlive == true && uiServer?.isClosed == false) return
+            if (uiThread?.isAlive == true) return
+            uiThread = thread(name = "ui-endpoint", isDaemon = true) { uiEndpoint() }
+        }
+    }
+
+    private fun stopUiEndpoint() {
+        synchronized(uiLock) {
+            val s = uiServer
+            uiServer = null
+            try { s?.close() } catch (_: Throwable) { }
+            try { uiThread?.interrupt() } catch (_: Throwable) { }
+            uiThread = null
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -304,6 +326,7 @@ class BridgeService : Service() {
         running = false
         wakeLoop()
         unregisterNetWatch()
+        stopUiEndpoint()
         stopRequestStream()
         stopPushStream()
         closeSession()
@@ -316,6 +339,7 @@ class BridgeService : Service() {
         running = false
         wakeLoop()
         unregisterNetWatch()
+        stopUiEndpoint()
         BulkTransfer.clearSession()
         stopRequestStream()
         stopPushStream()
@@ -338,121 +362,145 @@ class BridgeService : Service() {
     /* ---------------- polling loop ---------------- */
 
     /** Local UI-tree endpoint: 127.0.0.1 only, Muse token required.
-     *  Reached via SSH/Termux on the phone; never from the network. */
+     *  Reached via SSH/Termux on the phone; never from the network.
+     *  Self-healing supervisor loop: retries bind on EADDRINUSE or
+     *  transient socket errors while [running] is true. */
     private fun uiEndpoint() {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8) { r ->
+            Thread(r, "ui-endpoint-worker").apply { isDaemon = true }
+        }
+        var backoffMs = 400L
         try {
-            val server = java.net.ServerSocket()
-            server.reuseAddress = true
-            server.bind(java.net.InetSocketAddress(
-                java.net.InetAddress.getByName("127.0.0.1"), 8766))
-            val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
             while (running) {
-                val socket = server.accept()
-                pool.execute {
-                    try {
-                        socket.soTimeout = 5000
-                        val rawIn = socket.getInputStream()
-                        val requestLine = readHttpLine(rawIn) ?: ""
-                        var token = ""
-                        var watcherSecret = ""
-                        var bulkId = ""
-                        var bulkName = ""
-                        var bulkSha = ""
-                        var contentLength = 0L
-                        var headerLines = 0
-                        var headerBytes = 0
-                        while (true) {
-                            val line = readHttpLine(rawIn) ?: break
-                            if (line.isEmpty()) break
-                            headerLines++; headerBytes += line.length
-                            if (headerLines > 32 || headerBytes > 8192) break
-                            val lower = line.lowercase()
-                            if (lower.startsWith("x-bridge-token:"))
-                                token = line.substringAfter(':').trim()
-                            if (lower.startsWith("x-watcher-secret:"))
-                                watcherSecret = line.substringAfter(':').trim()
-                            if (lower.startsWith("x-bulk-id:"))
-                                bulkId = line.substringAfter(':').trim()
-                            if (lower.startsWith("x-bulk-name:"))
-                                bulkName = line.substringAfter(':').trim()
-                            if (lower.startsWith("x-bulk-sha256:"))
-                                bulkSha = line.substringAfter(':').trim()
-                            if (lower.startsWith("content-length:"))
-                                contentLength = line.substringAfter(':').trim().toLongOrNull() ?: 0L
-                        }
-                        val isWatcherSync = requestLine.startsWith("POST /watcher/sync ")
-                        val isBulkFeed = requestLine.startsWith("POST /bulk/feed ")
-                        val maxBody = 64 * 1024
-                        val length = contentLength.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                        val reply = if (isWatcherSync) {
-                            val expectedSecret = WatcherScript.secret(this)
-                            val secretOk = java.security.MessageDigest.isEqual(
-                                watcherSecret.toByteArray(Charsets.UTF_8),
-                                expectedSecret.toByteArray(Charsets.UTF_8)
-                            )
-                            when {
-                                !secretOk -> "ERROR bad secret"
-                                contentLength < 0L || contentLength > maxBody -> "ERROR body too large"
-                                else -> WatcherSync.handleSync(
-                                    this, readHttpBytes(rawIn, length))
-                            }
-                        } else if (isBulkFeed) {
-                            val expected = Store.get(this, Store.K_MUSE_TOKEN)
-                            val tokenOk = expected != null &&
-                                java.security.MessageDigest.isEqual(
-                                    token.toByteArray(Charsets.UTF_8),
-                                    expected.toByteArray(Charsets.UTF_8)
-                                )
-                            when {
-                                !tokenOk -> "ERROR bad token"
-                                authBlocked != null ->
-                                    "ERROR token $authBlocked — open Connect Muse"
-                                bulkId.isEmpty() || bulkName.isEmpty() || bulkSha.length != 64 ->
-                                    "ERROR missing X-Bulk-Id / X-Bulk-Name / X-Bulk-Sha256"
-                                contentLength <= 0L -> "ERROR empty content-length"
-                                else -> {
-                                    socket.soTimeout = 120_000
-                                    BulkTransfer.handleFeed(
-                                        this, bulkId, bulkName, contentLength, bulkSha, rawIn
-                                    ) { msg -> setState(msg) }
+                var server: java.net.ServerSocket? = null
+                try {
+                    val s = java.net.ServerSocket()
+                    s.reuseAddress = true
+                    s.bind(java.net.InetSocketAddress(
+                        java.net.InetAddress.getByName("127.0.0.1"), 8766))
+                    server = s
+                    uiServer = s
+                    backoffMs = 400L
+                    while (running && !s.isClosed) {
+                        val socket = s.accept()
+                        pool.execute {
+                            try {
+                                socket.soTimeout = 5000
+                                val rawIn = socket.getInputStream()
+                                val requestLine = readHttpLine(rawIn) ?: ""
+                                var token = ""
+                                var watcherSecret = ""
+                                var bulkId = ""
+                                var bulkName = ""
+                                var bulkSha = ""
+                                var contentLength = 0L
+                                var headerLines = 0
+                                var headerBytes = 0
+                                while (true) {
+                                    val line = readHttpLine(rawIn) ?: break
+                                    if (line.isEmpty()) break
+                                    headerLines++; headerBytes += line.length
+                                    if (headerLines > 32 || headerBytes > 8192) break
+                                    val lower = line.lowercase()
+                                    if (lower.startsWith("x-bridge-token:"))
+                                        token = line.substringAfter(':').trim()
+                                    if (lower.startsWith("x-watcher-secret:"))
+                                        watcherSecret = line.substringAfter(':').trim()
+                                    if (lower.startsWith("x-bulk-id:"))
+                                        bulkId = line.substringAfter(':').trim()
+                                    if (lower.startsWith("x-bulk-name:"))
+                                        bulkName = line.substringAfter(':').trim()
+                                    if (lower.startsWith("x-bulk-sha256:"))
+                                        bulkSha = line.substringAfter(':').trim()
+                                    if (lower.startsWith("content-length:"))
+                                        contentLength = line.substringAfter(':').trim().toLongOrNull() ?: 0L
                                 }
-                            }
-                        } else {
-                            val expected = Store.get(this, Store.K_MUSE_TOKEN)
-                            val tokenOk = expected != null &&
-                                java.security.MessageDigest.isEqual(
-                                    token.toByteArray(Charsets.UTF_8),
-                                    expected.toByteArray(Charsets.UTF_8)
-                                )
-                            when {
-                                !tokenOk -> "ERROR bad token"
-                                authBlocked != null ->
-                                    "ERROR token $authBlocked — open Connect Muse"
-                                contentLength < 0L || contentLength > maxBody ->
-                                    "ERROR body too large"
-                                else -> {
-                                    val t0 = System.currentTimeMillis()
-                                    val res = handleUiCommand(
-                                        readHttpBytes(rawIn, length).trim())
-                                    BridgeMapView.TrafficPulses.record(
-                                        System.currentTimeMillis() - t0)
-                                    res
+                                val isWatcherSync = requestLine.startsWith("POST /watcher/sync ")
+                                val isBulkFeed = requestLine.startsWith("POST /bulk/feed ")
+                                val maxBody = 64 * 1024
+                                val length = contentLength.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                                val reply = if (isWatcherSync) {
+                                    val expectedSecret = WatcherScript.secret(this)
+                                    val secretOk = java.security.MessageDigest.isEqual(
+                                        watcherSecret.toByteArray(Charsets.UTF_8),
+                                        expectedSecret.toByteArray(Charsets.UTF_8)
+                                    )
+                                    when {
+                                        !secretOk -> "ERROR bad secret"
+                                        contentLength < 0L || contentLength > maxBody -> "ERROR body too large"
+                                        else -> WatcherSync.handleSync(
+                                            this, readHttpBytes(rawIn, length))
+                                    }
+                                } else if (isBulkFeed) {
+                                    val expected = Store.get(this, Store.K_MUSE_TOKEN)
+                                    val tokenOk = expected != null &&
+                                        java.security.MessageDigest.isEqual(
+                                            token.toByteArray(Charsets.UTF_8),
+                                            expected.toByteArray(Charsets.UTF_8)
+                                        )
+                                    when {
+                                        !tokenOk -> "ERROR bad token"
+                                        authBlocked != null ->
+                                            "ERROR token $authBlocked — open Connect Muse"
+                                        bulkId.isEmpty() || bulkName.isEmpty() || bulkSha.length != 64 ->
+                                            "ERROR missing X-Bulk-Id / X-Bulk-Name / X-Bulk-Sha256"
+                                        contentLength <= 0L -> "ERROR empty content-length"
+                                        else -> {
+                                            socket.soTimeout = 120_000
+                                            BulkTransfer.handleFeed(
+                                                this, bulkId, bulkName, contentLength, bulkSha, rawIn
+                                            ) { msg -> setState(msg) }
+                                        }
+                                    }
+                                } else {
+                                    val expected = Store.get(this, Store.K_MUSE_TOKEN)
+                                    val tokenOk = expected != null &&
+                                        java.security.MessageDigest.isEqual(
+                                            token.toByteArray(Charsets.UTF_8),
+                                            expected.toByteArray(Charsets.UTF_8)
+                                        )
+                                    when {
+                                        !tokenOk -> "ERROR bad token"
+                                        authBlocked != null ->
+                                            "ERROR token $authBlocked — open Connect Muse"
+                                        contentLength < 0L || contentLength > maxBody ->
+                                            "ERROR body too large"
+                                        else -> {
+                                            val t0 = System.currentTimeMillis()
+                                            val res = handleUiCommand(
+                                                readHttpBytes(rawIn, length).trim())
+                                            BridgeMapView.TrafficPulses.record(
+                                                System.currentTimeMillis() - t0)
+                                            res
+                                        }
+                                    }
                                 }
-                            }
+                                val bytes = reply.toByteArray(Charsets.UTF_8)
+                                val out = socket.getOutputStream()
+                                out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+                                    "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
+                                    .toByteArray())
+                                out.write(bytes); out.flush()
+                            } catch (_: Throwable) { /* one bad request */ }
+                            try { socket.close() } catch (_: Throwable) {}
                         }
-                        val bytes = reply.toByteArray(Charsets.UTF_8)
-                        val out = socket.getOutputStream()
-                        out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n" +
-                            "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
-                            .toByteArray())
-                        out.write(bytes); out.flush()
-                    } catch (e: Exception) { /* one bad request */ }
-                    try { socket.close() } catch (e: Exception) {}
+                    }
+                } catch (t: Throwable) {
+                    if (!running) break
+                    BridgeLog.add(this,
+                        "UI endpoint restarting: ${t.message?.take(60) ?: t.javaClass.simpleName}")
+                } finally {
+                    if (uiServer === server) uiServer = null
+                    try { server?.close() } catch (_: Throwable) { }
+                }
+                if (running) {
+                    try { Thread.sleep(backoffMs) }
+                    catch (_: InterruptedException) { if (!running) break }
+                    backoffMs = minOf(backoffMs * 2, 2000L)
                 }
             }
-            server.close()
-        } catch (e: Exception) {
-            BridgeLog.add(this, "UI endpoint stopped: ${e.message}")
+        } finally {
+            try { pool.shutdownNow() } catch (_: Throwable) { }
         }
     }
 
@@ -514,6 +562,9 @@ class BridgeService : Service() {
                 sb.append("shell_tool=").append(Store.get(this, "tool_shell") == "1").append("\n")
                 sb.append("last_session=").append(Store.get(this, "last_session") ?: "none").append("\n")
                 sb.append("service_running=").append(isRunning()).append("\n")
+                sb.append("ui_endpoint=").append(
+                    if (uiServer?.isClosed == false && uiThread?.isAlive == true) "listening"
+                    else "restarting").append("\n")
                 sb.append("request_stream=").append(
                     if (requestStream?.isAliveAndFresh() == true) "healthy"
                     else "polling-fallback").append("\n")
@@ -681,6 +732,7 @@ class BridgeService : Service() {
                     continue
                 }
                 val nowEl = SystemClock.elapsedRealtime()
+                ensureUiEndpoint()
                 val netUp = HealthCheck.internetOn(this)
                 if (netUp && (forcePresenceNow ||
                         lastPresenceElapsed == 0L ||
@@ -866,6 +918,9 @@ class BridgeService : Service() {
                 .put("stream",
                     if (requestStream?.isAliveAndFresh() == true) "healthy"
                     else "polling-fallback")
+                .put("ui_endpoint",
+                    if (uiServer?.isClosed == false && uiThread?.isAlive == true) "listening"
+                    else "restarting")
                 .put("sse_silence_s", requestStream?.silenceSeconds() ?: -1L)
                 .put("answered_ms", lastAnsweredMs)
                 .put("session_bytes", sessionBytes.get())

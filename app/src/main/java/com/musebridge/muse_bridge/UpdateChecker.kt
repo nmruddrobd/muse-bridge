@@ -462,15 +462,12 @@ object UpdateChecker {
             try {
                 val nm = context.getSystemService(
                     NotificationManager::class.java)
-                val chId = if (quiet) "install_confirm_quiet" else "install_confirm"
                 if (Build.VERSION.SDK_INT >= 26 &&
-                    nm.getNotificationChannel(chId) == null) {
+                    nm.getNotificationChannel("install_confirm") == null) {
                     nm.createNotificationChannel(NotificationChannel(
-                        chId,
-                        if (quiet) "Install confirmation (quiet)" else "Install confirmation",
-                        if (quiet) NotificationManager.IMPORTANCE_DEFAULT
-                        else NotificationManager.IMPORTANCE_HIGH).apply {
-                        if (!quiet) enableVibration(true)
+                        "install_confirm", "Install confirmation",
+                        NotificationManager.IMPORTANCE_HIGH).apply {
+                        enableVibration(true)
                     })
                 }
                 val pi = PendingIntent.getActivity(
@@ -478,7 +475,7 @@ object UpdateChecker {
                     PendingIntent.FLAG_UPDATE_CURRENT or
                         PendingIntent.FLAG_IMMUTABLE)
                 val nb = android.app.Notification.Builder(
-                    context, chId)
+                    context, "install_confirm")
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setContentTitle("Muse is sending you an app update")
                     .setContentText("Tap to confirm the install")
@@ -494,8 +491,8 @@ object UpdateChecker {
                 BridgeLog.add(context,
                     "Install confirm notification failed: ${e.message}")
             }
-            if (quiet) return
-            // 2) Accessibility overlay card with an Install button (only when quiet mode is OFF):
+            // 2) Always show the compact Install / Cancel overlay card when Accessibility is live
+            //    so OS-mandated install confirmation never stalls invisibly.
             //    the tap is a user interaction, so launching the
             //    confirm intent from it is allowed even on MIUI.
             val svc = UiTreeService.instance ?: return

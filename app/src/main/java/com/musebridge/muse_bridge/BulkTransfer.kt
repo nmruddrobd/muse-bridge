@@ -303,87 +303,84 @@ object BulkTransfer {
         val acc = UiTreeService.instance
         val quiet = Store.isQuietMode(ctx)
         try {
-            if (acc != null && !quiet) {
-                // Accessibility ON (non-quiet): show overlay card.
+            // Always show the compact non-focusable approval card when Accessibility
+            // is ON — hiding it in quiet mode made file approvals invisible/unapprovable.
+            if (acc != null) {
                 BulkApprovalOverlay.show(
                     acc, transferId, fileName, sizeLabel, shaShort, metered,
                     actionLabel, titleLabel, denyLabel)
-            } else {
-                // Quiet mode or Accessibility OFF: use notification drawer
-                // (never drop an overlay over the user's active screen).
-                val chId = if (quiet) "${APPROVAL_CHANNEL}_quiet" else APPROVAL_CHANNEL
-                if (nm.getNotificationChannel(chId) == null) {
-                    val ch = NotificationChannel(
-                        chId,
-                        if (quiet) "Bulk file approvals (quiet)" else "Bulk file approvals",
-                        if (quiet) NotificationManager.IMPORTANCE_DEFAULT
-                        else NotificationManager.IMPORTANCE_HIGH
-                    ).apply {
-                        if (!quiet) {
-                            enableVibration(true)
-                            vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
-                            setSound(
-                                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                    .build()
-                            )
-                        }
-                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                    }
-                    nm.createNotificationChannel(ch)
-                }
-                val note = if (metered) " (Mobile/metered data)" else ""
-                val openPi = PendingIntent.getActivity(
-                    ctx, reqId * 3 + 2,
-                    Intent(ctx, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val sessionPi = PendingIntent.getService(
-                    ctx, reqId * 3 + 3,
-                    Intent(ctx, BridgeService::class.java)
-                        .setAction(BridgeService.ACTION_BULK_ALLOW_SESSION)
-                        .putExtra("transfer_id", transferId),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val approvePi = PendingIntent.getService(
-                    ctx, reqId * 3,
-                    Intent(ctx, BridgeService::class.java)
-                        .setAction(BridgeService.ACTION_BULK_APPROVE)
-                        .putExtra("transfer_id", transferId),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val denyPi = PendingIntent.getService(
-                    ctx, reqId * 3 + 1,
-                    Intent(ctx, BridgeService::class.java)
-                        .setAction(BridgeService.ACTION_BULK_DENY)
-                        .putExtra("transfer_id", transferId),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val nb = Notification.Builder(ctx, chId)
-                    .setSmallIcon(R.drawable.ic_bridge_notif)
-                    .setColor(Color.rgb(45, 212, 191))
-                    .setContentTitle(titleLabel)
-                    .setContentText(
-                        "$fileName · $sizeLabel · SHA $shaShort…$note")
-                    .setStyle(Notification.BigTextStyle().bigText(
-                        "$fileName · $sizeLabel · SHA $shaShort…$note\n" +
-                            denyLabel))
-                    .setCategory(Notification.CATEGORY_MESSAGE)
-                    .setVisibility(Notification.VISIBILITY_PUBLIC)
-                    .setContentIntent(openPi)
-                    .setOngoing(true)
-                    .addAction(Notification.Action.Builder(null, "Allow 15m", sessionPi).build())
-                    .addAction(Notification.Action.Builder(null, "Once", approvePi).build())
-                    .addAction(Notification.Action.Builder(null, "Deny", denyPi).build())
-                if (!quiet) {
-                    nb.setDefaults(Notification.DEFAULT_ALL)
-                    nb.setFullScreenIntent(openPi, true)
-                }
-                nm.notify(reqId, nb.build())
             }
+            // Always post the notification with Allow 15m / Once / Deny action buttons
+            // as well (lockscreen / fallback if overlay cannot attach). Never hijack
+            // MainActivity with setFullScreenIntent when quiet mode is ON.
+            if (nm.getNotificationChannel(APPROVAL_CHANNEL) == null) {
+                val ch = NotificationChannel(
+                    APPROVAL_CHANNEL,
+                    "Bulk file approvals",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 220L, 120L, 220L)
+                    setSound(
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(ch)
+            }
+            val note = if (metered) " (Mobile/metered data)" else ""
+            val openPi = PendingIntent.getActivity(
+                ctx, reqId * 3 + 2,
+                Intent(ctx, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val sessionPi = PendingIntent.getService(
+                ctx, reqId * 3 + 3,
+                Intent(ctx, BridgeService::class.java)
+                    .setAction(BridgeService.ACTION_BULK_ALLOW_SESSION)
+                    .putExtra("transfer_id", transferId),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val approvePi = PendingIntent.getService(
+                ctx, reqId * 3,
+                Intent(ctx, BridgeService::class.java)
+                    .setAction(BridgeService.ACTION_BULK_APPROVE)
+                    .putExtra("transfer_id", transferId),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val denyPi = PendingIntent.getService(
+                ctx, reqId * 3 + 1,
+                Intent(ctx, BridgeService::class.java)
+                    .setAction(BridgeService.ACTION_BULK_DENY)
+                    .putExtra("transfer_id", transferId),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val nb = Notification.Builder(ctx, APPROVAL_CHANNEL)
+                .setSmallIcon(R.drawable.ic_bridge_notif)
+                .setColor(Color.rgb(45, 212, 191))
+                .setContentTitle(titleLabel)
+                .setContentText(
+                    "$fileName · $sizeLabel · SHA $shaShort…$note")
+                .setStyle(Notification.BigTextStyle().bigText(
+                    "$fileName · $sizeLabel · SHA $shaShort…$note\n" +
+                        denyLabel))
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setContentIntent(openPi)
+                .setOngoing(true)
+                .addAction(Notification.Action.Builder(null, "Allow 15m", sessionPi).build())
+                .addAction(Notification.Action.Builder(null, "Once", approvePi).build())
+                .addAction(Notification.Action.Builder(null, "Deny", denyPi).build())
+            if (!quiet && acc == null) {
+                nb.setDefaults(Notification.DEFAULT_ALL)
+                nb.setFullScreenIntent(openPi, true)
+            }
+            nm.notify(reqId, nb.build())
 
             pending.latch.await(120, TimeUnit.SECONDS)
             return pending.approved
