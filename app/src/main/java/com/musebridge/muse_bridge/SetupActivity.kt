@@ -1360,7 +1360,7 @@ class SetupActivity : Activity() {
                 if (currentStep == total - 1) {
                     isEnabled = false
                     Store.remove(this@SetupActivity, Store.K_SETUP_ACTIVE_AT)
-                    AutoOverlay.setRunning(this@SetupActivity, false)
+                    UiTreeService.instance?.let { AutoOverlay.setRunning(it, false) }
                     CelebrationView.launch(this@SetupActivity) {
                         val museDone = Store.get(this@SetupActivity, "celebrated") == "1" ||
                             Store.get(this@SetupActivity, "muse_pair_copied") == "1"
