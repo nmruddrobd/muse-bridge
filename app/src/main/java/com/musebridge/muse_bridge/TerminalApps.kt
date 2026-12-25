@@ -22,12 +22,29 @@ object TerminalApps {
         "ai.antigem",
         "com.termux.nix",
         "com.termux.fdroid",
-        "com.termux.nightly"
+        "com.termux.nightly",
+        "com.android.virtualization.terminal",
+        "in.sunilpaulmathew.ashell",
+        "jackpal.androidterm",
+        "com.offsec.nethunter"
     )
 
-    private val EXTRA_TERMINAL_HINTS = listOf(
-        "termux", "antigem", "terminal", "nethunter", "kali", "ashell"
+    private val EXCLUDED_SUFFIXES = listOf(
+        ".x11", ".api", ".boot", ".styling", ".widget", ".float", ".tasker", ".window"
     )
+
+    private fun isLikelyTerminalPackage(pkg: String): Boolean {
+        val low = pkg.lowercase()
+        if (low.contains("vpn") || low.contains("proxy")) return false
+        if (EXCLUDED_SUFFIXES.any { low.endsWith(it) }) return false
+        return low == "com.termux" ||
+            low.startsWith("com.termux.") ||
+            low == "ai.antigem" ||
+            low.endsWith(".terminal") ||
+            low.endsWith(".termux") ||
+            low.contains("ashell") ||
+            low.contains("nethunter")
+    }
 
     data class TerminalApp(
         val packageName: String,
@@ -61,8 +78,7 @@ object TerminalApps {
             val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             for (ri in pm.queryIntentActivities(mainIntent, 0)) {
                 val pkg = ri.activityInfo?.packageName ?: continue
-                val low = pkg.lowercase()
-                if (EXTRA_TERMINAL_HINTS.any { low.contains(it) }) {
+                if (isLikelyTerminalPackage(pkg)) {
                     tryAdd(pkg)
                 }
             }

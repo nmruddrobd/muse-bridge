@@ -79,6 +79,7 @@ class UsageActivity : Activity() {
         Ui.text(summary, if (last == null) "No remote calls recorded yet."
             else "Recent calls: ${rows.size} · Last: ${last.getOrElse(1) { "" }} (${last.getOrElse(2) { "" }})",
             13.5f, p.textDim)
+        addTechnicalLog(BridgeLog.read(this))
 
         if (rows.isEmpty()) {
             val card = Ui.card(body)
@@ -101,7 +102,6 @@ class UsageActivity : Activity() {
                 Ui.text(card, "$time  ·  $result", 13f)
             }
         }
-        addTechnicalLog(BridgeLog.read(this))
     }
 
     private fun addTechnicalLog(local: List<String>) {
