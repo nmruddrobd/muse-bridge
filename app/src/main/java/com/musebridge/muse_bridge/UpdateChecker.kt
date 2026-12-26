@@ -45,6 +45,14 @@ object UpdateChecker {
         val sha256: String = ""
     )
 
+    private const val LATEST_WEB_URL =
+        "https://github.com/nmruddrobd/muse-bridge/releases/latest"
+
+    private data class FetchResult(
+        val release: ReleaseInfo?,
+        val error: String?
+    )
+
     @Volatile private var checking = false
     @Volatile private var dialogShowing = false
 
@@ -62,15 +70,26 @@ object UpdateChecker {
         if (checking) return
         checking = true
         thread {
-            val found = fetchLatest(activity)
+            val res = fetchLatest(activity)
+            val found = res.release
             checking = false
-            Store.put(activity, Store.K_UPDATE_LAST_CHECK,
-                System.currentTimeMillis().toString())
+            if (res.error == null) {
+                Store.put(activity, Store.K_UPDATE_LAST_CHECK,
+                    System.currentTimeMillis().toString())
+            }
             if (found != null) {
                 notifyIfNew(activity, found)
             }
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (res.error != null) {
+                    if (manual) {
+                        Toast.makeText(activity,
+                            "Could not check for updates (${res.error}).",
+                            Toast.LENGTH_LONG).show()
+                    }
+                    return@runOnUiThread
+                }
                 if (found == null) {
                     if (manual) {
                         Toast.makeText(activity,
@@ -86,20 +105,37 @@ object UpdateChecker {
         }
     }
 
-    private fun fetchLatest(ctx: Context): ReleaseInfo? {
+    private fun fetchLatest(ctx: Context): FetchResult {
         val betaOn = Store.get(ctx, Store.K_BETA_UPDATES) == "1"
         val cur = currentVersion(ctx)
-        if (cur == "0.0.0") return null // unknown: never guess
+        if (cur == "0.0.0") return FetchResult(null, "unknown version")
+        var apiErr: String? = null
         val json = try {
             val c = URL(RELEASES_URL).openConnection() as HttpURLConnection
             c.setRequestProperty("Accept", "application/vnd.github+json")
             c.setRequestProperty("User-Agent", "MuseBridge/$cur")
             c.connectTimeout = 8000; c.readTimeout = 8000
-            if (c.responseCode !in 200..299) return null
-            c.inputStream.bufferedReader().readText()
-        } catch (_: Exception) { return null }
+            val code = c.responseCode
+            if (code !in 200..299) {
+                apiErr = "HTTP $code"
+                null
+            } else {
+                c.inputStream.bufferedReader().readText()
+            }
+        } catch (e: Exception) {
+            apiErr = e.message?.take(40) ?: "network"
+            null
+        }
 
-        val arr = try { JSONArray(json) } catch (_: Exception) { return null }
+        if (json == null) {
+            // GitHub API is rate-limited (60/hr per IP on shared carrier NAT);
+            // fall back to the rate-limit-free web /releases/latest redirect.
+            return fetchLatestViaRedirect(cur, apiErr)
+        }
+
+        val arr = try { JSONArray(json) } catch (_: Exception) {
+            return fetchLatestViaRedirect(cur, "bad response")
+        }
         var best: ReleaseInfo? = null
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -143,7 +179,44 @@ object UpdateChecker {
                 best = cand
             }
         }
-        return best
+        return FetchResult(best, null)
+    }
+
+    private fun fetchLatestViaRedirect(cur: String, apiErr: String?): FetchResult {
+        return try {
+            val c = URL(LATEST_WEB_URL).openConnection() as HttpURLConnection
+            c.requestMethod = "HEAD"
+            c.instanceFollowRedirects = false
+            c.setRequestProperty("User-Agent", "MuseBridge/$cur")
+            c.connectTimeout = 8000; c.readTimeout = 8000
+            val code = c.responseCode
+            val loc = c.getHeaderField("Location")?.trim() ?: ""
+            c.disconnect()
+            val marker = "/releases/tag/"
+            val idx = loc.indexOf(marker)
+            if (code !in 300..399 || idx < 0) {
+                return FetchResult(null, apiErr ?: "HTTP $code")
+            }
+            val tag = loc.substring(idx + marker.length)
+                .substringBefore('?').substringBefore('#').trim()
+            if (tag.isEmpty() || compareVersions(tag, cur) <= 0) {
+                return FetchResult(null, null)
+            }
+            val apkUrl = "https://github.com/nmruddrobd/muse-bridge/releases/download/$tag/MuseBridge-release.apk"
+            FetchResult(
+                ReleaseInfo(
+                    tag = tag,
+                    name = "Muse Bridge $tag",
+                    notes = "New release available on GitHub.",
+                    prerelease = tag.contains("beta", true),
+                    apkUrl = apkUrl,
+                    htmlUrl = loc
+                ),
+                null
+            )
+        } catch (e: Exception) {
+            FetchResult(null, apiErr ?: e.message?.take(40) ?: "network")
+        }
     }
 
     internal fun compareVersions(a: String, b: String): Int {
