@@ -161,4 +161,53 @@ object StepNotify {
         (ctx.getSystemService(Context.NOTIFICATION_SERVICE)
             as NotificationManager).cancel(7001)
     }
+
+    private const val TAP_APPROVAL_CHANNEL = "tap_approval_v1"
+    private const val TAP_APPROVAL_NOTIF_ID = 7002
+
+    /** Dedicated IMPORTANCE_HIGH notification with sound + vibration for
+     *  sensitive UI tap approval (login, confirm, delete, pay, send). */
+    fun showTapApproval(ctx: Context, label: String, code: String) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
+            as NotificationManager
+        if (nm.getNotificationChannel(TAP_APPROVAL_CHANNEL) == null) {
+            val ch = NotificationChannel(
+                TAP_APPROVAL_CHANNEL,
+                "Sensitive tap approvals",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "6-digit approval code for login, confirm, delete, pay taps"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 200L, 100L, 200L)
+                setSound(
+                    android.media.RingtoneManager.getDefaultUri(
+                        android.media.RingtoneManager.TYPE_NOTIFICATION),
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+            }
+            nm.createNotificationChannel(ch)
+        }
+        val text = "\"$label\" — tell Muse this code: $code"
+        val n = Notification.Builder(ctx, TAP_APPROVAL_CHANNEL)
+            .setSmallIcon(R.drawable.ic_bridge_notif)
+            .setContentTitle("Approve this tap?")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setColor(Color.rgb(45, 212, 191))
+            .setColorized(true)
+            .setDefaults(Notification.DEFAULT_ALL)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setTimeoutAfter(120_000)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(TAP_APPROVAL_NOTIF_ID, n)
+    }
+
+    fun clearTapApproval(ctx: Context) {
+        (ctx.getSystemService(Context.NOTIFICATION_SERVICE)
+            as NotificationManager).cancel(TAP_APPROVAL_NOTIF_ID)
+    }
 }

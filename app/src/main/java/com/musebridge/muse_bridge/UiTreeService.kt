@@ -638,9 +638,9 @@ class UiTreeService : AccessibilityService() {
         "allow", "authorize", "authorise", "approve", "grant",
         "transfer", "withdraw", "submit", "checkout", "place order",
         "uninstall", "erase", "reset", "remove", "continue",
-        "sign in", "log in", "password",
+        "sign in", "signin", "log in", "login", "password",
         "পাঠাও", "মুছ", "ডিলিট", "ইনস্টল", "কিন", "পেমেন্ট",
-        "নিশ্চিত", "অনুমতি", "টাকা পাঠা")
+        "নিশ্চিত", "অনুমতি", "টাকা পাঠা", "লগইন")
     private data class PendingApproval(
         val label: String, val pkg: String, val cx: Int, val cy: Int,
         val expiresAt: Long)
@@ -683,9 +683,8 @@ class UiTreeService : AccessibilityService() {
         guardAttempts = 0
         pendingApproval = PendingApproval(text, pkg, cx, cy,
             System.currentTimeMillis() + 120_000)
-        StepNotify.show(this, "Approve this tap?",
-            "\"$text\" — tell Muse this code: $code",
-            secret = true, timeoutMs = 120_000)
+        StepNotify.showTapApproval(this, text, code)
+        BulkApprovalOverlay.showTapCode(this, text, code)
         BridgeLog.add(this, "Approval code shown for: $text")
         return "NEEDS_APPROVAL $text — ask the user for the " +
             "6-digit code in the notification, then " +
@@ -698,7 +697,10 @@ class UiTreeService : AccessibilityService() {
         // user was actually shown.
         val pending = pendingApproval ?: return false
         if (System.currentTimeMillis() > pending.expiresAt) {
-            pendingApproval = null; guardCode = ""; return false
+            pendingApproval = null; guardCode = ""
+            StepNotify.clearTapApproval(this)
+            BulkApprovalOverlay.dismissTapCode()
+            return false
         }
         guardAttempts++
         val ok = MessageDigest.isEqual(
@@ -707,7 +709,8 @@ class UiTreeService : AccessibilityService() {
         if (!ok) {
             if (guardAttempts >= 3) {
                 pendingApproval = null; guardCode = ""
-                StepNotify.clear(this)
+                StepNotify.clearTapApproval(this)
+                BulkApprovalOverlay.dismissTapCode()
                 BridgeLog.add(this, "Approval code locked after 3 wrong tries")
             }
             return false
@@ -715,7 +718,8 @@ class UiTreeService : AccessibilityService() {
         pendingApproval = null; guardCode = ""
         approvedTap = pending
         approvedUntil = System.currentTimeMillis() + 60_000
-        StepNotify.clear(this)
+        StepNotify.clearTapApproval(this)
+        BulkApprovalOverlay.dismissTapCode()
         return true
     }
 

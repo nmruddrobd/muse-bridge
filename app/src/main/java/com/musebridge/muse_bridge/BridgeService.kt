@@ -105,8 +105,11 @@ class BridgeService : Service() {
     @Volatile private var authBlocked: String? = null
     private val wakeSignal = Object()
     @Volatile private var forcePresenceNow = false
+    @Volatile private var forceRequestPollNow = false
+    @Volatile private var disconnectedSinceMs = 0L
     @Volatile private var lastNetworkKey = ""
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var dozeReceiver: android.content.BroadcastReceiver? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val wakeLockSync = Any()
     @Volatile private var wakeLockUntilElapsed = 0L
@@ -219,6 +222,40 @@ class BridgeService : Service() {
         } catch (_: Throwable) { }
     }
 
+    private fun registerDozeWatch() {
+        if (dozeReceiver != null) return
+        try {
+            val r = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    val act = intent?.action ?: return
+                    if (!running) return
+                    val pm = getSystemService(PowerManager::class.java)
+                    val idle = pm?.isDeviceIdleMode == true
+                    if (act == PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED && idle) return
+                    if (requestStream?.isAliveAndFresh(35_000L) != true) {
+                        val why = if (act == Intent.ACTION_SCREEN_ON) "screen-on" else "doze-exit"
+                        forceReconnect(why)
+                    } else {
+                        forceRequestPollNow = true
+                        wakeLoop()
+                    }
+                }
+            }
+            val filter = android.content.IntentFilter().apply {
+                addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            registerReceiver(r, filter)
+            dozeReceiver = r
+        } catch (_: Throwable) { }
+    }
+
+    private fun unregisterDozeWatch() {
+        val r = dozeReceiver ?: return
+        dozeReceiver = null
+        try { unregisterReceiver(r) } catch (_: Throwable) { }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -233,6 +270,7 @@ class BridgeService : Service() {
         startForeground(NOTIF_ID, buildNotification(),
             android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         registerNetWatch()
+        registerDozeWatch()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -326,6 +364,7 @@ class BridgeService : Service() {
         running = false
         wakeLoop()
         unregisterNetWatch()
+        unregisterDozeWatch()
         stopUiEndpoint()
         stopRequestStream()
         stopPushStream()
@@ -339,6 +378,7 @@ class BridgeService : Service() {
         running = false
         wakeLoop()
         unregisterNetWatch()
+        unregisterDozeWatch()
         stopUiEndpoint()
         BulkTransfer.clearSession()
         stopRequestStream()
@@ -570,6 +610,11 @@ class BridgeService : Service() {
                     else "polling-fallback").append("\n")
                 sb.append("request_stream_silence_s=").append(
                     requestStream?.silenceSeconds() ?: -1L).append("\n")
+                if (disconnectedSinceMs > 0L) {
+                    val since = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                        .format(java.util.Date(disconnectedSinceMs))
+                    sb.append("disconnected_since=").append(since).append("\n")
+                }
                 sb.append("session_stream=").append(
                     if (sessionStream?.isAliveAndFresh() == true) "healthy"
                     else "polling-fallback").append("\n")
@@ -707,6 +752,7 @@ class BridgeService : Service() {
         var lastHealthProbeElapsed = 0L
         var lastAccRescueElapsed = 0L
         var lastPushPollElapsed = 0L
+        var lastSanityPollElapsed = 0L
         while (running) {
             try {
                 val scriptUrl = Store.get(this, Store.K_SCRIPT_URL)
@@ -791,10 +837,30 @@ class BridgeService : Service() {
                 }
                 if (sessionId == null) {
                     if (requestStream?.isAliveAndFresh() == true) {
+                        if (disconnectedSinceMs > 0L) {
+                            val downSec = (System.currentTimeMillis() - disconnectedSinceMs) / 1000L
+                            BridgeLog.add(this, "Firebase stream recovered after ${downSec}s")
+                            disconnectedSinceMs = 0L
+                        }
                         setState("Waiting for callers")
+                        // Sanity poll on post-session close or every 15s so a missed SSE
+                        // event (e.g. request arrived while previous session was closing)
+                        // can never strand a caller for 125s.
+                        if (forceRequestPollNow || nowEl - lastSanityPollElapsed > 15_000L) {
+                            forceRequestPollNow = false
+                            lastSanityPollElapsed = nowEl
+                            pollFirebaseRequest(fb)
+                        }
                         sleepInterruptibly(500)
                     } else {
-                        setState("Reconnecting to Firebase…")
+                        if (disconnectedSinceMs == 0L) {
+                            disconnectedSinceMs = System.currentTimeMillis()
+                            BridgeLog.add(this,
+                                "Firebase stream down (silence=${requestStream?.silenceSeconds() ?: -1}s)")
+                        }
+                        val since = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
+                            .format(java.util.Date(disconnectedSinceMs))
+                        setState("Reconnecting since $since…")
                         pollFirebaseRequest(fb)
                         sleepInterruptibly(1500)
                     }
@@ -1545,6 +1611,9 @@ class BridgeService : Service() {
         sessionLabel = null
         firebase = null
         synchronized(outBuffer) { outBuffer.reset() }
+        // Immediately check for any caller request that arrived while this session was closing.
+        forceRequestPollNow = true
+        wakeLoop()
     }
 
     /* ---------------- notification ---------------- */

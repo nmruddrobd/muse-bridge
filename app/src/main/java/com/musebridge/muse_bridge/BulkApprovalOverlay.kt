@@ -23,6 +23,9 @@ object BulkApprovalOverlay {
     private var wm: WindowManager? = null
     private var view: View? = null
     private var activeId: String? = null
+    private var tapWm: WindowManager? = null
+    private var tapView: View? = null
+    private var tapAutoHide: Runnable? = null
 
     private data class Request(
         val service: UiTreeService, val transferId: String,
@@ -210,5 +213,109 @@ object BulkApprovalOverlay {
         view = null
         wm = null
         activeId = null
+    }
+
+    /** Compact non-focusable top card showing the 6-digit approval code for
+     *  sensitive UI taps (login, confirm, delete, pay, send). */
+    fun showTapCode(service: UiTreeService, label: String, code: String) {
+        main.post {
+            dismissTapCodeLocked()
+            val p = Ui.palette(service)
+            val d = service.resources.displayMetrics.density
+            fun dp(v: Int) = (v * d).toInt()
+
+            val card = LinearLayout(service).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                background = GradientDrawable().apply {
+                    setColor(p.surface)
+                    cornerRadius = 14f * d
+                    setStroke(dp(1), p.accent)
+                }
+                elevation = 12f * d
+            }
+            card.addView(TextView(service).apply {
+                text = "Approve this tap?  \"$label\""
+                setTextColor(p.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            val row = LinearLayout(service).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, 0)
+            }
+            row.addView(TextView(service).apply {
+                text = "Code: $code"
+                setTextColor(p.accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(Button(service).apply {
+                text = "Dismiss"
+                isAllCaps = false
+                setTextColor(p.textDim)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                background = GradientDrawable().apply {
+                    setColor(Color.TRANSPARENT)
+                    cornerRadius = 10f * d
+                    setStroke(dp(1), p.surfaceStroke)
+                }
+                minHeight = dp(36)
+                minimumHeight = dp(36)
+                setPadding(dp(10), dp(2), dp(10), dp(2))
+                setOnClickListener { dismissTapCode() }
+            })
+            card.addView(row)
+
+            val wrap = LinearLayout(service).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, dp(10), 0)
+                addView(card, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ))
+            }
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = dp(36)
+            }
+            try {
+                val mgr = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                mgr.addView(wrap, lp)
+                tapWm = mgr
+                tapView = wrap
+                val hide = Runnable { dismissTapCodeLocked() }
+                tapAutoHide = hide
+                main.postDelayed(hide, 120_000L)
+            } catch (_: Exception) {
+                tapWm = null
+                tapView = null
+            }
+        }
+    }
+
+    fun dismissTapCode() {
+        main.post { dismissTapCodeLocked() }
+    }
+
+    private fun dismissTapCodeLocked() {
+        tapAutoHide?.let { main.removeCallbacks(it) }
+        tapAutoHide = null
+        val v = tapView ?: return
+        try { tapWm?.removeViewImmediate(v) } catch (_: Exception) {}
+        tapView = null
+        tapWm = null
     }
 }
