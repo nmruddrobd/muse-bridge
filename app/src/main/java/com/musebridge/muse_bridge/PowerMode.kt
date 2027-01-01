@@ -139,7 +139,9 @@ object PowerMode {
                 AdbClient.SHELL_OUTPUT_CAP) {
                 try { process.destroy() } catch (_: Exception) { }
             }
-            process.waitFor()
+            if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                try { process.destroyForcibly() } catch (_: Exception) { }
+            }
             BridgeLog.add(ctx, "Shizuku shell (command not logged)")
             val combined = outPair.first + errPair.first
             val overCap = combined.length > AdbClient.SHELL_OUTPUT_CAP

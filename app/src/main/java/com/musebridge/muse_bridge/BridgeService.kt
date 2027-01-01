@@ -44,6 +44,9 @@ class BridgeService : Service() {
     @Volatile private var running = false
     @Volatile private var stateText = "Waiting for callers"
     private var worker: Thread? = null
+    @Volatile private var loopGeneration = 0
+    @Volatile private var lastLoopTickElapsed = 0L
+    @Volatile private var supervisorThread: Thread? = null
     private val uiLock = Any()
     @Volatile private var uiThread: Thread? = null
     @Volatile private var uiServer: java.net.ServerSocket? = null
@@ -114,14 +117,39 @@ class BridgeService : Service() {
     private val wakeLockSync = Any()
     @Volatile private var wakeLockUntilElapsed = 0L
     private val presenceBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var presenceStartedElapsed = 0L
     private val probeBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val reqPollBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val presenceExec = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "bridge-presence").apply { isDaemon = true }
+    }
+    private val requestExec = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "bridge-req-poll").apply { isDaemon = true }
+    }
     private val bgExec = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
         Thread(r, "bridge-bg-probe").apply { isDaemon = true }
     }
 
     internal fun currentStateText(): String = stateText
 
+    private fun acquireTransportWakeLock() {
+        synchronized(wakeLockSync) {
+            try {
+                val pm = getSystemService(PowerManager::class.java) ?: return
+                val wl = wakeLock ?: pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK, "musebridge:transport"
+                ).apply { setReferenceCounted(false) }.also { wakeLock = it }
+                if (!wl.isHeld) wl.acquire()
+                wakeLockUntilElapsed = Long.MAX_VALUE
+            } catch (_: Throwable) { }
+        }
+    }
+
     private fun pulseWakeLock(durationMs: Long = 12_000L) {
+        if (running) {
+            acquireTransportWakeLock()
+            return
+        }
         val now = SystemClock.elapsedRealtime()
         if (wakeLockUntilElapsed - now > durationMs / 2) return
         synchronized(wakeLockSync) {
@@ -319,16 +347,55 @@ class BridgeService : Service() {
         if (!running || worker?.isAlive != true) {
             val firstStart = !running
             running = true
-            worker = thread(name = "bridge-poll") { loop() }
+            acquireTransportWakeLock()
+            val gen = ++loopGeneration
+            lastLoopTickElapsed = SystemClock.elapsedRealtime()
+            worker = thread(name = "bridge-poll") { loop(gen) }
             if (firstStart) {
                 thread(name = "bulk-cleanup", isDaemon = true) {
                     BulkTransfer.cleanupOrphans(this)
                 }
             }
         }
+        ensureSupervisor()
         ensureUiEndpoint()
         refreshNotification()
         return START_STICKY
+    }
+
+    private fun ensureSupervisor() {
+        if (!running) return
+        if (supervisorThread?.isAlive == true) return
+        supervisorThread = thread(name = "bridge-supervisor", isDaemon = true) {
+            while (running) {
+                try { Thread.sleep(10_000L) }
+                catch (_: InterruptedException) { if (!running) break }
+                if (!running) break
+                val now = SystemClock.elapsedRealtime()
+                if (presenceBusy.get() && presenceStartedElapsed > 0L &&
+                    now - presenceStartedElapsed > 25_000L) {
+                    presenceBusy.set(false)
+                }
+                val lastTick = lastLoopTickElapsed
+                val stalled = (worker?.isAlive != true) ||
+                    (lastTick > 0L && now - lastTick > 25_000L)
+                if (stalled) {
+                    val stallSec = if (lastTick > 0L) (now - lastTick) / 1000L else -1L
+                    BridgeLog.add(this,
+                        "Watchdog: bridge-poll stalled (${stallSec}s) — respawning worker")
+                    val old = worker
+                    val gen = ++loopGeneration
+                    lastLoopTickElapsed = now
+                    try { old?.interrupt() } catch (_: Throwable) { }
+                    stopRequestStream()
+                    stopPushStream()
+                    forcePresenceNow = true
+                    forceRequestPollNow = true
+                    worker = thread(name = "bridge-poll") { loop(gen) }
+                    wakeLoop()
+                }
+            }
+        }
     }
 
     private fun ensureUiEndpoint() {
@@ -370,6 +437,10 @@ class BridgeService : Service() {
         stopPushStream()
         closeSession()
         releaseWakeLock()
+        try { supervisorThread?.interrupt() } catch (_: Throwable) { }
+        supervisorThread = null
+        try { presenceExec.shutdownNow() } catch (_: Throwable) { }
+        try { requestExec.shutdownNow() } catch (_: Throwable) { }
         try { bgExec.shutdownNow() } catch (_: Throwable) { }
         super.onDestroy()
     }
@@ -747,13 +818,16 @@ class BridgeService : Service() {
         }
     }
 
-    private fun loop() {
+    private fun loop(myGen: Int) {
         var lastPresenceElapsed = 0L
         var lastHealthProbeElapsed = 0L
         var lastAccRescueElapsed = 0L
         var lastPushPollElapsed = 0L
         var lastSanityPollElapsed = 0L
-        while (running) {
+        var lastSessionSanityPollElapsed = 0L
+        var lastActiveReqPollElapsed = 0L
+        while (running && myGen == loopGeneration) {
+            lastLoopTickElapsed = SystemClock.elapsedRealtime()
             try {
                 val scriptUrl = Store.get(this, Store.K_SCRIPT_URL)
                 val token = Store.get(this, Store.K_MUSE_TOKEN)
@@ -778,15 +852,17 @@ class BridgeService : Service() {
                     continue
                 }
                 val nowEl = SystemClock.elapsedRealtime()
+                acquireTransportWakeLock()
                 ensureUiEndpoint()
                 val netUp = HealthCheck.internetOn(this)
                 if (netUp && (forcePresenceNow ||
                         lastPresenceElapsed == 0L ||
-                        nowEl - lastPresenceElapsed > 60_000L)) {
+                        nowEl - lastPresenceElapsed > 25_000L)) {
                     if (presenceBusy.compareAndSet(false, true)) {
                         forcePresenceNow = false
                         lastPresenceElapsed = nowEl
-                        bgExec.execute {
+                        presenceStartedElapsed = nowEl
+                        presenceExec.execute {
                             try {
                                 writeFirebasePresence(fb, token)
                                 try { HealthCheck.checkTransitions(this) }
@@ -901,12 +977,21 @@ class BridgeService : Service() {
                             !pendingChunks.containsKey(lastCallerSeq + 1)
                     }
                     val streamOk = sessionStream?.isAliveAndFresh() == true
-                    val worked = if (streamOk && !gap) false else pollFirebase()
+                    val idleMs = System.currentTimeMillis() - lastActivityMs
+                    val needSessionSanity = streamOk && !gap && idleMs > 5_000L &&
+                        nowEl - lastSessionSanityPollElapsed > 3_000L
+                    val worked = if (streamOk && !gap && !needSessionSanity) false else {
+                        if (needSessionSanity) lastSessionSanityPollElapsed = nowEl
+                        pollFirebase()
+                    }
+                    if (nowEl - lastActiveReqPollElapsed > 8_000L) {
+                        lastActiveReqPollElapsed = nowEl
+                        pollFirebaseRequestAsync(fb)
+                    }
                     if (!socketAlive) {
                         setState("Session ended")
                         closeSession()
                     }
-                    val idleMs = System.currentTimeMillis() - lastActivityMs
                     sleepInterruptibly(when {
                         streamOk && !gap -> 100
                         worked -> 10
@@ -1047,14 +1132,30 @@ class BridgeService : Service() {
         stopRequestStream()
         requestStreamKey = key
         val stream = FirebaseSse("$fb/s/$space/request.json") { _, _, _ ->
-            if (running && sessionId == null &&
+            if (running &&
                 !BridgeClient.tokenExpired(this) &&
                 Store.get(this, Store.K_FB_URL) == fb) {
-                try { pollFirebaseRequest(fb) } catch (e: Exception) { }
+                pollFirebaseRequestAsync(fb)
             }
         }
         requestStream = stream
         thread(name = "bridge-request-sse", isDaemon = true) { stream.run() }
+    }
+
+    private fun pollFirebaseRequestAsync(fb: String) {
+        if (!reqPollBusy.compareAndSet(false, true)) return
+        try {
+            requestExec.execute {
+                try {
+                    if (running) pollFirebaseRequest(fb)
+                } catch (_: Throwable) {
+                } finally {
+                    reqPollBusy.set(false)
+                }
+            }
+        } catch (_: Throwable) {
+            reqPollBusy.set(false)
+        }
     }
 
     private fun stopRequestStream() {
@@ -1093,13 +1194,16 @@ class BridgeService : Service() {
 
     private fun pollFirebaseRequest(fb: String): Boolean {
         val seenAt = System.currentTimeMillis()
+        var c: java.net.HttpURLConnection? = null
         return try {
             val token = Store.get(this, Store.K_MUSE_TOKEN) ?: return false
             val space = BridgeClient.sha256Hex(token)
             val u = java.net.URL("$fb/s/$space/request.json")
-            val c = u.openConnection() as java.net.HttpURLConnection
+            c = u.openConnection() as java.net.HttpURLConnection
             c.connectTimeout = 4000; c.readTimeout = 4000
+            c.setRequestProperty("Connection", "close")
             if (c.responseCode !in 200..299) {
+                try { c.errorStream?.bufferedReader()?.use { it.readText() } } catch (_: Throwable) { }
                 Store.put(this, Store.K_FB_ERROR,
                     "Firebase refused requests (HTTP " +
                         "${c.responseCode}) — check rules (step 6.5)")
@@ -1116,6 +1220,8 @@ class BridgeService : Service() {
                 "Firebase unreachable: ${e.message?.take(60)}")
             setState("Firebase problem — see live map")
             false
+        } finally {
+            try { c?.disconnect() } catch (_: Throwable) { }
         }
     }
 
@@ -1136,18 +1242,21 @@ class BridgeService : Service() {
                 return true
             }
             if (sessionId != null) {
-                // Never leave a caller waiting in silence: if a
-                // previous session is still held (possibly
-                // stuck), say so at once. The watchdog/idle
-                // timeout frees it; the caller can retry.
-                if (session != sessionId) {
+                if (session == sessionId) return false
+                val idleMs = System.currentTimeMillis() - lastActivityMs
+                if (idleMs < 8_000L) {
                     httpJson("PUT",
                         "$fb/s/$space/request/answered.json",
                         "\"busy\"")
                     BridgeLog.add(this,
-                        "Connect refused: session busy")
+                        "Connect refused: session busy (active ${idleMs / 1000}s ago)")
+                    return false
                 }
-                return false
+                // Warm or half-dead session superseded by a fresh caller request:
+                // preempt immediately instead of stranding the caller for 90s.
+                BridgeLog.add(this,
+                    "Session preempted by new caller request (idle ${idleMs / 1000}s)")
+                closeSession()
             }
             if (!openSshSocket()) {
                 val woke = CompanionWatch.tryWakeSshBlocking(this, 2600L) &&
